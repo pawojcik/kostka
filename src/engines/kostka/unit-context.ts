@@ -2,7 +2,8 @@
 // worker (the domain) and the cluster (the infrastructure). It reports the split's
 // CPU and IO time to its unit on the worker's thread (cluster/thread.ts), which
 // places each piece in time on the node's cores, network or disk, and prices IO; it
-// fetches pieces through the data plane; and it passes the rest (pieces written,
+// fetches pieces through the data plane (a piece on another node is a transfer that
+// books both nodes' networks); and it passes the rest (pieces written,
 // memory, inputs, filters, the cache, results) to the worker.
 //
 // CPU time is either the cost model's (operators report it with `cpu()`), or
@@ -21,6 +22,7 @@ import type { OperatorInstance, SourceInstance } from "./physical/operator.ts";
 import type { CpuMode } from "../../cluster/config.ts";
 import type { Category } from "../../core/time.ts";
 import type { Unit } from "../../cluster/thread.ts";
+import type { Node } from "../../cluster/node.ts";
 import { BlockLostError, type DataPlane } from "../../cluster/blocks.ts";
 import { PieceLostError } from "./protocol.ts";
 import type { SplitHooks, UnitContext, Work } from "./worker/worker.ts";
@@ -39,9 +41,9 @@ export class RunContext implements UnitContext {
   private readonly running: Charged[] = [];
   private mark = 0;
   private readonly hooks: SplitHooks;
-  private readonly plane: DataPlane;
+  private readonly plane: DataPlane<Node>;
 
-  constructor(unit: Unit, worker: number, work: Work, hooks: SplitHooks, batchRows: number, cpu: CpuMode, plane: DataPlane) {
+  constructor(unit: Unit, worker: number, work: Work, hooks: SplitHooks, batchRows: number, cpu: CpuMode, plane: DataPlane<Node>) {
     this.measured = cpu === "measured";
     this.unit = unit;
     this.worker = worker;
@@ -141,7 +143,8 @@ export class RunContext implements UnitContext {
     });
     const share = ref.bytes;
     if (block.spilled) this.addIo("spill_read", op, (u) => u.disk("read", share));
-    if (ref.worker !== this.worker) this.addIo("network", op, (u) => u.network("in", share));
+    // from another node: its network out and this node's network in, together
+    if (ref.worker !== this.worker) this.addIo("network", op, (u) => u.transfer(this.plane.holder(ref.worker), share));
     op.metrics.bytesIn += share;
     return block.rows;
   }

@@ -225,7 +225,7 @@ class TaskRun implements TaskContext {
       const read = this.ports.readBlock(m.node, m.block);
       if (read.kind !== "ok") throw new FetchFailedError({ shuffle, map, node: m.node });
       this.clock.readDisk(bytes);
-      if (m.node !== this.ex.id) this.clock.network(bytes, "in");
+      if (m.node !== this.ex.id) this.clock.fetch(m.node, bytes);
       for (const row of read.rows.slice(from, to)) out.push(row);
       this.shuffleReadBytes += bytes;
     });

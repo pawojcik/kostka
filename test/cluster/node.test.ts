@@ -11,7 +11,7 @@ import { MemoryPool } from "../../src/cluster/memory.ts";
 import { BlockStore } from "../../src/cluster/blocks.ts";
 
 const cloud = IO_PROFILES.cloud!;
-const node = (cores: number, profile: IOProfile = cloud) => new Node(0, cores, profile, new MemoryPool("N0", 1 << 20), new BlockStore(0));
+const node = (cores: number, profile: IOProfile = cloud, id = 0) => new Node(id, cores, profile, new MemoryPool(`N${id}`, 1 << 20), new BlockStore(id));
 const MB = 1024 * 1024;
 const kinds = (segments: readonly Segment[]) => segments.map(([k]) => k);
 
@@ -167,7 +167,8 @@ describe("a thread", () => {
     assert.deepEqual(n.threads.map((t) => t.id), [0]);
     const other = n.thread();
     assert.equal(other.id, 1);
-    assert.throws(() => other.ended(th.begin(20), true), /not running that unit/);
+    const stray = th.begin(20);
+    assert.throws(() => other.ended(stray, { start: 20, end: 20, time: stray.time, segments: [], peers: [] }, true), /not running that unit/);
   });
 
   test("Node.forget(t): each of its four resources refuses a booking before t", () => {
@@ -200,5 +201,90 @@ describe("a thread", () => {
     assert.equal(f.clock_ms, 2);
     assert.equal(f.status, "up");
     assert.deepEqual(structuredClone(f), f);
+  });
+});
+
+describe("a transfer between two nodes", () => {
+  test("books the reader's network in and the holder's network out over the same interval: readers from one node take turns, its own reads don't wait", () => {
+    const a = node(2, cloud, 0), b = node(2, cloud, 1), c = node(2, cloud, 2);
+    const net = ioCost(cloud, "network", MB);
+    const fromA = a.thread().begin(0), fromC = c.thread().begin(0), own = b.thread().begin(0);
+    assert.equal(fromA.transfer(b, MB), net);
+    assert.equal(fromC.transfer(b, MB), net);
+    own.network("in", MB);
+    const ta = fromA.end(true), tc = fromC.end(true), tb = own.end(true);
+    assert.deepEqual(ta.segments, [["network", 0, net]]);
+    // C's network in is free, but B's network out is serving A until `net`
+    assert.deepEqual(tc.segments, [["wait:network", 0, net], ["network", net, 2 * net]]);
+    // B's network in is not its network out: its own read doesn't wait
+    assert.deepEqual(tb.segments, [["network", 0, net]]);
+    // both ends are held: A's network in over A's transfer, B's network out over both
+    assert.equal(a.networkIn.earliest(0, 1), net);
+    assert.equal(b.networkOut.earliest(0, 1), 2 * net);
+    assert.equal(c.networkIn.earliest(0, 1), 0, "C's network in is free while it waits");
+    assert.equal(c.networkIn.earliest(net, 1), 2 * net);
+    // the sender counts the bytes out, each receiver in
+    assert.equal(b.bytes.network_out, 2 * MB);
+    assert.equal(a.bytes.network_in, MB);
+    assert.equal(c.bytes.network_in, MB);
+    assert.deepEqual([ta.peers, tc.peers, tb.peers], [[1], [1], []]);
+  });
+
+  test("waits until both ends are free at once: a gap at one end only is not enough", () => {
+    const a = node(1, cloud, 0), b = node(1, cloud, 1);
+    const net = ioCost(cloud, "network", MB);
+    // A's network in is busy over [0, net) and B's network out over [net, 2 net)
+    const ownA = a.thread().begin(0);
+    ownA.network("in", MB);
+    ownA.end(true);
+    const ownB = b.thread().begin(net);
+    ownB.network("out", MB);
+    ownB.end(true);
+    const t = a.thread().begin(0);
+    t.transfer(b, MB);
+    assert.deepEqual(t.end(true).segments, [["wait:network", 0, 2 * net], ["network", 2 * net, 3 * net]]);
+  });
+
+  test("a booking on the holder made from another node, before every one of the holder's clocks, doesn't overlap its earlier booking", () => {
+    const a = node(1, cloud, 0), b = node(1, cloud, 1);
+    const net = ioCost(cloud, "network", MB);
+    // B sends 1 MB from 10 ms, then its thread works on until 100 ms
+    const ownB = b.thread().begin(10e6);
+    ownB.network("out", MB);
+    ownB.cpu(100e6 - 10e6 - net);
+    ownB.end(true);
+    assert.equal(b.clock, 100e6);
+    // A reads from B from 0 ms, before B's clock; the transfer is longer than the
+    // 10 ms gap before B's booking, so it must go after it
+    const long = 20 * MB, ns = ioCost(cloud, "network", long);
+    assert.ok(ns > 10e6, "the transfer doesn't fit before B's booking");
+    const t = a.thread().begin(0);
+    t.transfer(b, long);
+    const seg = t.end(true).segments.find(([k]) => k === "network");
+    assert.ok(seg);
+    assert.equal(seg[1], 10e6 + net, "the transfer starts when B's booking from 10 ms ends");
+  });
+
+  test("its rules: not to the node itself; the loop's floor holds for both ends", () => {
+    const a = node(1, cloud, 0), b = node(1, cloud, 1);
+    const u = a.thread().begin(0);
+    assert.throws(() => u.transfer(a, MB), /cannot transfer to itself/);
+    u.end(true);
+    b.forget(5e6);
+    const v = a.thread().begin(0);
+    assert.throws(() => v.transfer(b, MB), /before 5000000 ns/);
+  });
+
+  test("when only the reader's network in is busy: starts when it is free, and books the holder's network out there", () => {
+    const a = node(1, cloud, 0), b = node(1, cloud, 1);
+    const net = ioCost(cloud, "network", MB);
+    const ownA = a.thread().begin(0);
+    ownA.network("in", MB);
+    ownA.end(true);
+    const t = a.thread().begin(0);
+    t.transfer(b, MB);
+    assert.deepEqual(t.end(true).segments, [["wait:network", 0, net], ["network", net, 2 * net]]);
+    assert.equal(b.networkOut.earliest(0, net), 0, "B's network out is free before the transfer");
+    assert.equal(b.networkOut.earliest(0, net + 1), 2 * net);
   });
 });

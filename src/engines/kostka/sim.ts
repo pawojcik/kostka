@@ -101,7 +101,7 @@ export class SimExecution implements Execution {
   readonly units: UnitRecord[] = [];
   private readonly loop: EventLoop<CoordinatorEvent, QueuedSplit>;
   private readonly history: History<KostkaNodeFrame>;
-  private readonly plane: DataPlane;
+  private readonly plane: DataPlane<Node>;
   /** The optimized plan's node numbers (planIds), for the operators' nodes. */
   private readonly planIds: ReadonlyMap<PlanNode, number>;
   /** The event the coordinator is handling: its decisions log it. */
@@ -250,7 +250,8 @@ export class SimExecution implements Execution {
       if (!first || !last) throw internal("a split's report has no operators");
       text = `W${w.id} processed split ${s.id}${att} of P${work.pipeline.index} (${s.label}): ${plural(first.rowsOut, "row")} read, ${last.rowsIn.toLocaleString("en")} into the sink; ${cost}${did.length ? `; ${did.join("; ")}` : ""}; SplitDone`;
     } else throw internal(`W${w.id} ran split ${s.id} and sent neither SplitDone nor SplitFailed`);
-    this.record("process", text, end, refs, msgs, new Set([w.id]));
+    // the nodes it read pieces from served them: their network out changed too
+    this.record("process", text, end, refs, msgs, new Set([w.id, ...(this.threadOf(w.id).last?.peers ?? [])]));
     if (error) this.error = error;
   }
 

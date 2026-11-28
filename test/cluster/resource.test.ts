@@ -41,3 +41,15 @@ describe("a resource", () => {
     assert.throws(() => new Resource(1).book(0, 0), /positive length/);
   });
 });
+
+describe("Resource.earliest", () => {
+  test("says when a booking would start, and books nothing", () => {
+    const r = new Resource(1);
+    r.book(0, 10);
+    assert.equal(r.earliest(0, 5), 10);
+    assert.equal(r.earliest(0, 5), 10);
+    assert.equal(r.book(0, 5), 10);
+    assert.equal(r.earliest(0, 5), 15);
+    assert.throws(() => r.earliest(0, 0), /positive length/);
+  });
+});

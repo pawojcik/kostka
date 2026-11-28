@@ -20,6 +20,7 @@ function fakePorts(node: { blocks: Map<number, RowBlock>; held: Map<string, numb
   let next = 0;
   const clock = (): TaskClock => ({
     measured: false, cpu() {}, cpuTaken() {}, readStorage() {}, writeDisk() {}, readDisk() {}, network: (b) => { node.network.push(b); },
+    fetch: (_n, b) => { node.network.push(b); },
     end: () => ({ start: 0, end: 1, time: { cpu: 0, storage: 0, network: 0, spill_write: 0, spill_read: 0 }, segments: [] }),
   });
   return {

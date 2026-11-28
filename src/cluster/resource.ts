@@ -8,6 +8,9 @@
 // first gap from `from` on that is long enough, and holds that lane until it ends.
 // So no more than `capacity` pieces of work ever run at once.
 //
+// A caller can also ask when a piece of work would start without booking it: a
+// transfer between two nodes asks both ends until they agree on a start (thread.ts).
+//
 // Bookings that end before the time the caller says nothing can start before any
 // more are forgotten, so the lanes stay short. Booking before that time is a bug,
 // and fails.
@@ -28,18 +31,16 @@ export class Resource {
     this.lanes = Array.from({ length: capacity }, () => []);
   }
 
+  /** The earliest time from `from` on when one of its places is free for `ns`
+   * (more than 0), without booking it. */
+  earliest(from: number, ns: number): number {
+    return this.fit(from, ns).start;
+  }
+
   /** Books `ns` (more than 0) at the earliest time from `from` on when one of its
    * places is free that long; returns that start. On a tie, the first place. */
   book(from: number, ns: number): number {
-    if (!(ns > 0)) throw internal(`a booking needs a positive length, got ${ns} ns`);
-    if (from < this.floor) throw internal(`a booking from ${from} ns, before ${this.floor} ns, which bookings were forgotten up to`);
-    let best: { lane: [number, number][]; start: number; at: number } | null = null;
-    for (const lane of this.lanes) {
-      const fit = firstGap(lane, from, ns);
-      if (!best || fit.start < best.start) best = { lane, ...fit };
-    }
-    // the constructor makes at least one lane
-    const { lane, start, at } = best!;
+    const { lane, start, at } = this.fit(from, ns);
     lane.splice(at, 0, [start, start + ns]);
     // an interval that touches its neighbour becomes one with it: the lane stays short
     const touch = (j: number) => {
@@ -51,6 +52,20 @@ export class Resource {
     touch(at);
     if (at > 0) touch(at - 1);
     return start;
+  }
+
+  /** Where `ns` from `from` on fits earliest: the place, the start, and where its
+   * interval goes in that place's lane. On a tie, the first place. */
+  private fit(from: number, ns: number): { lane: [number, number][]; start: number; at: number } {
+    if (!(ns > 0)) throw internal(`a booking needs a positive length, got ${ns} ns`);
+    if (from < this.floor) throw internal(`a booking from ${from} ns, before ${this.floor} ns, which bookings were forgotten up to`);
+    let best: { lane: [number, number][]; start: number; at: number } | null = null;
+    for (const lane of this.lanes) {
+      const fit = firstGap(lane, from, ns);
+      if (!best || fit.start < best.start) best = { lane, ...fit };
+    }
+    // the constructor makes at least one lane
+    return best!;
   }
 
   /** Nothing will be booked before `time` any more: forgets the bookings that end

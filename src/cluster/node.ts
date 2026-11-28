@@ -5,7 +5,8 @@
 //
 // - its cores: `cores` of them, each does one thread's CPU work at a time;
 // - its network in: table reads, and bytes from other nodes or the scheduler;
-// - its network out: bytes it sends;
+// - its network out: bytes it sends, to the scheduler or to other nodes reading the
+//   blocks it holds (a transfer between two nodes books both ends: thread.ts);
 // - its local disk: spilling, and reading spilled data back.
 //
 // The network in, the network out and the disk each do one transfer at a time. A
@@ -101,8 +102,10 @@ export class Node {
     return CATEGORIES.reduce((s, c) => s + this.time[c], 0);
   }
 
-  /** Nothing will be booked on the node before `time` any more (the loop has got
-   * there): each resource forgets what ended by then. */
+  /** Nothing will be booked on the node before `time` any more: each resource
+   * forgets what ended by then. The loop passes its current time, the same for every
+   * node, not the node's own clocks: a reader on another node may book this node's
+   * network out before them. */
   forget(time: number): void {
     for (const r of [this.cores, this.networkIn, this.networkOut, this.disk]) r.forget(time);
   }

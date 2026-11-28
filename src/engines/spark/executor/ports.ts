@@ -56,8 +56,11 @@ export interface TaskClock {
   /** The node's local disk. */
   writeDisk(bytes: number): void;
   readDisk(bytes: number): void;
-  /** Bytes to or from another node, or the driver. */
+  /** Bytes to or from the driver. */
   network(bytes: number, dir: "in" | "out"): void;
+  /** Bytes of a block that node `node` (another node) holds, read from it: the
+   * transfer uses that node's network out and this node's network in together. */
+  fetch(node: number, bytes: number): void;
   /** Ends the task, `finished` or failed: where its time went. */
   end(finished: boolean): { start: number; end: number; time: Record<Category, number>; segments: [SegmentKind, number, number][] };
 }

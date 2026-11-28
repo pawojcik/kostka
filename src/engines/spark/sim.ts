@@ -10,8 +10,9 @@
 //   their executor at once; an executor's events go through the loop's queue, so the
 //   driver handles them in the order they happened. A task runs atomically, laid out
 //   on its slot's thread by its clock (SimTaskClock).
-// - Data plane: a task reads a shuffle file (a block) from the node holding it; the
-//   driver's broadcasts are fetched over the network.
+// - Data plane: a task reads a shuffle file (a block) from the node holding it: from
+//   another node, the transfer books that node's network out and this node's network
+//   in together (Unit.transfer). The driver's broadcasts are fetched over the network.
 // - Failures: `stopNode(n)` stops node n just before the next thing happens. The
 //   events its executor sent that were not delivered yet are lost with it, its shuffle
 //   files are gone, and the driver gets ExecutorLost.
@@ -44,10 +45,12 @@ import { describeMessage, taskName, type Command, type DriverEvent, type Executo
 class SimTaskClock implements TaskClock {
   readonly measured: boolean;
   private readonly unit: Unit;
+  private readonly plane: DataPlane<Node>;
   private mark = 0;
-  constructor(unit: Unit, measured: boolean) {
+  constructor(unit: Unit, measured: boolean, plane: DataPlane<Node>) {
     this.unit = unit;
     this.measured = measured;
+    this.plane = plane;
     if (measured) this.mark = performance.now();
   }
   /** Measured mode: the time since the last event is the task's CPU time. */
@@ -80,6 +83,10 @@ class SimTaskClock implements TaskClock {
   network(bytes: number, dir: "in" | "out"): void {
     this.lap();
     this.unit.network(dir, bytes);
+  }
+  fetch(node: number, bytes: number): void {
+    this.lap();
+    this.unit.transfer(this.plane.holder(node), bytes);
   }
   end(finished: boolean) {
     this.lap();
@@ -130,7 +137,7 @@ export class SparkExecution implements Execution {
   readonly units: UnitRecord[] = [];
   private readonly loop: EventLoop<DriverEvent, QueuedTask>;
   private readonly history: History<SparkNodeFrame>;
-  private readonly plane: DataPlane;
+  private readonly plane: DataPlane<Node>;
   private readonly planIds: ReadonlyMap<PlanNode, number>;
   /** The event the driver is handling: its first decision logs it. */
   private handling: { event: DriverEvent; at: number; extra: LoggedMessage[] } | null = null;
@@ -154,7 +161,7 @@ export class SparkExecution implements Execution {
     const share = Math.floor(capacity / cluster.cores);
     this.threads = this.nodes.map((n) => Array.from({ length: cluster.cores }, () => n.thread()));
     this.executors = this.nodes.map((n) => new Executor(n.id, stages, cluster.cores, share, cluster.batchRows, {
-      begin: (slot, start) => new SimTaskClock(this.threadOf(n.id, slot).begin(start), measured),
+      begin: (slot, start) => new SimTaskClock(this.threadOf(n.id, slot).begin(start), measured, this.plane),
       readBlock: (node, block) => this.readBlock(node, block),
       fetchBroadcast: (b) => this.driver.broadcast(b),
       memory: n.memory,
@@ -283,7 +290,9 @@ export class SparkExecution implements Execution {
     const text = failed
       ? `executor ${e.id} ran ${taskName(c)} in slot ${u.slot}, and it failed: ${failed}`
       : `executor ${e.id} ran ${taskName(c)} in slot ${u.slot}: ${did.join("; ") || "no rows"}; ${cost}; TaskFinished`;
-    this.history.record({ ms: m.end / 1e6, kind: "TaskRan", text, node: e.id, refs: { stage: c.stage, tid: c.tid, partition: c.partition, executor: e.id }, messages: msgs }, new Set([e.id]));
+    this.history.record({ ms: m.end / 1e6, kind: "TaskRan", text, node: e.id, refs: { stage: c.stage, tid: c.tid, partition: c.partition, executor: e.id }, messages: msgs },
+      // the nodes it read shuffle files from served them: their network out changed too
+      new Set([e.id, ...(this.threadOf(e.id, u.slot).last?.peers ?? [])]));
   }
 
   /** A failure: node `n` (and its executor) stops just before the next thing happens. */

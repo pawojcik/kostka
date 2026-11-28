@@ -27,5 +27,8 @@ describe("blocks", () => {
     assert.throws(() => plane.read(1, b.id), (e: Error) => e instanceof BlockLostError && e.node === 1 && e.block === b.id);
     assert.throws(() => plane.read(0, 99), /does not hold block 99/);
     assert.throws(() => plane.read(5, 0), /no node 5/);
+    // the node a block is read from, up or gone: a reader on another node books it
+    assert.equal(plane.holder(1), nodes[1]);
+    assert.throws(() => plane.holder(5), /no node 5/);
   });
 });

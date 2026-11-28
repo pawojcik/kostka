@@ -6,9 +6,11 @@
 // waits only for the resource that piece needs (resource.ts):
 //
 // - CPU work needs one of the node's cores;
-// - a table read and bytes from another node need the node's network in, and bytes
-//   sent need its network out (the interface is full duplex: the two don't wait for
-//   each other);
+// - a table read and bytes from the scheduler need the node's network in, and bytes
+//   sent to the scheduler need its network out (the interface is full duplex: the two
+//   don't wait for each other);
+// - a transfer from another node (a block it holds) needs this node's network in and
+//   the other node's network out at the same time: it starts when both are free;
 // - spilling and reading spilled data need the node's disk.
 //
 // A piece of work starts at the earliest time, from the unit's cursor on, when its
@@ -18,7 +20,8 @@
 // does IO it holds no core, so another thread's CPU work runs meanwhile.
 //
 // Invariants: a thread's clock never goes back; it runs at most one unit at a time;
-// a unit's segments are in order, do not overlap, and end at the unit's end.
+// a unit's segments are in order, do not overlap, and end at the unit's end; a
+// transfer holds both nodes' ends over the same interval.
 
 import { internal } from "../core/errors.ts";
 import { zeroTime, type Category, type SegmentKind, type WaitFor } from "../core/time.ts";
@@ -35,6 +38,9 @@ export interface UnitTiming {
   readonly end: number;
   readonly time: Record<Category, number>;
   readonly segments: Segment[];
+  /** The other nodes it read from: their network out was booked, and their bytes
+   * counted, so they changed too. */
+  readonly peers: readonly number[];
 }
 
 export class Thread {
@@ -43,6 +49,7 @@ export class Thread {
   readonly id: number;
   private at = 0;
   private running: Unit | null = null;
+  private lastTiming: UnitTiming | null = null;
 
   constructor(node: Node, id: number) {
     this.node = node;
@@ -52,6 +59,11 @@ export class Thread {
   /** When the thread is free for its next unit, in simulated ns. */
   get clock(): number {
     return this.at;
+  }
+
+  /** Where the time of the unit it ran last went, or null before its first. */
+  get last(): UnitTiming | null {
+    return this.lastTiming;
   }
 
   /** Starts laying out a unit at `start` (not before the thread's clock). */
@@ -64,9 +76,10 @@ export class Thread {
   }
 
   /** Called by its unit when it ends. */
-  ended(unit: Unit, finished: boolean): void {
+  ended(unit: Unit, timing: UnitTiming, finished: boolean): void {
     if (this.running !== unit) throw internal(`thread ${this.id} of node ${this.node.id} is not running that unit`);
     this.running = null;
+    this.lastTiming = timing;
     this.at = unit.cursor;
     this.node.ended(unit.time, finished);
   }
@@ -81,6 +94,7 @@ export class Unit {
   cursor: number;
   readonly segments: Segment[] = [];
   readonly time: Record<Category, number> = zeroTime();
+  private readonly peers = new Set<number>();
   private over = false;
 
   constructor(thread: Thread, start: number) {
@@ -129,13 +143,43 @@ export class Unit {
     return this.work(this.node.networkIn, "network", "storage", tableReadCost(this.node.profile, bytes));
   }
 
-  /** Moves `bytes` over the node's network: "in" from another node or the
-   * scheduler, "out" to them. */
+  /** Moves `bytes` over the node's network only: "in" from the scheduler, "out" to
+   * it. The scheduler is not a machine, so it has no end to book. */
   network(dir: "in" | "out", bytes: number): number {
     this.live();
     this.node.bytes[dir === "in" ? "network_in" : "network_out"] += bytes;
     const resource = dir === "in" ? this.node.networkIn : this.node.networkOut;
     return this.work(resource, "network", "network", ioCost(this.node.profile, "network", bytes));
+  }
+
+  /** Moves `bytes` from node `from` (another node, which holds them) to this one:
+   * books this node's network in and `from`'s network out over the same interval,
+   * from the earliest time from the cursor on when both are free that long. The
+   * sender counts the bytes in its network_out, the receiver in its network_in.
+   * Returns the ns it took (not counting the wait). */
+  transfer(from: Node, bytes: number): number {
+    this.live();
+    if (from === this.node) throw internal(`node ${from.id} cannot transfer to itself: a read of a block on the same node uses no network`);
+    const ns = ioCost(this.node.profile, "network", bytes);
+    this.node.bytes.network_in += bytes;
+    from.bytes.network_out += bytes;
+    this.peers.add(from.id);
+    if (ns <= 0) return 0;
+    const into = this.node.networkIn, out = from.networkOut;
+    // Ask each end in turn from the latest time the other could start; each answer
+    // is the end of a booking or the time asked, never earlier, so the two meet at the
+    // first time both are free.
+    let start = this.cursor;
+    for (;;) {
+      const a = into.earliest(start, ns);
+      start = out.earliest(a, ns);
+      if (start === a) break;
+    }
+    if (into.book(start, ns) !== start || out.book(start, ns) !== start) throw internal(`a transfer from node ${from.id} to node ${this.node.id} found both ends free at ${start} ns, but could not book them there`);
+    if (start > this.cursor) this.put("wait:network", this.cursor, start - this.cursor);
+    this.put("network", start, ns);
+    this.time.network += ns;
+    return ns;
   }
 
   /** Writes or reads `bytes` on the node's local disk. */
@@ -150,7 +194,8 @@ export class Unit {
   end(finished: boolean): UnitTiming {
     if (this.over) throw internal("this unit has ended already");
     this.over = true;
-    this.thread.ended(this, finished);
-    return { start: this.start, end: this.cursor, time: { ...this.time }, segments: this.segments };
+    const timing: UnitTiming = { start: this.start, end: this.cursor, time: { ...this.time }, segments: this.segments, peers: [...this.peers] };
+    this.thread.ended(this, timing, finished);
+    return timing;
   }
 }

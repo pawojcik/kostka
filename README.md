@@ -643,11 +643,21 @@ to it.
   |---|---|---|
   | **cores** | `cores` of them; each does one thread's CPU work at a time | CPU time (measured, or the cost model) |
   | **network in** | table reads, and bytes from other nodes or the scheduler | latency and MB/s of the IO profile; a table read: the storage's latency, at the slower of the storage's and the network's MB/s |
-  | **network out** | bytes the node sends | the network's latency and MB/s |
+  | **network out** | bytes the node sends: to the scheduler, and the blocks other nodes read from it | the network's latency and MB/s |
   | **disk** | spilling, and reading spilled data back | the disk's latency and MB/s |
 
   The network in, the network out and the disk each do one transfer at a time; the
   interface is full duplex, so sending and receiving don't wait for each other.
+
+  **A transfer between two nodes books both ends.** When a unit on node A reads a
+  block that node B holds, the transfer needs A's network in and B's network out at
+  the same time. It starts at the earliest time, from the unit's cursor on, when
+  both are free for as long as it takes, and holds both. So a node that serves its
+  blocks to many readers makes them take turns on its network out (the later ones
+  wait, in a `wait:network` segment), while its own reads, on its network in, are
+  not slowed by that. B counts the bytes in its `network_out`, A in its
+  `network_in`. Messages to and from the scheduler, and table reads, book only the
+  node's own end: the scheduler and the shared storage are not machines here.
 - **Threads** (`thread.ts`): an engine starts the threads it needs on a node (kostka
   one per worker, Spark one per task slot). A thread runs one **unit** of work at a
   time (for kostka, a split), on its own clock. A thread is not a core: its unit
@@ -666,11 +676,14 @@ to it.
   it has one, starting at the later of its clock and when the unit arrived; the loop
   always does the earliest thing that can happen (an event to deliver first on a
   tie, then a unit to start). So nothing is booked before the loop's time, and every
-  resource forgets the bookings that ended before it.
+  resource of every node forgets the bookings that ended before it. That is the
+  loop's time, not the node's own clocks: a reader on another node may book a node's
+  network out at a time before them.
 - **History** (`loop.ts`): every step with its messages, and a frame of every node
   right after it (a node the step did not touch shares the frame before).
-- **Data plane** (`blocks.ts`): a node reads a block from the node holding it:
-  network time if it is another node, disk time if it was spilled; `BlockLostError`
+- **Data plane** (`blocks.ts`): a node reads a block from the node holding it, and
+  the data plane names that node: a transfer that books both nodes' networks if it
+  is another node, disk time if it was spilled; no network on the same node; `BlockLostError`
   if that node is gone (kostka's worker sees it as a lost piece).
 - **Failures**: `stopNode(n)` stops a node just before the next thing happens: its
   events not yet delivered are lost with it, and kostka's coordinator gets
