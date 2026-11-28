@@ -3,8 +3,8 @@
 ### Node and npx are not on PATH on this machine
 
 - **Kind:** gotcha
-- **Seen:** 2026-11-28 (01, 02)
-- **Evidence:** implementor reports of 01 and 02, round 1.
+- **Seen:** 2026-11-28 (01, 02), 2026-11-29 (03)
+- **Evidence:** implementor reports of 01, 02 and 03, round 1.
 - **Do:** run the type check, tests and build with `PATH=/home/pwojcik/.local/node/bin:$PATH`.
 
 ### The full test suite takes about 5 minutes
@@ -24,8 +24,8 @@
 ### A worktree agent can't write files in the main checkout
 
 - **Kind:** planning
-- **Seen:** 2026-11-28 (01)
-- **Evidence:** 01 round 1: the sandbox refused the implementor's edit of its task file in the main checkout; its Log entry came back in the report, and the orchestrator pasted it.
+- **Seen:** 2026-11-28 (01), 2026-11-29 (03)
+- **Evidence:** 03 round 1: the same; the orchestrator pasted it. 01 round 1: the sandbox refused the implementor's edit of its task file in the main checkout; its Log entry came back in the report, and the orchestrator pasted it.
 - **Do:** an implementor in a worktree returns its Log entry in its report, and the orchestrator writes it to the task file. (`implement-task` and `run-project` should say so.)
 
 ### A worktree starts from the pushed main, not the local one
@@ -69,3 +69,17 @@
 - **Seen:** 2026-11-28 (02)
 - **Evidence:** implementor report of 02: a test that summed bytes across transfers didn't match; it used a query with an empty result and no join instead.
 - **Do:** don't assert that byte counts from separate `rowsBytes` calls sum to a total; assert on cases where the estimate is exact.
+
+### A grep for a renamed setting misses its shorthand uses
+
+- **Kind:** gotcha
+- **Seen:** 2026-11-29 (03)
+- **Evidence:** implementor report of 03: tests passed `cluster: { workers }` (shorthand property), which a grep for `workers:` missed.
+- **Do:** when renaming a setting, grep for the bare name too, and let the type check (an unknown key refused) find the rest.
+
+### A new domain class tested only through the engines
+
+- **Kind:** review
+- **Seen:** 2026-11-29 (03)
+- **Evidence:** 03 review round 1, finding 1: `Cluster` had no test file of its own; its error branches and per-node settings were never checked, though the engine tests ran through it.
+- **Do:** every new module in `src/` gets its own test file in `test/` that checks its contract directly: each method, each error and its message.

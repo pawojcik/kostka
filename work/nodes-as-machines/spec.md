@@ -418,3 +418,12 @@ None.
   meant anything. 02 keeps the booking of both ends.
 - **01:** `Node.thread()` takes no name: the engines' views name the lanes. The
   `Cluster.thread(node, name)` of the design is left to 03.
+- **03:** `Cluster.thread(node)` takes no name either, for the same reason.
+- **03:** the cluster builds the memory pools and names them after the node ("node 0
+  ran out of memory …"), not after the engine's runner ("W0", "executor 0"): keeping
+  those names would have needed an engine hook in `cluster/` that 04 removes.
+- **03:** the refusal of the old `workers` setting lives in `api/query.ts`, not
+  `cluster/config.ts`, so that `cluster/` never names kostka's workers.
+- **03:** `QueryOptions.cluster` still has `workers?: unknown` in its type, so a query
+  can be refused with a clear message; 05 should revisit it when it adds
+  `workersPerNode`.
