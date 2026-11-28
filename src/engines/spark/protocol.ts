@@ -7,7 +7,7 @@
 // A real deployment would serialize them; the simulation (sim.ts) passes them as they
 // are, in simulated time.
 
-import type { Category } from "../../core/time.ts";
+import type { Category, SegmentKind } from "../../core/time.ts";
 import type { Row } from "../../core/types.ts";
 
 /** Where a map task's shuffle file is, and what it holds for each reduce partition:
@@ -57,8 +57,8 @@ export interface TaskMetrics {
   readonly start: number;
   readonly end: number;
   readonly time: Readonly<Record<Category, number>>;
-  /** [kind, start, end] on its core's timeline: a category, or "wait" for the IO channel. */
-  readonly segments: readonly (readonly [Category | "wait", number, number])[];
+  /** [kind, start, end] on its thread's timeline: a category, or a wait for a core, the network or the disk. */
+  readonly segments: readonly (readonly [SegmentKind, number, number])[];
   readonly inputBytes: number;
   readonly inputRows: number;
   readonly shuffleReadBytes: number;

@@ -5,6 +5,13 @@
 export const CATEGORIES = ["cpu", "storage", "network", "spill_write", "spill_read"] as const;
 export type Category = (typeof CATEGORIES)[number];
 
+/** What a unit of work can wait for: a core, the network, or the disk. */
+export const WAITS = ["cpu", "network", "disk"] as const;
+export type WaitFor = (typeof WAITS)[number];
+
+/** A segment of a unit's time: a category of work, or waiting for a resource. */
+export type SegmentKind = Category | `wait:${WaitFor}`;
+
 /** A record with 0 for every category. */
 export function zeroTime(): Record<Category, number> {
   return { cpu: 0, storage: 0, network: 0, spill_write: 0, spill_read: 0 };

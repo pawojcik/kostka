@@ -10,6 +10,7 @@
 import type { Row } from "../../core/types.ts";
 import type { PieceRef, Split } from "./physical/buffer.ts";
 import type { Category } from "./physical/context.ts";
+import type { SegmentKind } from "../../core/time.ts";
 import type { FilterKeys } from "./physical/operators/runtime-filter.ts";
 
 /** A buffer a split reads whole (a build side): the pieces of one partition. */
@@ -57,8 +58,8 @@ export interface UnitReport {
   readonly start: number;
   readonly end: number;
   readonly time: Record<Category, number>;
-  /** [kind, start, end]: a category, or "wait" (for the node's IO channel). */
-  readonly segments: readonly [Category | "wait", number, number][];
+  /** [kind, start, end]: a category, or a wait for a core, the network or the disk. */
+  readonly segments: readonly [SegmentKind, number, number][];
   readonly ops: readonly OpReport[];
   /** Hash tables it built (and cached), described. */
   readonly tables: readonly string[];

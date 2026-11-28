@@ -14,6 +14,7 @@ import { Node, type NodeFrame } from "../../src/cluster/node.ts";
 import { MemoryPool } from "../../src/cluster/memory.ts";
 import { BlockStore } from "../../src/cluster/blocks.ts";
 import { EventLoop, History, type Runnable, type Step } from "../../src/cluster/loop.ts";
+import type { Thread } from "../../src/cluster/thread.ts";
 import type { Engine, EngineStart, ExecState, Execution, UnitFrame } from "../../src/execution/engine.ts";
 
 interface Done { readonly unit: number; readonly attempt: number }
@@ -24,6 +25,8 @@ class ToyExecution implements Execution {
   readonly engine = "toy";
   private readonly cluster: ClusterConfig;
   private readonly nodes: Node[];
+  /** One thread per node: `threads[n]` runs node n's units. */
+  private readonly threads: Thread[];
   private readonly loop: EventLoop<Done, ToyRunnable>;
   private readonly history: History<NodeFrame>;
   private readonly attempts: Attempt[] = [];
@@ -37,12 +40,13 @@ class ToyExecution implements Execution {
     const profile = IO_PROFILES[cluster.io];
     if (!profile) throw new RangeError(`no IO profile ${cluster.io}`);
     this.nodes = Array.from({ length: cluster.nodes }, (_, i) => new Node(i, cluster.cores, profile, new MemoryPool(`N${i}`, cluster.memoryMB * 1024 * 1024), new BlockStore(i)));
+    this.threads = this.nodes.map((n) => n.thread());
     for (let i = 0; i < cluster.nodes; i++) this.attempts.push({ unit: i, node: i, attempt: 1, arrived: 0, status: "waiting" });
     this.history = new History(this.nodes, (n) => n.frame());
     this.loop = new EventLoop<Done, ToyRunnable>(this.nodes, {
       runnable: () => this.nodes.filter((n) => n.up).flatMap((n) => {
         const a = this.attempts.find((x) => x.node === n.id && x.status === "waiting");
-        return a ? [{ node: n.id, core: 0, arrived: a.arrived, attempt: a }] : [];
+        return a ? [{ thread: this.threads[n.id]!, arrived: a.arrived, attempt: a }] : []; // a thread per node
       }),
       run: async (r, start) => this.work(r.attempt, start),
       deliver: (e, at) => this.collect(e, at),
@@ -55,13 +59,12 @@ class ToyExecution implements Execution {
   }
 
   private work(a: Attempt, start: number): void {
-    const node = this.nodes[a.node]!; // the loop only runs units of nodes it has
-    const u = node.begin(0, start);
+    const u = this.threads[a.node]!.begin(start); // the loop only runs units of nodes it has
     u.cpu(1e6);
-    u.io("storage", 1024, "storage_read");
+    u.readTable(1024);
     const t = u.end(true);
     a.status = "ran";
-    this.units.push({ id: this.units.length, node: a.node, core: 0, start_ms: t.start / 1e6, end_ms: t.end / 1e6, label: `unit ${a.unit}`, group: "all", failed: null, segments: t.segments.map(([k, s, e]) => [k, s / 1e6, e / 1e6] as const) });
+    this.units.push({ id: this.units.length, node: a.node, thread: 0, start_ms: t.start / 1e6, end_ms: t.end / 1e6, label: `unit ${a.unit}`, group: "all", failed: null, segments: t.segments.map(([k, s, e]) => [k, s / 1e6, e / 1e6] as const) });
     this.record("work", `N${a.node} ran unit ${a.unit}`, t.end, a.node, { unit: a.unit }, [a.node]);
     this.loop.send(t.end, a.node, { unit: a.unit, attempt: a.attempt });
   }
@@ -98,8 +101,9 @@ class ToyExecution implements Execution {
     let n = 0;
     while (!this.over) {
       const a = this.loop.peek();
-      if (a?.kind === "unit" && seen.has(a.unit.node)) break;
-      if (a?.kind === "unit") seen.add(a.unit.node);
+      if (a?.kind === "unit" && seen.has(a.unit.thread.node.id)) break;
+      if (a?.kind === "unit") seen.add(a.unit.thread.node.id);
+
       await this.step();
       n++;
     }

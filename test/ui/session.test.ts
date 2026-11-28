@@ -83,7 +83,8 @@ describe("workbench session", () => {
     assert.ok(st.done, st.error);
     assert.equal(st.engine, "spark");
     assert.ok(st.jobs.length === 2 && st.stages.length === 3 && st.tasks.length > 0 && st.ops.length > 0);
-    assert.equal(st.nodes[0].cores.length, 2);
+    assert.equal(st.nodes[0].cores, 2);
+    assert.equal(st.nodes[0].threads.length, 2, "a thread per task slot");
     for (let at = 0; at < r.total; at += 7) {
       const x = s.state("q", at);
       assert.equal(x.engine, "spark");

@@ -1,9 +1,9 @@
 // The context one split runs in on a simulated worker: the adapter between kostka's
 // worker (the domain) and the cluster (the infrastructure). It reports the split's
-// CPU and IO time to its unit on the node (cluster/node.ts), which places it on a
-// core's timeline and prices IO; it fetches pieces through the data plane; and it
-// passes the rest (pieces written, memory, inputs, filters, the cache, results) to
-// the worker.
+// CPU and IO time to its unit on the worker's thread (cluster/thread.ts), which
+// places each piece in time on the node's cores, network or disk, and prices IO; it
+// fetches pieces through the data plane; and it passes the rest (pieces written,
+// memory, inputs, filters, the cache, results) to the worker.
 //
 // CPU time is either the cost model's (operators report it with `cpu()`), or
 // measured: every operator instance is wrapped (`timed`), and the context keeps a
@@ -19,7 +19,8 @@ import type { Charged, HoldKind } from "./physical/context.ts";
 import { rowsBytes } from "../../core/rows.ts";
 import type { OperatorInstance, SourceInstance } from "./physical/operator.ts";
 import type { CpuMode } from "../../cluster/config.ts";
-import type { IoCategory, ByteCounter, Unit } from "../../cluster/node.ts";
+import type { Category } from "../../core/time.ts";
+import type { Unit } from "../../cluster/thread.ts";
 import { BlockLostError, type DataPlane } from "../../cluster/blocks.ts";
 import { PieceLostError } from "./protocol.ts";
 import type { SplitHooks, UnitContext, Work } from "./worker/worker.ts";
@@ -52,7 +53,7 @@ export class RunContext implements UnitContext {
     if (this.measured) this.mark = performance.now();
   }
 
-  /** Now, in ns, on the core's timeline. */
+  /** Now, in ns, on the thread's timeline. */
   get cursor(): number {
     return this.unit.cursor;
   }
@@ -62,9 +63,10 @@ export class RunContext implements UnitContext {
     if (op) op.metrics.time.cpu += took;
   }
 
-  private addIo(kind: IoCategory, bytes: number, counter: ByteCounter, op: Charged | null): void {
+  /** IO of `kind`, done by `io` on the unit (which returns the ns it took). */
+  private addIo(kind: Exclude<Category, "cpu">, op: Charged | null, io: (unit: Unit) => number): void {
     this.lap();
-    const took = this.unit.io(kind, bytes, counter);
+    const took = io(this.unit);
     if (op) op.metrics.time[kind] += took;
   }
 
@@ -120,7 +122,7 @@ export class RunContext implements UnitContext {
   }
 
   readStorage(bytes: number, op: Charged): void {
-    this.addIo("storage", bytes, "storage_read", op);
+    this.addIo("storage", op, (u) => u.readTable(bytes));
   }
 
   pieces(): readonly PieceRef[] {
@@ -138,8 +140,8 @@ export class RunContext implements UnitContext {
       }
     });
     const share = ref.bytes;
-    if (block.spilled) this.addIo("spill_read", share, "spill_read", op);
-    if (ref.worker !== this.worker) this.addIo("network", share, "network_in", op);
+    if (block.spilled) this.addIo("spill_read", op, (u) => u.disk("read", share));
+    if (ref.worker !== this.worker) this.addIo("network", op, (u) => u.network("in", share));
     op.metrics.bytesIn += share;
     return block.rows;
   }
@@ -153,7 +155,7 @@ export class RunContext implements UnitContext {
   send(rows: readonly Row[], op: Charged): void {
     const bytes = rowsBytes(rows);
     op.metrics.bytesOut += bytes;
-    this.addIo("network", bytes, "network_out", op);
+    this.addIo("network", op, (u) => u.network("out", bytes));
     this.aside(() => this.hooks.send(rows));
   }
 
@@ -186,7 +188,8 @@ export class RunContext implements UnitContext {
   }
 
   spillWrite(bytes: number): void {
-    this.addIo("spill_write", bytes, "spill_written", this.current);
+    this.addIo("spill_write", this.current, (u) => u.disk("write", bytes));
+
   }
 
   tableBuilt(op: Charged, info: { partition: number | null; rows: number; keys: number; bytes: number; again: boolean }, text: string): void {

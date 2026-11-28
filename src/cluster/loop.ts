@@ -5,10 +5,12 @@
 // - Transport: events (from a node's unit, or from the infrastructure) go through a
 //   queue ordered by simulated time; the engine's scheduler gets them in the order
 //   they happened. Commands reach their node at once (the engine delivers them).
-// - Executor: each core of each node runs one unit at a time. A unit can start at the
-//   later of its core's clock and the time it arrived. The loop always does the
-//   earliest thing that can happen: delivering an event or starting a unit, an event
-//   first on a tie, and on a tie between units the first the engine offers.
+// - Executor: each thread of each node runs one unit at a time (cluster/thread.ts). A
+//   unit can start at the later of its thread's clock and the time it arrived. The
+//   loop always does the earliest thing that can happen: delivering an event or
+//   starting a unit, an event first on a tie, and on a tie between units the first
+//   the engine offers. So nothing is booked before the time of the thing it does,
+//   and every node's resources forget what ended before it.
 // - Failures: `stop(node)` stops a node just before the next thing happens; the events
 //   it sent that were not delivered yet are lost with it.
 //
@@ -18,6 +20,7 @@
 
 import { internal } from "../core/errors.ts";
 import type { Node } from "./node.ts";
+import type { Thread } from "./thread.ts";
 
 /** One message of a step: a command or an event, as the log shows it. */
 export interface LoggedMessage {
@@ -46,10 +49,9 @@ export interface Step {
   readonly messages: readonly LoggedMessage[];
 }
 
-/** A unit a core could start: which node and core, and when it arrived. */
+/** A unit a thread could start: which thread, and when it arrived. */
 export interface Runnable {
-  readonly node: number;
-  readonly core: number;
+  readonly thread: Thread;
   /** Simulated ns. */
   readonly arrived: number;
 }
@@ -58,10 +60,10 @@ export interface Runnable {
 export interface LoopPorts<E, R extends Runnable> {
   /** The scheduler handles an event that happened at `at`. */
   deliver(event: E, at: number): void;
-  /** The units that could start, at most one per core of each node that is up, in
-   * the order to prefer on a tie. */
+  /** The units that could start, at most one per thread, in the order to prefer on
+   * a tie. */
   runnable(): readonly R[];
-  /** Runs a unit from `start` (on its node's core). */
+  /** Runs a unit from `start` (on its thread). */
   run(unit: R, start: number): Promise<void>;
 }
 
@@ -99,11 +101,10 @@ export class EventLoop<E, R extends Runnable> {
   peek(): Action<E, R> | null {
     let unit: { kind: "unit"; at: number; unit: R } | null = null;
     for (const r of this.ports.runnable()) {
-      const node = this.nodes[r.node];
-      const clock = node?.clocks[r.core];
-      if (!node || clock === undefined) throw internal(`there is no core ${r.core} on node ${r.node}`);
+      const node = r.thread.node;
+      if (this.nodes[node.id] !== node) throw internal(`thread ${r.thread.id} is on a node that is not in the loop`);
       if (!node.up) continue;
-      const at = Math.max(clock, r.arrived);
+      const at = Math.max(r.thread.clock, r.arrived);
       if (!unit || at < unit.at) unit = { kind: "unit", at, unit: r };
     }
     const d = this.queue[0];
@@ -115,6 +116,7 @@ export class EventLoop<E, R extends Runnable> {
   async advance(): Promise<boolean> {
     const a = this.peek();
     if (!a) return false;
+    for (const node of this.nodes) node.forget(a.at);
     if (a.kind === "deliver") {
       this.queue.shift();
       this.ports.deliver(a.event, a.at);

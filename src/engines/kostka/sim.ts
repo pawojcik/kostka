@@ -2,12 +2,14 @@
 // wired to the shared infrastructure (cluster/). This file is the adapter between
 // them; it decides nothing about the query.
 //
-// - Nodes: worker i is on node i and runs its splits on the node's first core (a
-//   worker runs one split at a time). It uses the node's memory and block store.
+// - Nodes: worker i is on node i and runs its splits on a thread of the node (a
+//   worker runs one split at a time; cluster/thread.ts): the split waits for the
+//   node's cores, network and disk only when they are busy. It uses the node's
+//   memory and block store.
 // - Transport and executor: the shared event loop (cluster/loop.ts). Commands reach
 //   their worker at once; a worker's events go through the loop's queue, so the
 //   coordinator handles them in the order they happened. A split runs atomically,
-//   laid out on its core's timeline by its RunContext.
+//   laid out on its worker's thread by its RunContext.
 // - Data plane: a worker reads a piece (a block) from the node holding it.
 // - Failures: `stopNode(n)` stops node n just before the next thing happens. The
 //   events its worker sent that were not delivered yet are lost with it, its pieces
@@ -29,6 +31,7 @@ import { BlockStore, DataPlane } from "../../cluster/blocks.ts";
 import { MemoryPool } from "../../cluster/memory.ts";
 import { Node, type NodeFrame } from "../../cluster/node.ts";
 import { EventLoop, History, type LoggedMessage, type Runnable } from "../../cluster/loop.ts";
+import type { Thread } from "../../cluster/thread.ts";
 import type { ExecEvent, ExecState, Execution } from "../../execution/engine.ts";
 import { outputKey } from "./physical/buffer.ts";
 import { CATEGORIES } from "./physical/context.ts";
@@ -44,7 +47,8 @@ export interface UnitRecord {
   id: number;
   pipeline: number;
   worker: number;
-  core: number;
+  /** Its worker's thread, by its number on the node. */
+  thread: number;
   split: number;
   attempt: number;
   label: string;
@@ -57,7 +61,7 @@ export interface UnitRecord {
   seq: number;
 }
 
-/** A split a worker could start: on its node's first core. */
+/** A split a worker could start: on its worker's thread. */
 interface QueuedSplit extends Runnable {
   readonly worker: WorkerNode;
   readonly work: Work;
@@ -92,6 +96,8 @@ export class SimExecution implements Execution {
   readonly coordinator: Coordinator;
   readonly workers: WorkerNode[];
   readonly nodes: Node[];
+  /** Each worker's thread: `threads[w]` runs worker w's splits. */
+  private readonly threads: readonly Thread[];
   readonly units: UnitRecord[] = [];
   private readonly loop: EventLoop<CoordinatorEvent, QueuedSplit>;
   private readonly history: History<KostkaNodeFrame>;
@@ -114,10 +120,11 @@ export class SimExecution implements Execution {
     this.nodes = Array.from({ length: cluster.nodes }, (_, i) =>
       new Node(i, cluster.cores, profile, new MemoryPool(`W${i}`, capacity, disk, "Give the workers more memory or disk, or more workers."), new BlockStore(i)));
     this.plane = new DataPlane(this.nodes);
+    this.threads = this.nodes.map((n) => n.thread());
     const measured = cluster.cpu === "measured";
     const ports = {
       begin: (w: WorkerNode, work: Work, hooks: SplitHooks, start: number) =>
-        new RunContext(this.nodeOf(w.id).begin(0, start), w.id, work, hooks, cluster.batchRows, cluster.cpu, this.plane),
+        new RunContext(this.threadOf(w.id).begin(start), w.id, work, hooks, cluster.batchRows, cluster.cpu, this.plane),
       instrument: measured ? timed : (_: unknown, i: OperatorInstance) => i,
       instrumentSource: measured ? timedSource : (_: unknown, i: SourceInstance) => i,
     };
@@ -130,7 +137,7 @@ export class SimExecution implements Execution {
       },
       runnable: () => this.workers.flatMap((w) => {
         const work = w.next();
-        return work ? [{ node: w.id, core: 0, arrived: work.at, worker: w, work }] : [];
+        return work ? [{ thread: this.threadOf(w.id), arrived: work.at, worker: w, work }] : [];
       }),
       run: (u, start) => this.runUnit(u.worker, u.work, start),
     });
@@ -146,10 +153,10 @@ export class SimExecution implements Execution {
     return this.history.steps;
   }
 
-  private nodeOf(i: number): Node {
-    const n = this.nodes[i];
-    if (!n) throw internal(`there is no node ${i}`);
-    return n;
+  private threadOf(worker: number): Thread {
+    const t = this.threads[worker];
+    if (!t) throw internal(`there is no worker W${worker}`);
+    return t;
   }
 
   private workerOf(i: number): WorkerNode {
@@ -227,7 +234,7 @@ export class SimExecution implements Execution {
     const done = out.find((e): e is Extract<WorkerEvent, { type: "SplitDone" }> => e.type === "SplitDone");
     const failed = out.find((e): e is Extract<WorkerEvent, { type: "SplitFailed" }> => e.type === "SplitFailed");
     this.units.push({
-      id: this.units.length, pipeline: work.pipeline.index, worker: w.id, core: 0, split: s.id, attempt: work.assigned.attempt, label: s.label,
+      id: this.units.length, pipeline: work.pipeline.index, worker: w.id, thread: this.threadOf(w.id).id, split: s.id, attempt: work.assigned.attempt, label: s.label,
       report: done?.unit ?? null, failed: failed?.error ?? null, start, end, seq: this.events.length,
     });
     const refs: Refs = { worker: w.id, pipeline: work.pipeline.index, split: s.id, partition: s.partition ?? undefined };
@@ -300,7 +307,7 @@ export class SimExecution implements Execution {
   }
 
   async wave(): Promise<number> {
-    const used = new Set<number>();
+    const used = new Set<Thread>();
     let ran = 0;
     for (;;) {
       this.check();
@@ -308,8 +315,8 @@ export class SimExecution implements Execution {
       const a = this.loop.peek();
       if (!a) break;
       if (a.kind === "unit") {
-        if (used.has(a.unit.node)) break;
-        used.add(a.unit.node);
+        if (used.has(a.unit.thread)) break;
+        used.add(a.unit.thread);
         ran++;
       }
       await this.loop.advance();
@@ -357,7 +364,7 @@ export class SimExecution implements Execution {
     if (!a) return null;
     if (a.kind === "deliver") return { node: null, kind: "event", label: describeMessage(a.event), refs: {} };
     const s = a.unit.work.assigned.split;
-    return { node: a.unit.node, kind: "split", label: s.label, refs: { pipeline: a.unit.work.pipeline.index, split: s.id } };
+    return { node: a.unit.worker.id, kind: "split", label: s.label, refs: { pipeline: a.unit.work.pipeline.index, split: s.id } };
   }
 
   /** Why a pending split was blocked right after step `at` (the coordinator's rule,
@@ -464,7 +471,8 @@ export class SimExecution implements Execution {
       cluster: this.cluster, settings: this.plan.settings, queue_depth: this.coordinator.settings.queueDepth,
       pipelines, splits,
       units: units.map((u) => ({
-        id: u.id, node: u.worker, core: u.core, group: `P${u.pipeline}`, pipeline: u.pipeline, worker: u.worker, split: u.split, attempt: u.attempt, label: u.label, seq: u.seq, failed: u.failed,
+        id: u.id, node: u.worker, thread: u.thread, group
+: `P${u.pipeline}`, pipeline: u.pipeline, worker: u.worker, split: u.split, attempt: u.attempt, label: u.label, seq: u.seq, failed: u.failed,
         start_ms: u.start / 1e6, end_ms: u.end / 1e6,
         time_ms: Object.fromEntries(CATEGORIES.map((c) => [c, (u.report?.time[c] ?? 0) / 1e6])),
         segments: (u.report?.segments ?? []).map(([k, a, b]) => [k, a / 1e6, b / 1e6] as const),

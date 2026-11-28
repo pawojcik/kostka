@@ -16,17 +16,20 @@ const nodes = (n: number) => Array.from({ length: n }, (_, i) => new Node(i, 1, 
  * unit sends an event when it ends. Returns what happened, in order. */
 function harness(n: number, work: number[], ns: number) {
   const ns_ = nodes(n);
+  const threads = ns_.map((x) => x.thread());
   const left = [...work];
   const log: string[] = [];
   const loop: EventLoop<string, Runnable> = new EventLoop<string, Runnable>(ns_, {
-    runnable: () => ns_.filter((x) => x.up && (left[x.id] ?? 0) > 0).map((x) => ({ node: x.id, core: 0, arrived: 0 })),
+    runnable: () => ns_.filter((x) => x.up && (left[x.id] ?? 0) > 0).map((x) => ({ thread: threads[x.id]!, arrived: 0 })),
     run: async (r, start) => {
-      const u = ns_[r.node]!.begin(r.core, start);
+      const u = r.thread.begin(start);
       u.cpu(ns);
       const t = u.end(true);
-      left[r.node]!--;
-      log.push(`run N${r.node} @${start}`);
-      loop.send(t.end, r.node, `done N${r.node} @${t.end}`);
+      const id = r.thread.node.id;
+      left[id]!--;
+      log.push(`run N${id} @${start}`);
+      loop.send(t.end, id, `done N${id} @${t.end}`);
+
     },
     deliver: (e, at) => log.push(`deliver ${e} (at ${at})`),
   });

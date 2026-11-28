@@ -3,7 +3,7 @@
 // store, reading a block another node holds, and fetching a broadcast from the driver.
 // The simulation (sim.ts) implements them on the cluster; real IO could instead.
 
-import type { Category } from "../../../core/time.ts";
+import type { Category, SegmentKind } from "../../../core/time.ts";
 import type { Row } from "../../../core/types.ts";
 
 /** The unit of work running when memory is reserved: it pays for disk writes. */
@@ -44,7 +44,8 @@ export type BlockRead =
   /** The node is up but holds no such block (it was freed). */
   | { readonly kind: "missing" };
 
-/** Where one task's time goes: its slot's core, and the node's IO channel. */
+/** Where one task's time goes: on its slot's thread, waiting for the node's cores, network
+ * and disk as it needs them. */
 export interface TaskClock {
   /** CPU time is measured (the cost model's numbers are then ignored). */
   readonly measured: boolean;
@@ -58,11 +59,11 @@ export interface TaskClock {
   /** Bytes to or from another node, or the driver. */
   network(bytes: number, dir: "in" | "out"): void;
   /** Ends the task, `finished` or failed: where its time went. */
-  end(finished: boolean): { start: number; end: number; time: Record<Category, number>; segments: [Category | "wait", number, number][] };
+  end(finished: boolean): { start: number; end: number; time: Record<Category, number>; segments: [SegmentKind, number, number][] };
 }
 
 export interface ExecutorPorts {
-  /** A clock for a task in slot `slot` (on that core of the node), from `start`. */
+  /** A clock for a task in slot `slot` (on that slot's thread of the node), from `start`. */
   begin(slot: number, start: number): TaskClock;
   /** Block `block` of node `node`. */
   readBlock(node: number, block: number): BlockRead;

@@ -58,7 +58,7 @@ export const SPARK_STEPS: readonly StepKindInfo[] = [
   { kind: "JobStart", by: "scheduler", label: "JobStart", bad: false, doc: "a job starts: the query's result, or a broadcast that a later job reads; a job starts once the broadcasts it needs are made" },
   { kind: "StageSubmitted", by: "scheduler", label: "StageSubmitted", bad: false, doc: "a stage is submitted: every parent stage is done, so its tasks can be given to free slots. Stages are barriers" },
   { kind: "TaskStart", by: "scheduler", label: "TaskStart", bad: false, doc: "the driver launches a task in a free slot (LaunchTask): the executor with the most free slots first" },
-  { kind: "TaskRan", by: "node", label: "task ran", bad: false, doc: "an executor ran a task in a slot, on that slot's core: what it read and wrote; it sends TaskFinished or TaskFailed" },
+  { kind: "TaskRan", by: "node", label: "task ran", bad: false, doc: "an executor ran a task in a slot: what it read and wrote; it sends TaskFinished or TaskFailed" },
   { kind: "TaskEnd", by: "scheduler", label: "TaskEnd", bad: false, doc: "the driver handles TaskFinished (a map task's MapStatus is registered, or a result task's rows kept) or TaskFailed (the partition runs again, up to maxTaskFailures)" },
   { kind: "StageCompleted", by: "scheduler", label: "StageCompleted", bad: false, doc: "every partition of a stage has its output: waiting stages may be submitted, and shuffles and broadcasts nobody reads any more are removed" },
   { kind: "JobEnd", by: "scheduler", label: "JobEnd", bad: false, doc: "a job's result stage is done: a broadcast is made (executors fetch it from the driver), or the query's result is in" },

@@ -1,7 +1,10 @@
 // kostka's steps and rows must not change when the code around it moves (ADR 0001):
 // every SQL-vs-SQLite query on 1, 3 and 4 nodes, with the cost model, against a
-// fixture recorded from main before the change (test/fixtures/golden-kostka.json).
-// With 2 cores per node they are the same too: kostka uses core 0 only.
+// fixture (test/fixtures/golden-kostka.json). It was recorded before the engine
+// seam, and again when a node's cores, network and disk became separate resources
+// used by threads: the simulated times changed then, by design, and the steps did
+// not. With 2 cores per node they are the same too: a worker runs on one thread,
+// which never waits for a core.
 import { before, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";

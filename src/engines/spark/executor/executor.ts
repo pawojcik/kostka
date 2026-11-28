@@ -4,7 +4,7 @@
 // from the driver and reports back with events; it never sees the driver's state, and
 // reads other nodes' shuffle files only through its ports.
 //
-//   LaunchTask      -> the task waits in its slot until the slot's core runs it
+//   LaunchTask      -> the task waits in its slot until the slot runs it
 //   a task runs     -> TaskFinished: a map task's MapStatus, or a result task's rows,
 //                      and its metrics (or TaskFailed: an error, or FetchFailed)
 //   RemoveShuffle   -> deletes its shuffle files of that shuffle
@@ -28,7 +28,7 @@ import { TaskMemory } from "./task-memory.ts";
 
 export type LaunchTask = Extract<Command, { type: "LaunchTask" }>;
 
-/** A task in a slot, waiting for its core. */
+/** A task in a slot, waiting for the slot to run it. */
 export interface SlotTask {
   readonly cmd: LaunchTask;
   /** When it arrived. */
@@ -95,7 +95,7 @@ export class Executor {
     this.ports.blocks.drop(f.block);
   }
 
-  /** The tasks waiting in their slots: each slot's core can start its own. */
+  /** The tasks waiting in their slots: each slot can start its own. */
   waiting(): { slot: number; task: SlotTask }[] {
     if (this.gone) return [];
     return this.slots.flatMap((t, slot) => (t ? [{ slot, task: t }] : []));

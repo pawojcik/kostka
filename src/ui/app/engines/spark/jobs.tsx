@@ -75,7 +75,7 @@ export function JobsView({ q, state }: { q: Query; state: Json }) {
             </table>
           </div>
         )}
-        <p class="note">launched: in its slot, waiting for its core; reporting: it ran, and its TaskFinished is on the way to the driver; lost: its node was gone first (it runs again elsewhere, and this is not counted as a failure).</p>
+        <p class="note">launched: in its slot, waiting for the slot to run it; reporting: it ran, and its TaskFinished is on the way to the driver; lost: its node was gone first (it runs again elsewhere, and this is not counted as a failure).</p>
       </section>
     </div>
   );

@@ -32,6 +32,9 @@ export interface EngineViews {
   /** What runs on a node, as the views call it ("worker"), and its short name ("W1"). */
   readonly nodeNoun: string;
   nodeName(node: number): string;
+  /** A thread's lane on the timeline, by its node and its number on the node: the
+   * engine's runner or slot that runs on it ("W1", "executor 0 · slot 1"). */
+  threadName(node: number, thread: number): string;
   /** What a unit is, in the engine's words ("split"). */
   readonly unitNoun: string;
   /** How units are colored, for the views' notes ("colored by pipeline"). */

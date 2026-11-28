@@ -266,7 +266,7 @@ function Controls({ q }: { q: Query }) {
             <h4>3 · Cluster <span class="faint">the machines</span></h4>
             <p class="note">{isSpark
               ? "One executor per node, with a task slot per core. Each running task gets memory / cores: a Sort that outgrows it spills to disk, a hash aggregate fails the task. Shuffle files go to the node's disk; a full disk fails the task."
-              : "Output waiting for the next pipeline spills to disk when memory runs short; a full disk fails the query, and so does a hash table or aggregate that doesn't fit in memory. kostka runs one split at a time per worker, on core 0."}</p>
+              : "Output waiting for the next pipeline spills to disk when memory runs short; a full disk fails the query, and so does a hash table or aggregate that doesn't fit in memory. kostka runs one split at a time per worker, on a thread of its node: the split uses a core only for its CPU work."}</p>
             <div class="row">
               {sel(isSpark ? "Nodes" : "Workers", o.cluster.nodes, info.cluster.nodes.map((w: number) => [w, String(w)]), (v) => set(() => (o.cluster.nodes = Number(v))))}
               <span data-tour="cores">{sel("Cores per node", o.cluster.cores, [1, 2, 4, 8].map((c) => [c, String(c)] as [number, string]), (v) => set(() => (o.cluster.cores = Number(v))))}</span>
@@ -296,7 +296,7 @@ function Controls({ q }: { q: Query }) {
         <button class="btn primary" data-tour="compile" disabled={S.busy} onClick={() => compile(q)}>{q.plans ? "Recompile" : "Compile"}</button>
         <button class="btn" data-tour="step" disabled={!canStep} title="Goes to the next step, running the simulation if it has not happened yet" onClick={() => act(q, "step")}>Step</button>
         <button class="btn" data-tour="next" disabled={!canStep} title={`Goes to the next step where a ${v.nodeNoun} ran a ${unit}`} onClick={() => act(q, "next")}>Next {unit}</button>
-        <button class="btn" data-tour="wave" disabled={!canRun} title={`Runs until each ${v.nodeNoun} (each core, for tasks) that can ran one ${unit}`} onClick={() => act(q, "wave")}>Wave</button>
+        <button class="btn" data-tour="wave" disabled={!canRun} title={`Runs until each ${v.nodeNoun} (each task slot, for tasks) that can ran one ${unit}`} onClick={() => act(q, "wave")}>Wave</button>
         <button class="btn" data-tour="finish" disabled={!canRun} title="Runs until the work running now is done" onClick={() => act(q, "finish")}>Finish {st ? v.running(st) : ""}</button>
         <button class="btn" data-tour="run" disabled={!canRun} onClick={() => act(q, "run")}>Run to the end</button>
         <span class="grow" />

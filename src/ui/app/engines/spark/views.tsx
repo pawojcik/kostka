@@ -22,12 +22,14 @@ export const SPARK_VIEWS: EngineViews = {
   schedulerNoun: "driver",
   nodeNoun: "executor",
   nodeName: (node) => `E${node}`,
+  // each task slot of an executor is a thread of its node
+  threadName: (node, thread) => `executor ${node} · slot ${thread}`,
   unitNoun: "task",
   unitColors: "colored by stage",
   unit: (u: Json, q: Query) => ({
     cls: `${pc(u.stage)} ${u.failed ? "failed" : ""} ${u.attempt > 0 || u.stage_attempt > 0 ? "again" : ""}`,
     text: `S${u.stage}`,
-    title: `${taskName(u)} on E${u.node}, slot ${u.core}${u.failed ? `\nfailed: ${u.failed}` : ""}\n${ms(u.start_ms)} → ${ms(u.end_ms)}`,
+    title: `${taskName(u)} on E${u.node}, slot ${u.thread}${u.failed ? `\nfailed: ${u.failed}` : ""}\n${ms(u.start_ms)} → ${ms(u.end_ms)}`,
     on: (q.sel?.kind === "task" && q.sel.id === u.tid) || (q.sel?.kind === "stage" && q.sel.id === u.stage),
     select: () => { q.sel = { kind: "stage", id: u.stage }; update(); },
   }),
@@ -56,7 +58,7 @@ export const SPARK_VIEWS: EngineViews = {
     // the node's output is its topmost operator's (the lowest id: ids are preorder)
     return ops.reduce((a: Json, b: Json) => (b.id < a.id ? b : a)).rows;
   },
-  controlsNote: <p class="note"><b>Compile</b> analyzes the SQL, runs the chosen rules, plans the Spark plan and cuts it into jobs and stages, pinned to the tables' current versions. <b>Step</b> goes to the next step: the driver starting a job, submitting a stage, launching a task or handling its end; an executor running a task; a stage or job done. It runs the simulation when that step has not happened yet. <b>Next task</b> goes on to the next task an executor ran. <b>Wave</b> runs until each core that can ran one task. <b>Finish</b> runs until the stages running now are done. Every step, with its messages, stays in the history.</p>,
+  controlsNote: <p class="note"><b>Compile</b> analyzes the SQL, runs the chosen rules, plans the Spark plan and cuts it into jobs and stages, pinned to the tables' current versions. <b>Step</b> goes to the next step: the driver starting a job, submitting a stage, launching a task or handling its end; an executor running a task; a stage or job done. It runs the simulation when that step has not happened yet. <b>Next task</b> goes on to the next task an executor ran. <b>Wave</b> runs until each task slot that can ran one task. <b>Finish</b> runs until the stages running now are done. Every step, with its messages, stays in the history.</p>,
   tabs: [
     { key: "spark-plan", label: "Plan by stage", view: ({ q, state }) => <StagePlanView q={q} state={state} /> },
     { key: "spark-jobs", label: "Jobs · Stages · Tasks", view: ({ q, state }) => <JobsView q={q} state={state} /> },

@@ -1,7 +1,8 @@
 // The Spark-style engine's Executors tab: the timeline (a row per node, a lane per
-// core: slot i runs on core i), then a card per executor: its task slots, busy (with
-// which task) or free; the memory each running task may hold; what its node holds in
-// memory and on disk (shuffle files, broadcast tables, task memory, spilled runs);
+// task slot: each slot is a thread of the node), then a card per executor: its task
+// slots, busy (with which task) or free; the memory each running task may hold; what
+// its node holds in memory and on disk (shuffle files, broadcast tables, task memory,
+// spilled runs);
 // the shuffle files and broadcasts it holds, and its failed tasks; and a button that
 // stops its node (a failure). Then the driver's log.
 
@@ -32,12 +33,13 @@ export function ExecutorsView({ q, state }: { q: Query; state: Json }) {
       <section class="panel stack">
         <div class="row"><h4 class="grow">Timeline</h4><span class="note">simulated time: {ms(elapsed)} · {n(state.units_run)} tasks · step {n(state.at)} of {n(state.events - 1)}</span></div>
         <Timeline q={q} state={state} />
-        <p class="note">A row per executor and a lane per core: slot i runs its tasks on core i, so a node with 2 cores runs 2 tasks side by side. Each rectangle is a task, colored by stage (striped: it ran again; outlined in red: it failed). Hatched: waiting for the node's IO channel, which its cores share. Times are simulated: CPU {state.cluster.cpu === "model" ? "from the cost model" : "as measured in this browser"}, IO from bytes and the IO profile.</p>
+        <p class="note">A row per executor and a lane per task slot. Each slot is a thread of the node: it runs one task at a time, and the node's slots run side by side. Each rectangle is a task, colored by stage (striped: it ran again; outlined in red: it failed). Hatched: waiting for one of the node's cores, its network or its disk, which its slots share. Times are simulated: CPU {state.cluster.cpu === "model" ? "from the cost model" : "as measured in this browser"}, IO from bytes and the IO profile.</p>
       </section>
       <div class="wgrid" data-tour="executors">
         {state.nodes.map((w: Json) => {
           const gone = w.status === "gone";
-          const tm = { ...w.time_ms, idle: Math.max(0, elapsed * w.cores.length - w.busy_ms) };
+          const slots: number = w.threads.length;
+          const tm = { ...w.time_ms, idle: Math.max(0, elapsed * slots - w.busy_ms) };
           const files: Json[] = w.shuffle_files ?? [];
           const byShuffle = new Map<number, { count: number; bytes: number }>();
           for (const f of files) {
@@ -51,13 +53,14 @@ export function ExecutorsView({ q, state }: { q: Query; state: Json }) {
               <div class="row"><b class="grow">Executor {w.node}</b>{gone ? <span class="chip bad">gone</span> : <StopButton q={q} state={state} w={w.node} />}</div>
               <span class="note">{n(w.runs)} tasks · busy {ms(w.busy_ms)} · {n(w.failed_tasks)} failed</span>
               <div class="slots" data-tour={`slots-${w.node}`}>
-                {w.cores.map((_: Json, slot: number) => {
+                {w.threads.map((_: Json, slot: number) => {
                   const t = (w.running ?? []).find((x: Json) => x.slot === slot);
-                  return <span class={`slot ${t ? `busy ${pc(t.stage)}` : ""}`} title={t ? `slot ${slot}: task ${t.partition}.${t.attempt} of stage ${t.stage} (TID ${t.tid})${t.ran ? ", ran: its TaskFinished is on the way" : ", waiting for core " + slot}` : `slot ${slot}: free`}>{t ? `S${t.stage}·${t.partition}` : "free"}</span>;
+                  return <span class={`slot ${t ? `busy ${pc(t.stage)}` : ""}`} title={t ? `slot ${slot}: task ${t.partition}.${t.attempt} of stage ${t.stage} (TID ${t.tid})${t.ran ? ", ran: its TaskFinished is on the way" : ", waiting for its turn on the node"}` : `slot ${slot}: free`}>{t ? `S${t.stage}·${t.partition}` : "free"}</span>;
                 })}
               </div>
-              <TimeBar tm={tm} scale={Math.max(elapsed * w.cores.length, busiest)} legend={false} />
-              <div class="wl">memory per running task: {bytes(state.settings.memory_share)} (memory / {w.cores.length} core{w.cores.length === 1 ? "" : "s"})</div>
+              <TimeBar tm={tm} scale={Math.max(elapsed * slots, busiest)} legend={false} />
+              <div class="wl">memory per running task: {bytes(state.settings.memory_share)} (memory / {slots} slot{slots === 1 ? "" : "s"})</div>
+
               <div class="wl">memory {bytes(w.memory.used)} of {bytes(w.memory.capacity)} · peak {bytes(w.memory.peak)}</div>
               <Strip items={w.memory.items} cap={w.memory.capacity} />
               <div class="wl">disk {bytes(w.disk.used)} of {bytes(w.disk.capacity)} · peak {bytes(w.disk.peak)}</div>

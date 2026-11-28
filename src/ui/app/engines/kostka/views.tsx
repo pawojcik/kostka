@@ -18,6 +18,8 @@ export const KOSTKA_VIEWS: EngineViews = {
   schedulerNoun: "coordinator",
   nodeNoun: "worker",
   nodeName: (node) => `W${node}`,
+  // a worker runs its splits on one thread of its node
+  threadName: (node) => `W${node}`,
   unitNoun: "split",
   unitColors: "colored by pipeline",
   unit: (u: Json, q: Query) => ({

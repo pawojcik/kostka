@@ -1,14 +1,15 @@
 // The settings of the simulated cluster a query runs on, and the IO profiles it
 // prices IO with. Every engine runs on the same cluster:
 //
-// - Nodes: `nodes` simulated machines, each with `cores` cores (node.ts). An engine
-//   places its own workers on them.
+// - Nodes: `nodes` simulated machines, each with `cores` cores, a network interface
+//   and a local disk (node.ts). An engine starts its own threads on them.
 // - CPU time is measured (the time the engine's code actually ran, with
 //   performance.now()) or, with cpu: "model", computed from the cost model (core/cost.ts),
 //   which makes every run take the same simulated time.
-// - IO time is computed from bytes and an IOProfile: shared table storage (read by
-//   scans), each node's local disk (spilling) and the network (between nodes, and to
-//   the scheduler).
+// - IO time is computed from bytes and an IOProfile: each node's local disk
+//   (spilling, shuffle files), the network (between nodes, and to the scheduler),
+//   and shared table storage, which scans read over the network: a table read is
+//   priced by the slower of the two.
 // - Memory and disk: each node has a capacity of each (memory.ts decides what
 //   spills, and fails the unit when something doesn't fit).
 
@@ -23,25 +24,40 @@ export interface IOProfile {
   readonly networkLatencyMs: number;
 }
 
-export type Device = "storage" | "disk" | "network";
+/** A node's own devices: its local disk and its network interface. */
+export type Device = "disk" | "network";
 
-/** Simulated ns to move `bytes` on a device in one request. */
+/** Simulated ns to move `bytes` in one request: the latency, then the bytes at `mbs`
+ * MB/s (0: no cost). */
+function cost(latencyMs: number, mbs: number, bytes: number): number {
+  return Math.round(latencyMs * 1e6 + (mbs ? (bytes / (mbs * 1e6)) * 1e9 : 0));
+}
+
+/** Simulated ns to move `bytes` on a node's device in one request. */
 export function ioCost(p: IOProfile, device: Device, bytes: number): number {
-  const mbs = p[`${device}MBs`], latency = p[`${device}LatencyMs`];
-  return Math.round(latency * 1e6 + (mbs ? (bytes / (mbs * 1e6)) * 1e9 : 0));
+  return cost(p[`${device}LatencyMs`], p[`${device}MBs`], bytes);
+}
+
+/** Simulated ns to read `bytes` of table storage in one request: it comes over the
+ * node's network, so at the slower of the storage's and the network's bandwidth,
+ * after the storage's latency. A bandwidth of 0 costs nothing, so it never is the
+ * slower one. */
+export function tableReadCost(p: IOProfile, bytes: number): number {
+  const rates = [p.storageMBs, p.networkMBs].filter((mbs) => mbs > 0);
+  return cost(p.storageLatencyMs, rates.length ? Math.min(...rates) : 0, bytes);
 }
 
 export const IO_PROFILES: Record<string, IOProfile> = Object.fromEntries([
-  { name: "cloud", label: "Cloud: object storage 200 MB/s, SSD 500 MB/s, 1 Gbit/s network", storageMBs: 200, storageLatencyMs: 5, diskMBs: 500, diskLatencyMs: 0.1, networkMBs: 125, networkLatencyMs: 0.5 },
-  { name: "fast", label: "Fast: local NVMe storage and disks, 10 Gbit/s network", storageMBs: 2000, storageLatencyMs: 0.2, diskMBs: 3000, diskLatencyMs: 0.02, networkMBs: 1250, networkLatencyMs: 0.05 },
-  { name: "slow", label: "Slow: remote storage 50 MB/s, HDD 150 MB/s, 100 Mbit/s network", storageMBs: 50, storageLatencyMs: 20, diskMBs: 150, diskLatencyMs: 5, networkMBs: 12.5, networkLatencyMs: 1 },
+  { name: "cloud", label: "Cloud: object storage 200 MB/s over a 1 Gbit/s network, SSD 500 MB/s", storageMBs: 200, storageLatencyMs: 5, diskMBs: 500, diskLatencyMs: 0.1, networkMBs: 125, networkLatencyMs: 0.5 },
+  { name: "fast", label: "Fast: storage 2000 MB/s over a 10 Gbit/s network, NVMe disks", storageMBs: 2000, storageLatencyMs: 0.2, diskMBs: 3000, diskLatencyMs: 0.02, networkMBs: 1250, networkLatencyMs: 0.05 },
+  { name: "slow", label: "Slow: remote storage 50 MB/s over a 100 Mbit/s network, HDD 150 MB/s", storageMBs: 50, storageLatencyMs: 20, diskMBs: 150, diskLatencyMs: 5, networkMBs: 12.5, networkLatencyMs: 1 },
   { name: "none", label: "No IO cost: CPU time only", storageMBs: 0, storageLatencyMs: 0, diskMBs: 0, diskLatencyMs: 0, networkMBs: 0, networkLatencyMs: 0 },
 ].map((p) => [p.name, p]));
 
 export interface ClusterConfig {
   /** Simulated machines. */
   readonly nodes: number;
-  /** Cores per node: each runs one unit of work at a time, on its own clock. */
+  /** Cores per node: each does one thread's CPU work at a time. */
   readonly cores: number;
   /** Each node's memory. */
   readonly memoryMB: number;

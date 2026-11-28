@@ -54,8 +54,9 @@ src/
   sql/          the compiler front end: lexer, parser, AST, analyzer, logical plan
     optimizer/  rules, cardinality estimates
   cluster/      the simulated cluster every engine runs on (infrastructure): settings
-                and IO profiles, nodes (cores, clocks, the IO channel), memory and
-                disk, blocks and the data plane, the event loop and its history
+                and IO profiles, nodes (cores, network, disk) and the threads
+                that run on them, memory and disk space, blocks and the data
+                plane, the event loop and its history
   execution/    the seam: what an engine is, an Execution, the state every engine
                 shows (ExecState), and the registry of engines
   api/          Database (tables + loaders + queries) and CompiledQuery
@@ -518,8 +519,8 @@ IO time is always computed, from bytes and the IO profile.
 
 A query runs on an **engine** (`execution/engine.ts`). An engine takes the optimized
 plan, plans it in its own way and runs it on the shared simulated **cluster**
-(`cluster/`): nodes with cores, memory, disk, blocks and an IO channel, an event loop
-and a history of steps. The API, the Session and the workbench's shared views see
+(`cluster/`): nodes with cores, a network interface, a disk, memory and blocks,
+threads that run units of work on them, an event loop and a history of steps. The API, the Session and the workbench's shared views see
 only what every engine has (an `Execution` and its `ExecState`); each engine's own
 objects pass through its state to its own views. A query picks its engine by name
 (`engine`: `kostka`, the default, or `spark`); an unknown name fails with
@@ -564,7 +565,7 @@ of P1 that W0 runs.
   `NodeBlocks`); the node's memory decides spilling (blocks first, oldest first;
   state that cannot fit fails the split with `OutOfMemoryError`, and a block that
   doesn't fit on its disk with `OutOfDiskError`). It runs one split at a time, the
-  one that arrived first, on core 0 of its node.
+  one that arrived first, on a thread of its node.
 
 Commands (coordinator → worker) and events (→ coordinator), `engines/kostka/protocol.ts`:
 
@@ -630,22 +631,41 @@ coordinator recovers from **lineage**, without restarting the query:
 ### Infrastructure: the cluster (`cluster/`) and the simulation (`sim.ts`)
 
 The cluster is shared by every engine; `engines/kostka/sim.ts` places one worker on
-each node and connects the coordinator and the workers to it.
+each node, with a thread of its own, and connects the coordinator and the workers
+to it.
 
-- **Nodes** (`node.ts`): `nodes` simulated machines, each with `cores` cores, its
-  memory and disk (`memory.ts`), its blocks (`blocks.ts`) and one **IO channel**
-  (its storage, disk and network bandwidth). Each core has its own clock and runs one
-  **unit** of work at a time (for kostka, a split). A unit is laid out on its core's
-  timeline as segments of CPU, storage read, network, spill write and spill read.
-  CPU segments of units on different cores overlap; IO segments take turns on the
-  channel, and the time a unit waits for it is a **wait** segment. With one core in
-  use nothing waits.
+- **Nodes** (`node.ts`): `nodes` simulated machines. Each has its memory and disk
+  space (`memory.ts`), its blocks (`blocks.ts`), and four **resources** that are
+  booked separately (`resource.ts`):
+
+  | resource | what it is | priced by |
+  |---|---|---|
+  | **cores** | `cores` of them; each does one thread's CPU work at a time | CPU time (measured, or the cost model) |
+  | **network in** | table reads, and bytes from other nodes or the scheduler | latency and MB/s of the IO profile; a table read: the storage's latency, at the slower of the storage's and the network's MB/s |
+  | **network out** | bytes the node sends | the network's latency and MB/s |
+  | **disk** | spilling, and reading spilled data back | the disk's latency and MB/s |
+
+  The network in, the network out and the disk each do one transfer at a time; the
+  interface is full duplex, so sending and receiving don't wait for each other.
+- **Threads** (`thread.ts`): an engine starts the threads it needs on a node (kostka
+  one per worker, Spark one per task slot). A thread runs one **unit** of work at a
+  time (for kostka, a split), on its own clock. A thread is not a core: its unit
+  asks the node for each piece of work in turn, and each piece starts at the
+  earliest time, from the unit's cursor on, when its resource is free for as long
+  as it takes. So a unit waits for a core only for its CPU work, for the network
+  only for its transfers, and for the disk only for its disk IO, and it holds no
+  core while it waits for or does IO. A unit is laid out as segments of CPU, storage
+  read, network, spill write and spill read, and the time it waited is a **wait**
+  segment that names what it waited for: `wait:cpu`, `wait:network` or `wait:disk`.
+  On a node with 2 cores and 6 threads, at most 2 units do CPU work at once; the
+  others wait for a core, or use the network or the disk meanwhile.
 - **Transport and executor** (`loop.ts`, the `EventLoop`): events go through a queue
   ordered by simulated time, so the scheduler (kostka's coordinator) handles them in
-  the order they happened; commands reach a node at once. A core runs a unit when it
-  has one, starting at the later of its clock and when the unit arrived; the loop
+  the order they happened; commands reach a node at once. A thread runs a unit when
+  it has one, starting at the later of its clock and when the unit arrived; the loop
   always does the earliest thing that can happen (an event to deliver first on a
-  tie, then a unit to start).
+  tie, then a unit to start). So nothing is booked before the loop's time, and every
+  resource forgets the bookings that ended before it.
 - **History** (`loop.ts`): every step with its messages, and a frame of every node
   right after it (a node the step did not touch shares the frame before).
 - **Data plane** (`blocks.ts`): a node reads a block from the node holding it:
@@ -654,12 +674,13 @@ each node and connects the coordinator and the workers to it.
 - **Failures**: `stopNode(n)` stops a node just before the next thing happens: its
   events not yet delivered are lost with it, and kostka's coordinator gets
   `WorkerGone`.
-- **Table storage**: data files are read from shared storage (storage time).
+- **Table storage**: data files are read from shared storage over the node's
+  network in (storage time, counted in the node's `network_in` bytes too).
 - **Settings** (`config.ts`): nodes (1 to 64, the workbench offers 1, 2, 4 and 8;
-  `workers` is another name for it), cores per node (1 to 64, default 1; kostka uses
-  core 0 only, the Spark-style engine every core), memory per node (default 2 MB),
-  disk per node (default 16 MB), an IO profile (cloud, fast, slow, none: bandwidth
-  and latency of shared storage, local disk and network), batch rows (the size of a
+  `workers` is another name for it), cores per node (1 to 64, default 1; kostka runs
+  one thread per node, the Spark-style engine one per core), memory per node
+  (default 2 MB), disk per node (default 16 MB), an IO profile (cloud, fast, slow,
+  none: bandwidth and latency of shared storage, local disk and network), batch rows (the size of a
   batch, and of the pieces a sink writes; default 4,096), split rows, CPU time
   (measured or model). The small memory default makes the larger examples spill now
   and then.
@@ -692,9 +713,10 @@ interface Execution {
 ```
 
 `ExecState` has what every engine shows: `engine`, `at`, `events`, `event`, `done`,
-`failed`, `elapsed_ms`, `next`, `cluster`, `nodes` (each node's frame: status, each
-core's clock, time by category, bytes, memory and disk), `units` (each unit on its
-node and core: start, end, label, group, failure, segments) and `result_rows`; then
+`failed`, `elapsed_ms`, `next`, `cluster`, `nodes` (each node's frame: status, its
+cores, each thread's clock, time by category, bytes, memory and disk), `units` (each
+unit on its node and thread: start, end, label, group, failure, segments) and `result_rows`; then
+
 the engine's own objects (kostka: pipelines, splits, buffers, filters, the log; Spark:
 operators, joins, jobs, stages, tasks, shuffles, the log).
 `Engines` (`registry.ts`) holds the engines a Database was given, by name.
@@ -806,8 +828,9 @@ The **driver** (`driver/`, domain) reads no rows but the result's and the broadc
   reduce partition). Reduce tasks are launched with these locations.
 
 An **executor** (`executor/`, domain), one per node:
-- **task slots**: one per core (Spark's spark.task.cpus = 1). Slot *i* runs its task on
-  core *i*, so a node's tasks run side by side and share its IO channel.
+- **task slots**: one per core (Spark's spark.task.cpus = 1). Each slot is a thread
+  of the node, so a node's tasks run side by side; a task waits for one of the
+  node's cores, its network or its disk only while another task uses it.
 - **block manager**: the node's shuffle files (on its disk) and the broadcasts it has
   fetched (in its memory). A broadcast is fetched from the driver once per executor and
   built into one hash table, which every task there shares.
@@ -842,8 +865,9 @@ Commands (driver → executor) and events (→ driver), `protocol.ts`:
 
 ### Time and the cluster (`sim.ts`)
 
-Executor *i* is on node *i*; `sim.ts` turns the driver's commands into tasks on cores,
-and a stopped node into ExecutorLost. A task is a unit on its slot's core: CPU from
+Executor *i* is on node *i*; `sim.ts` turns the driver's commands into tasks on its
+slots' threads, and a stopped node into ExecutorLost. A task is a unit on its slot's
+thread: CPU from
 the shared cost model (or measured), reading Parquet from storage, writing and reading
 shuffle files and spilled runs on the node's disk (the spill write and spill read
 segments), and fetching a shuffle file from another node, or a broadcast from the
@@ -954,8 +978,10 @@ not available (another tab holds it, a private window) everything is in memory.
   pipeline's color, of 20)
   and result. All of them
   show the query as it was right after the step chosen. The timeline has a row per
-  node and a lane per core in it; a unit's time waiting for the node's IO channel is
-  hatched. Plan, steps, trace, the timeline and result are shared by every engine
+  node and a lane per thread in it, named by the engine (kostka "W0"; Spark
+  "executor 0 · slot 1"); a unit's time waiting for a core, the network or the disk
+  is hatched, a pattern for each, with a legend. Plan, steps,
+ trace, the timeline and result are shared by every engine
   (`app/timeline.tsx`, `events.tsx`, `trace.tsx`); program, query state and workers
   are kostka's own (`app/engines/kostka/`), and the query tab picks an engine's views
   by `state.engine` (`app/engines/index.ts`). The Spark-style engine's own views
@@ -987,7 +1013,8 @@ cover the planner (broadcast or shuffle, jobs, stages and task counts), the driv
 the executor with no simulation, stages as barriers, slots and cores, recovery from a
 node stopped at 20 steps, out of memory after 4 attempts, and a sort that spills; the
 shared kernels have their own (`test/core/kernels.test.ts`).
-kostka's steps and rows are checked against a fixture recorded before the engine seam
+kostka's steps and rows are checked against a fixture recorded before the engine seam,
+and again when nodes got threads and separate resources (which changed the times),
 (`test/fixtures/golden-kostka.json`), on 1 and 2 cores. A toy engine registered only
 in the tests runs through the Database and the Session, the cluster's parts have
 unit tests with no engine, and a test checks that the shared layers import no engine.

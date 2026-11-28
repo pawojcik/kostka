@@ -18,7 +18,8 @@ import type { Row } from "../core/types.ts";
 import type { PlanNode } from "../sql/plan.ts";
 import type { TableReader } from "../storage/table-reader.ts";
 import type { ClusterConfig } from "../cluster/config.ts";
-import type { NodeFrame, SegmentKind } from "../cluster/node.ts";
+import type { NodeFrame } from "../cluster/node.ts";
+import type { SegmentKind } from "../cluster/thread.ts";
 import type { LoggedMessage, Step } from "../cluster/loop.ts";
 
 export type { LoggedMessage };
@@ -58,11 +59,12 @@ export interface Engine {
   start(q: EngineStart): Execution;
 }
 
-/** A unit of work on a core's timeline, as every engine shows it. */
+/** A unit of work on a thread's timeline, as every engine shows it. */
 export interface UnitFrame {
   readonly id: number;
   readonly node: number;
-  readonly core: number;
+  /** The thread it ran on: the engine's lane on its node (its number on the node). */
+  readonly thread: number;
   readonly start_ms: number;
   readonly end_ms: number;
   readonly label: string;
@@ -70,8 +72,8 @@ export interface UnitFrame {
   readonly group: string;
   /** Why it failed, if it did. */
   readonly failed: string | null;
-  /** Where its time went on the core's timeline, in ms: CPU, IO, and waits for the
-   * node's IO channel. */
+  /** Where its time went on its thread's timeline, in ms: CPU, IO, and waits for a
+   * core, the network or the disk ("wait:cpu", "wait:network", "wait:disk"). */
   readonly segments: readonly (readonly [kind: SegmentKind, start_ms: number, end_ms: number])[];
 }
 

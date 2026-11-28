@@ -2,13 +2,14 @@
 // domain) wired to the shared infrastructure (cluster/). This file is the adapter
 // between them; it decides nothing about the query.
 //
-// - Nodes: executor i is on node i, with a task slot per core: slot s runs its task
-//   on core s, so tasks on one node run side by side, sharing the node's IO channel.
-//   It uses the node's memory, disk and block store.
+// - Nodes: executor i is on node i, with as many task slots as the node has cores.
+//   Each slot is a thread of the node (cluster/thread.ts): tasks in different slots
+//   run side by side, and wait for the node's cores, network and disk only when
+//   another task is using them. It uses the node's memory, disk and block store.
 // - Transport and executor: the shared event loop (cluster/loop.ts). Commands reach
 //   their executor at once; an executor's events go through the loop's queue, so the
 //   driver handles them in the order they happened. A task runs atomically, laid out
-//   on its core's timeline by its clock (SimTaskClock).
+//   on its slot's thread by its clock (SimTaskClock).
 // - Data plane: a task reads a shuffle file (a block) from the node holding it; the
 //   driver's broadcasts are fetched over the network.
 // - Failures: `stopNode(n)` stops node n just before the next thing happens. The
@@ -20,14 +21,15 @@
 // event it sent), and every node's frame after each.
 
 import { ExecutionError, internal } from "../../core/errors.ts";
-import { CATEGORIES, type Category } from "../../core/time.ts";
+import { CATEGORIES, type Category, type SegmentKind } from "../../core/time.ts";
 import type { Row } from "../../core/types.ts";
 import type { PlanNode } from "../../sql/plan.ts";
 import { BlockLostError, BlockStore, DataPlane } from "../../cluster/blocks.ts";
 import { IO_PROFILES, checkCluster, type ClusterConfig } from "../../cluster/config.ts";
 import { EventLoop, History, type LoggedMessage, type Runnable } from "../../cluster/loop.ts";
 import { MemoryPool } from "../../cluster/memory.ts";
-import { Node, type NodeFrame, type Unit } from "../../cluster/node.ts";
+import { Node, type NodeFrame } from "../../cluster/node.ts";
+import type { Thread, Unit } from "../../cluster/thread.ts";
 import type { ExecEvent, ExecState, Execution } from "../../execution/engine.ts";
 import { DAGScheduler, MAX_STAGE_ATTEMPTS, type Decision } from "./driver/dag-scheduler.ts";
 import type { SparkSettings } from "./engine.ts";
@@ -38,7 +40,7 @@ import type { SparkPlan } from "./physical/planner.ts";
 import type { StagePlan } from "./physical/stages.ts";
 import { describeMessage, taskName, type Command, type DriverEvent, type ExecutorEvent } from "./protocol.ts";
 
-/** A task's time on its core, in the cluster's terms. */
+/** A task's time on its slot's thread, in the cluster's terms. */
 class SimTaskClock implements TaskClock {
   readonly measured: boolean;
   private readonly unit: Unit;
@@ -65,19 +67,19 @@ class SimTaskClock implements TaskClock {
   }
   readStorage(bytes: number): void {
     this.lap();
-    this.unit.io("storage", bytes, "storage_read");
+    this.unit.readTable(bytes);
   }
   writeDisk(bytes: number): void {
     this.lap();
-    this.unit.io("spill_write", bytes, "spill_written");
+    this.unit.disk("write", bytes);
   }
   readDisk(bytes: number): void {
     this.lap();
-    this.unit.io("spill_read", bytes, "spill_read");
+    this.unit.disk("read", bytes);
   }
   network(bytes: number, dir: "in" | "out"): void {
     this.lap();
-    this.unit.io("network", bytes, dir === "in" ? "network_in" : "network_out");
+    this.unit.network(dir, bytes);
   }
   end(finished: boolean) {
     this.lap();
@@ -86,7 +88,7 @@ class SimTaskClock implements TaskClock {
   }
 }
 
-/** A task an executor could start: in its slot, on that core. */
+/** A task an executor could start: in its slot, on that slot's thread. */
 interface QueuedTask extends Runnable {
   readonly executor: Executor;
   readonly slot: number;
@@ -105,7 +107,7 @@ export interface UnitRecord {
   readonly start: number;
   readonly end: number;
   readonly failed: string | null;
-  readonly segments: readonly (readonly [Category | "wait", number, number])[];
+  readonly segments: readonly (readonly [SegmentKind, number, number])[];
   readonly time: Readonly<Record<Category, number>>;
   readonly seq: number;
 }
@@ -123,6 +125,8 @@ export class SparkExecution implements Execution {
   readonly driver: DAGScheduler;
   readonly executors: Executor[];
   readonly nodes: Node[];
+  /** Each executor's threads, one per slot: `threads[e][s]` runs slot s of executor e. */
+  private readonly threads: readonly (readonly Thread[])[];
   readonly units: UnitRecord[] = [];
   private readonly loop: EventLoop<DriverEvent, QueuedTask>;
   private readonly history: History<SparkNodeFrame>;
@@ -148,8 +152,9 @@ export class SparkExecution implements Execution {
     this.plane = new DataPlane(this.nodes);
     const measured = cluster.cpu === "measured";
     const share = Math.floor(capacity / cluster.cores);
+    this.threads = this.nodes.map((n) => Array.from({ length: cluster.cores }, () => n.thread()));
     this.executors = this.nodes.map((n) => new Executor(n.id, stages, cluster.cores, share, cluster.batchRows, {
-      begin: (slot, start) => new SimTaskClock(n.begin(slot, start), measured),
+      begin: (slot, start) => new SimTaskClock(this.threadOf(n.id, slot).begin(start), measured),
       readBlock: (node, block) => this.readBlock(node, block),
       fetchBroadcast: (b) => this.driver.broadcast(b),
       memory: n.memory,
@@ -161,7 +166,7 @@ export class SparkExecution implements Execution {
         this.driver.on(event, at);
         this.handling = null;
       },
-      runnable: () => this.executors.flatMap((e) => e.waiting().map(({ slot, task }) => ({ node: e.id, core: slot, arrived: task.at, executor: e, slot, task }))),
+      runnable: () => this.executors.flatMap((e) => e.waiting().map(({ slot, task }) => ({ thread: this.threadOf(e.id, slot), arrived: task.at, executor: e, slot, task }))),
       run: (u, start) => this.runTask(u, start),
     });
     this.history = new History(this.nodes, (n) => ({ ...n.frame(), ...this.executorOf(n.id).state() }));
@@ -174,6 +179,12 @@ export class SparkExecution implements Execution {
 
   get events(): readonly ExecEvent[] {
     return this.history.steps;
+  }
+
+  private threadOf(executor: number, slot: number): Thread {
+    const t = this.threads[executor]?.[slot];
+    if (!t) throw internal(`executor ${executor} has no slot ${slot}`);
+    return t;
   }
 
   private executorOf(i: number): Executor {
@@ -322,7 +333,7 @@ export class SparkExecution implements Execution {
   }
 
   async wave(): Promise<number> {
-    const used = new Set<string>();
+    const used = new Set<Thread>();
     let ran = 0;
     for (;;) {
       this.check();
@@ -330,9 +341,8 @@ export class SparkExecution implements Execution {
       const a = this.loop.peek();
       if (!a) break;
       if (a.kind === "unit") {
-        const k = `${a.unit.node}:${a.unit.core}`;
-        if (used.has(k)) break;
-        used.add(k);
+        if (used.has(a.unit.thread)) break;
+        used.add(a.unit.thread);
         ran++;
       }
       await this.loop.advance();
@@ -382,7 +392,7 @@ export class SparkExecution implements Execution {
     if (!a) return null;
     if (a.kind === "deliver") return { node: null, kind: "event", label: describeMessage(a.event), refs: {} };
     const c = a.unit.task.cmd;
-    return { node: a.unit.node, kind: "task", label: taskName(c), refs: { stage: c.stage, tid: c.tid, partition: c.partition } };
+    return { node: a.unit.executor.id, kind: "task", label: taskName(c), refs: { stage: c.stage, tid: c.tid, partition: c.partition } };
   }
 
   state(at = this.events.length - 1): ExecState {
@@ -456,7 +466,8 @@ export class SparkExecution implements Execution {
       cluster: this.cluster, settings: { ...this.settings, shuffle_partitions: this.plan.settings.shufflePartitions, memory_share: Math.floor((this.cluster.memoryMB * 1024 * 1024) / this.cluster.cores) },
       nodes: nodes.map((f) => ({ ...f, executor_status: d.executors[f.node]?.after(at) ?? "up", running: tasks.filter((t) => t.executor === f.node && t.status === "running").map((t) => ({ tid: t.tid, slot: t.slot, stage: t.stage, partition: t.partition, attempt: t.attempt, ran: t.ran })) })),
       units: units.map((u) => ({
-        id: u.id, node: u.node, core: u.slot, start_ms: u.start / 1e6, end_ms: u.end / 1e6, label: `stage ${u.stage}.${u.stageAttempt}, task ${u.partition}.${u.attempt}`, group: `S${u.stage}`, failed: u.failed,
+        id: u.id, node: u.node, thread: u.slot, start_ms
+: u.start / 1e6, end_ms: u.end / 1e6, label: `stage ${u.stage}.${u.stageAttempt}, task ${u.partition}.${u.attempt}`, group: `S${u.stage}`, failed: u.failed,
         segments: u.segments.map(([k, a, b]) => [k, a / 1e6, b / 1e6] as const), tid: u.tid, stage: u.stage, stage_attempt: u.stageAttempt, partition: u.partition, attempt: u.attempt,
         time_ms: Object.fromEntries(CATEGORIES.map((c) => [c, (u.time[c] ?? 0) / 1e6])), seq: u.seq,
       })),

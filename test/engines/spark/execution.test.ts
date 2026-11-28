@@ -31,7 +31,7 @@ function spark(db: Database, sql: string, o: QueryOptions = {}): SparkExecution 
 }
 
 const key = (rows: readonly unknown[][]) => rows.map((r) => JSON.stringify(r)).sort().join("\n");
-type Unit = { stage: number; start_ms: number; end_ms: number; node: number; core: number; failed: string | null; seq: number };
+type Unit = { stage: number; start_ms: number; end_ms: number; node: number; thread: number; failed: string | null; seq: number };
 
 describe("Spark-style: stages are barriers", () => {
   let db: Database;
@@ -86,18 +86,18 @@ describe("Spark-style: slots and cores", () => {
       assert.equal(scan.partitions, 4, "4 files");
       const mine = units.filter((u) => u.stage === scan.id);
       assert.equal(overlap(units), cores === 1 ? 1 : 2);
-      assert.deepEqual([...new Set(units.map((u) => u.core))].sort(), cores === 1 ? [0] : [0, 1], "slot i runs on core i");
+      assert.deepEqual([...new Set(units.map((u) => u.thread))].sort(), cores === 1 ? [0] : [0, 1], "slot i runs on thread i");
       return Math.max(...mine.map((u) => u.end_ms)) - Math.min(...mine.map((u) => u.start_ms));
     };
     const one = await time(1), two = await time(2);
     assert.ok(two <= 0.6 * one, `2 cores: ${two} ms, 1 core: ${one} ms`);
   });
 
-  test("tasks on one node wait for its IO channel", async () => {
+  test("tasks on one node wait for its network", async () => {
     const e = spark(db, "select k, count(*) from t group by k", { cluster: { nodes: 1, cores: 2, io: "slow", cpu: "model" } });
     await e.run();
     const units = e.state().units as unknown as { segments: [string, number, number][] }[];
-    assert.ok(units.some((u) => u.segments.some(([k]) => k === "wait")), "a wait segment");
+    assert.ok(units.some((u) => u.segments.some(([k]) => k === "wait:network")), "a wait segment");
   });
 });
 
@@ -255,8 +255,8 @@ describe("Spark-style: Wave and Finish", () => {
       assert.equal(units.length, ran, "wave() returns the tasks it ran");
       if (e.done && ran === 0) break;
       assert.ok(ran >= 1, `wave ${waves} ran a task`);
-      const cores = units.map((u) => `${u.node}:${u.core}`);
-      assert.equal(new Set(cores).size, cores.length, `wave ${waves}: one task per core at most (${cores.join(", ")})`);
+      const cores = units.map((u) => `${u.node}:${u.thread}`);
+      assert.equal(new Set(cores).size, cores.length, `wave ${waves}: one task per slot at most (${cores.join(", ")})`);
       assert.ok(ran <= cluster.nodes * cluster.cores);
       waves++;
     }
