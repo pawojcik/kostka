@@ -55,10 +55,10 @@ export function sqlCaseTables(): Promise<Database> {
 
 /** The configurations every query runs on. */
 export const CONFIGS = [
-  { cluster: { workers: 1 } },
-  { cluster: { workers: 3, batchRows: 16, splitRows: 20 }, planner: { joinStrategy: "broadcast" as const, shufflePartitions: 3 } },
-  { cluster: { workers: 4, batchRows: 8, splitRows: 10 }, planner: { joinStrategy: "shuffle" as const, shufflePartitions: 5 } },
-  { cluster: { workers: 2 }, rules: [] as string[] },
+  { cluster: { nodes: 1 } },
+  { cluster: { nodes: 3, batchRows: 16, splitRows: 20 }, planner: { joinStrategy: "broadcast" as const, shufflePartitions: 3 } },
+  { cluster: { nodes: 4, batchRows: 8, splitRows: 10 }, planner: { joinStrategy: "shuffle" as const, shufflePartitions: 5 } },
+  { cluster: { nodes: 2 }, rules: [] as string[] },
 ];
 
 /** The configurations every query runs on with the Spark-style engine (ADR 0002,

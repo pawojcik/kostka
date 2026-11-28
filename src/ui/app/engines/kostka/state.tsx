@@ -95,14 +95,14 @@ function Cluster({ q, state }: { q: Query; state: Json }) {
   const k = state.queue_depth ?? 2;
   return (
     <div class="qcluster">
-      {state.nodes.map((w: Json) => {
+      {state.workers.map((w: Json) => {
         const gone = w.status === "gone";
         const held = state.buffers.reduce((a: number, b: Json) => a + b.outputs.filter((o: Json) => o.worker === w.worker && o.status === "available").length, 0);
         const owns = new Set<number>();
         for (const p of state.pipelines) for (const [part, o] of Object.entries(p.owners)) if (o === w.worker) owns.add(Number(part));
         return (
           <div class={`qworker wk-${w.worker % 8} ${gone ? "gone" : ""}`}>
-            <div class="row"><b class="qwname">W{w.worker}</b><Chip kind={gone ? "bad" : "ok"}>{gone ? "gone" : "up"}</Chip><span class="grow" /><StopButton q={q} state={state} w={w.worker} /></div>
+            <div class="row"><b class="qwname">W{w.worker}</b><Chip kind={gone ? "bad" : "ok"}>{gone ? "gone" : "up"}</Chip><span class="grow" /><StopButton q={q} state={state} w={w.node} /></div>
             <div class="qqueues">
               {state.pipelines.filter((p: Json) => p.status === "running").map((p: Json) => {
                 const queued = state.splits.filter((s: Json) => s.pipeline === p.index && s.status === "queued" && s.worker === w.worker);
@@ -175,7 +175,7 @@ function Pipelines({ state, lit, hover }: { state: Json; lit: Lit; hover: (h: Ho
                   return (
                     <div class="qpart">
                       <span class="mono faint">#{part}</span>
-                      {owner !== undefined ? <span class={`wtag wk-${owner % 8} ${state.nodes[owner]?.status === "gone" ? "gone" : ""}`} title={`W${owner} owns partition #${part}`}>W{owner}</span> : <span />}
+                      {owner !== undefined ? <span class={`wtag wk-${owner % 8} ${state.workers[owner]?.status === "gone" ? "gone" : ""}`} title={`W${owner} owns partition #${part}`}>W{owner}</span> : <span />}
                       <div class="sqs">{xs.map((s) => <Square s={s} lit={lit} hot={hot.has(s.id)} next={next === s.id} hover={hover} />)}</div>
                     </div>
                   );
@@ -266,12 +266,12 @@ function Filters({ state }: { state: Json }) {
 export function QueryStateView({ q, state }: { q: Query; state: Json }) {
   const [h, setH] = useState<Hover>(null);
   const lit = lineage(state, h);
-  const gone = state.nodes.filter((m: Json) => m.status === "gone").length;
+  const gone = state.workers.filter((w: Json) => w.status === "gone").length;
   return (
     <div class="stack qstate">
       <p class="note">What the <b>coordinator</b> knows right after step {n(state.at)}, built only from the plan and the events it handled: which workers are up, which splits it gave out and to whom, every <b>output</b> (what a split wrote to a partition, and where it is), the partition owners and the runtime filter keys. A worker that is gone takes its outputs with it: the coordinator marks them <b>lost</b> and runs again the splits that made them, if a reader still needs them. Hover a split or an output for its lineage.</p>
       <section class="panel stack" data-tour="state-cluster">
-        <div class="row"><h4 class="grow">Cluster</h4><span class="note">{n(state.nodes.length - gone)} of {n(state.nodes.length)} workers up · at most {n(state.queue_depth)} splits queued per worker and pipeline · no new workers are provisioned</span></div>
+        <div class="row"><h4 class="grow">Cluster</h4><span class="note">{n(state.workers.length - gone)} of {n(state.workers.length)} workers up · at most {n(state.queue_depth)} splits queued per worker and pipeline · no new workers are provisioned</span></div>
         <Cluster q={q} state={state} />
       </section>
       <section class="panel stack" data-tour="state-pipes">

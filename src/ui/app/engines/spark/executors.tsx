@@ -1,10 +1,10 @@
 // The Spark-style engine's Executors tab: the timeline (a row per node, a lane per
 // task slot: each slot is a thread of the node), then a card per executor: its task
-// slots, busy (with which task) or free; the memory each running task may hold; what
-// its node holds in memory and on disk (shuffle files, broadcast tables, task memory,
-// spilled runs);
-// the shuffle files and broadcasts it holds, and its failed tasks; and a button that
-// stops its node (a failure). Then the driver's log.
+// slots, busy (with which task) or free; the memory each running task may hold; the
+// shuffle files and broadcasts it holds, and its failed tasks (state.executors). And,
+// from the node it is on (state.nodes): what the node holds in memory and on disk
+// (shuffle files, broadcast tables, task memory, spilled runs), and a button that
+// stops the node (a failure). Then the driver's log.
 
 import type { Json, Query } from "../../store.ts";
 import { bytes, ms, n, pc } from "../../format.ts";
@@ -36,10 +36,11 @@ export function ExecutorsView({ q, state }: { q: Query; state: Json }) {
         <p class="note">A row per executor and a lane per task slot. Each slot is a thread of the node: it runs one task at a time, and the node's slots run side by side. Each rectangle is a task, colored by stage (striped: it ran again; outlined in red: it failed). Hatched: waiting for one of the node's cores, its network or its disk, which its slots share. Times are simulated: CPU {state.cluster.cpu === "model" ? "from the cost model" : "as measured in this browser"}, IO from bytes and the IO profile.</p>
       </section>
       <div class="wgrid" data-tour="executors">
-        {state.nodes.map((w: Json) => {
+        {state.executors.map((w: Json) => {
+          const nd: Json = state.nodes[w.node];
           const gone = w.status === "gone";
-          const slots: number = w.threads.length;
-          const tm = { ...w.time_ms, idle: Math.max(0, elapsed * slots - w.busy_ms) };
+          const slots: number = w.slots.length;
+          const tm = { ...nd.time_ms, idle: Math.max(0, elapsed * slots - nd.busy_ms) };
           const files: Json[] = w.shuffle_files ?? [];
           const byShuffle = new Map<number, { count: number; bytes: number }>();
           for (const f of files) {
@@ -49,24 +50,24 @@ export function ExecutorsView({ q, state }: { q: Query; state: Json }) {
             byShuffle.set(f.shuffle, s);
           }
           return (
-            <div class={`wcard ${gone ? "gone" : ""}`} data-tour={`ecard-${w.node}`}>
-              <div class="row"><b class="grow">Executor {w.node}</b>{gone ? <span class="chip bad">gone</span> : <StopButton q={q} state={state} w={w.node} />}</div>
-              <span class="note">{n(w.runs)} tasks · busy {ms(w.busy_ms)} · {n(w.failed_tasks)} failed</span>
-              <div class="slots" data-tour={`slots-${w.node}`}>
-                {w.threads.map((_: Json, slot: number) => {
+            <div class={`wcard ${gone ? "gone" : ""}`} data-tour={`ecard-${w.executor}`}>
+              <div class="row"><b class="grow">Executor {w.executor}</b>{gone ? <span class="chip bad">gone</span> : <StopButton q={q} state={state} w={w.node} />}</div>
+              <span class="note">on node {w.node} · {n(nd.runs)} tasks · busy {ms(nd.busy_ms)} · {n(w.failed_tasks)} failed</span>
+              <div class="slots" data-tour={`slots-${w.executor}`}>
+                {w.slots.map((_: Json, slot: number) => {
                   const t = (w.running ?? []).find((x: Json) => x.slot === slot);
                   return <span class={`slot ${t ? `busy ${pc(t.stage)}` : ""}`} title={t ? `slot ${slot}: task ${t.partition}.${t.attempt} of stage ${t.stage} (TID ${t.tid})${t.ran ? ", ran: its TaskFinished is on the way" : ", waiting for its turn on the node"}` : `slot ${slot}: free`}>{t ? `S${t.stage}·${t.partition}` : "free"}</span>;
                 })}
               </div>
               <TimeBar tm={tm} scale={Math.max(elapsed * slots, busiest)} legend={false} />
               <div class="wl">memory per running task: {bytes(state.settings.memory_share)} (memory / {slots} slot{slots === 1 ? "" : "s"})</div>
-              <div class="wl">memory {bytes(w.memory.used)} of {bytes(w.memory.capacity)} · peak {bytes(w.memory.peak)}</div>
-              <Strip items={w.memory.items} cap={w.memory.capacity} />
-              <div class="wl">disk {bytes(w.disk.used)} of {bytes(w.disk.capacity)} · peak {bytes(w.disk.peak)}</div>
-              <Strip items={w.disk.items} cap={w.disk.capacity} />
+              <div class="wl">memory {bytes(nd.memory.used)} of {bytes(nd.memory.capacity)} · peak {bytes(nd.memory.peak)}</div>
+              <Strip items={nd.memory.items} cap={nd.memory.capacity} />
+              <div class="wl">disk {bytes(nd.disk.used)} of {bytes(nd.disk.capacity)} · peak {bytes(nd.disk.peak)}</div>
+              <Strip items={nd.disk.items} cap={nd.disk.capacity} />
               {byShuffle.size > 0 && <div class="wl">shuffle files: {[...byShuffle].map(([s, x]) => `shuffle ${s}: ${n(x.count)} (${bytes(x.bytes)})`).join(" · ")}</div>}
               {(w.broadcasts ?? []).length > 0 && <div class="wl">broadcasts: {w.broadcasts.map((b: Json) => `${b.broadcast} (${bytes(b.bytes)}, used by ${n(b.hits + 1)} task${b.hits ? "s" : ""})`).join(" · ")}</div>}
-              <KV pairs={[["storage read", bytes(w.bytes.storage_read)], ["network in / out", `${bytes(w.bytes.network_in)} / ${bytes(w.bytes.network_out)}`]]} />
+              <KV pairs={[["storage read", bytes(nd.bytes.storage_read)], ["network in / out", `${bytes(nd.bytes.network_in)} / ${bytes(nd.bytes.network_out)}`]]} />
             </div>
           );
         })}

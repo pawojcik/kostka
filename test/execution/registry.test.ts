@@ -37,9 +37,4 @@ describe("the engines", () => {
     assert.throws(() => db.compile("select x from t", { settings: { joinStrategy: "sideways" } }).start(), /joinStrategy must be one of/);
   });
 
-  test("the cluster: workers is another name for nodes; the two must agree", async () => {
-    const db = await tables({ t: { columns: [["x", "int"]], rows: [[1]] } });
-    assert.equal(db.compile("select x from t", { cluster: { workers: 3 } }).cluster.nodes, 3);
-    assert.throws(() => db.compile("select x from t", { cluster: { workers: 3, nodes: 2 } }));
-  });
 });

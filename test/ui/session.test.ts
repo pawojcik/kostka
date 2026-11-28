@@ -14,12 +14,12 @@ describe("workbench session", () => {
     assert.equal(t.total, 2000);
     assert.deepEqual(s.check("select nope from users"), [{ from: 7, to: 11, message: "unknown column 'nope'; available: users.id, users.name, users.city, users.active" }]);
     assert.deepEqual(s.check("select id from users"), []);
-    const { plans, state } = s.compile("q0", "select city, count(*) n from users join orders on users.id = orders.user_id group by city order by n desc", { cluster: { workers: 2 } });
+    const { plans, state } = s.compile("q0", "select city, count(*) n from users join orders on users.id = orders.user_id group by city order by n desc", { cluster: { nodes: 2 } });
     assert.equal(plans.optimized.kind, "Sort");
     assert.ok(plans.steps.length > 0);
     structuredClone(plans);
     structuredClone(state);
-    const c = s.compile("q1", "select city, count(*) n from users join orders on users.id = orders.user_id group by city order by n desc", { cluster: { workers: 2 } });
+    const c = s.compile("q1", "select city, count(*) n from users join orders on users.id = orders.user_id group by city order by n desc", { cluster: { nodes: 2 } });
     assert.equal(c.events[0]!.kind, "start");
     let known = c.total;
     // Step moves one step on, running the simulation only when it must

@@ -64,7 +64,7 @@ const stageOf = (rule: string) => (S.info?.rules ?? []).findIndex((r: Json) => r
 const optionsOpen = () => !!(document.querySelector("[data-tour=options]") as HTMLDetailsElement | null)?.open;
 const sub = (t: Run, k: string) => t.q?.sub === k;
 const gone = (t: Run): number[] => (latest(t)?.nodes ?? []).filter((m: Json) => m.status === "gone").map((m: Json) => m.node);
-const upWorkers = (t: Run): number[] => (latest(t)?.nodes ?? []).filter((m: Json) => m.status !== "gone").map((m: Json) => m.worker);
+const upWorkers = (t: Run): number[] => (latest(t)?.workers ?? []).filter((w: Json) => w.status !== "gone").map((w: Json) => w.worker);
 
 const B = ({ children }: { children: ComponentChildren }) => <b>{children}</b>;
 

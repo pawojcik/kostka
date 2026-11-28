@@ -52,9 +52,9 @@ describe("NYC taxi", () => {
     test(`${q.id} matches SQLite`, async () => {
       const want = sqlite.prepare(q.reference ?? q.sql).all().map((r) => Object.values(r as object));
       assert.ok(want.length > 0, "the query selects no rows");
-      for (const [workers, joinStrategy] of [[1, "auto"], [4, "auto"], [8, "shuffle"]] as const) {
-        const { rows } = await db.query(q.sql, { cluster: { workers, batchRows: 1024, splitRows: 4096 }, planner: { joinStrategy } });
-        assertRows(rows, want, `${q.id} on ${workers} worker(s), ${joinStrategy}`);
+      for (const [nodes, joinStrategy] of [[1, "auto"], [4, "auto"], [8, "shuffle"]] as const) {
+        const { rows } = await db.query(q.sql, { cluster: { nodes, batchRows: 1024, splitRows: 4096 }, planner: { joinStrategy } });
+        assertRows(rows, want, `${q.id} on ${nodes} node(s), ${joinStrategy}`);
       }
     });
   }

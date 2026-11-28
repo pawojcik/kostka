@@ -39,13 +39,13 @@ const messages = (ev: readonly ExecEvent[]) => ev.flatMap((e) => e.messages.map(
 
 const W = (m: { to: string; from: string }, dir: "to" | "from") => Number(m[dir].slice(1));
 
-const joinOpts = { cluster: { workers: 2, batchRows: 64, splitRows: 300 }, planner: { joinStrategy: "shuffle" as const, shufflePartitions: 4 } };
+const joinOpts = { cluster: { nodes: 2, batchRows: 64, splitRows: 300 }, planner: { joinStrategy: "shuffle" as const, shufflePartitions: 4 } };
 const joinSql = "select name, sum(v) from f join d on f.k = d.k group by name";
 const key = (rows: readonly unknown[][]) => rows.map((r) => JSON.stringify(r)).sort().join("\n");
 
 describe("execution: a coordinator and workers", () => {
   test("one split per data file, spread over every worker: there are no tasks", async () => {
-    const { state } = await run("select s, count(*) from f group by s", { cluster: { workers: 3 } });
+    const { state } = await run("select s, count(*) from f group by s", { cluster: { nodes: 3 } });
     const scan = state.pipelines[0];
     assert.equal(scan.splits.total, 16);
     const files = state.splits.filter((s: any) => s.pipeline === 0);
@@ -57,7 +57,7 @@ describe("execution: a coordinator and workers", () => {
 
   test("independent file splits go to the least loaded workers, not all to the first", async () => {
     const { execution, physical } = await run("select count(*) from f join s1 on f.k = s1.k join s2 on f.k = s2.k join s3 on f.k = s3.k",
-      { cluster: { workers: 8 }, planner: { joinStrategy: "broadcast" } });
+      { cluster: { nodes: 8 }, planner: { joinStrategy: "broadcast" } });
     const builds = physical.pipelines.filter((p: any) => p.source.reading().kind === "files" && p.source.reading().files.length === 1).map((p: any) => p.index);
     assert.equal(builds.length, 3);
     const first = execution.events.filter((e) => e.kind === "assign" && builds.includes(e.refs.pipeline!));
@@ -124,7 +124,7 @@ describe("execution: a coordinator and workers", () => {
   });
 
   test("an idle worker gets a partition that has not started on its owner", async () => {
-    const o = { cluster: { workers: 2, cpu: "model" as const, io: "none" as const, batchRows: 64, splitRows: 100 }, planner: { shufflePartitions: 8, joinStrategy: "shuffle" as const } };
+    const o = { cluster: { nodes: 2, cpu: "model" as const, io: "none" as const, batchRows: 64, splitRows: 100 }, planner: { shufflePartitions: 8, joinStrategy: "shuffle" as const } };
     const { state, rows, execution } = await run("select s.k, count(*) from skew s join d on s.k = d.k group by s.k", o);
     assert.equal(rows.length, 40);
     const moves = execution.events.filter((e) => /partition #\d+ has not started on its owner/.test(e.text));
@@ -139,7 +139,7 @@ describe("execution: a coordinator and workers", () => {
   });
 
   test("a whole-buffer read is one split: merging sorted runs", async () => {
-    const { state, rows } = await run("select k, v from f order by v desc limit 3", { cluster: { workers: 3 } });
+    const { state, rows } = await run("select k, v from f order by v desc limit 3", { cluster: { nodes: 3 } });
     assert.deepEqual(rows.map((r) => r[1]), [1999.5, 1999, 1998.5]);
     const merge = state.pipelines.find((p: any) => p.label.startsWith("MergeTopN"));
     assert.ok(merge.whole);
@@ -147,7 +147,7 @@ describe("execution: a coordinator and workers", () => {
   });
 
   test("a limit has two phases: a gather buffer that says when it has enough", async () => {
-    const { state, rows, execution } = await run("select k from f limit 5", { cluster: { workers: 3 } });
+    const { state, rows, execution } = await run("select k from f limit 5", { cluster: { nodes: 3 } });
     assert.equal(rows.length, 5);
     const gather = state.buffers.find((b: any) => b.enough === 5);
     assert.ok(gather, "a gather buffer for the limit");
@@ -159,7 +159,7 @@ describe("execution: a coordinator and workers", () => {
   });
 
   test("step and wave", async () => {
-    const q = db.compile("select s, count(*) from f group by s", { cluster: { workers: 4 } });
+    const q = db.compile("select s, count(*) from f group by s", { cluster: { nodes: 4 } });
     const execution = q.start();
     assert.equal(execution.done, false);
     assert.ok((await execution.wave()) <= 4);
@@ -201,17 +201,17 @@ describe("execution: a coordinator and workers", () => {
     const sealed = ev.find((e) => e.kind === "pipeline_done" && e.refs.buffer !== undefined)!;
     assert.match((execution.state(sealed.seq) as any).buffers[sealed.refs.buffer!].status, /sealed|released/);
     assert.ok(end.buffers.every((b: any) => b.status === "released"));
-    assert.ok(end.nodes.every((w: any) => w.cache.length === 0 && w.queued.length === 0));
+    assert.ok(end.workers.every((w: any) => w.cache.length === 0 && w.queued.length === 0));
     // every state is plain data
     for (let i = 0; i < ev.length; i += 7) structuredClone(execution.state(i));
   });
 
   test("with the cost model, simulated time is deterministic and more workers finish sooner", async () => {
     const sql = "select s, sum(v) from f group by s";
-    const a = await run(sql, { cluster: { workers: 1, cpu: "model" } }), b = await run(sql, { cluster: { workers: 1, cpu: "model" } });
+    const a = await run(sql, { cluster: { nodes: 1, cpu: "model" } }), b = await run(sql, { cluster: { nodes: 1, cpu: "model" } });
     assert.equal(a.execution.elapsedNs, b.execution.elapsedNs);
     assert.deepEqual(a.execution.events.map((e) => e.text), b.execution.events.map((e) => e.text));
-    const c = await run(sql, { cluster: { workers: 4, cpu: "model" } });
+    const c = await run(sql, { cluster: { nodes: 4, cpu: "model" } });
     assert.ok(c.execution.elapsedNs < a.execution.elapsedNs * 0.6, `${c.execution.elapsedNs} vs ${a.execution.elapsedNs}`);
   });
 
@@ -225,9 +225,9 @@ describe("execution: a coordinator and workers", () => {
 
   test("measured CPU: every operator's own time, adding up to the workers' CPU time", async () => {
     const sql = "select name, sum(v) from f join d on f.k = d.k where v > 3 group by name order by name";
-    const m = await run(sql, { cluster: { workers: 2, io: "none" } });
+    const m = await run(sql, { cluster: { nodes: 2, io: "none" } });
     assert.equal(m.state.cluster.cpu, "measured");
-    const model = await run(sql, { cluster: { workers: 2, io: "none", cpu: "model" } });
+    const model = await run(sql, { cluster: { nodes: 2, io: "none", cpu: "model" } });
     assert.deepEqual(m.rows, model.rows);
     const workersCpu = m.state.nodes.reduce((a: number, w: any) => a + w.time_ms.cpu, 0);
     const opsCpu = m.state.pipelines.flatMap((p: any) => p.ops).reduce((a: number, o: any) => a + o.metrics.time_ms.cpu, 0);
@@ -238,16 +238,16 @@ describe("execution: a coordinator and workers", () => {
   });
 
   test("memory: spilling when short, released at the end, out of memory when a table can't fit", async () => {
-    const roomy = await run(joinSql, { cluster: { workers: 2 }, planner: { joinStrategy: "shuffle" } });
+    const roomy = await run(joinSql, { cluster: { nodes: 2 }, planner: { joinStrategy: "shuffle" } });
     assert.ok(roomy.state.nodes.every((w: any) => w.memory.used === 0 && w.disk.used === 0), "everything released");
-    const short = await run(joinSql, { cluster: { workers: 2, memoryMB: 0.03, batchRows: 64 }, planner: { joinStrategy: "shuffle", shufflePartitions: 8 } });
+    const short = await run(joinSql, { cluster: { nodes: 2, memoryMB: 0.03, batchRows: 64 }, planner: { joinStrategy: "shuffle", shufflePartitions: 8 } });
     assert.ok(short.state.nodes.some((w: any) => w.spills > 0), "spilled");
     assert.deepEqual([...short.rows].sort(), [...roomy.rows].sort());
-    await assert.rejects(run(joinSql, { cluster: { workers: 2, memoryMB: 0.01, batchRows: 64 }, planner: { joinStrategy: "shuffle", shufflePartitions: 8 } }), OutOfMemoryError);
+    await assert.rejects(run(joinSql, { cluster: { nodes: 2, memoryMB: 0.01, batchRows: 64 }, planner: { joinStrategy: "shuffle", shufflePartitions: 8 } }), OutOfMemoryError);
   });
 
   test("disk: a spill that doesn't fit on the worker's disk fails the query", async () => {
-    const o = { workers: 2, memoryMB: 0.03, batchRows: 64 };
+    const o = { nodes: 2, memoryMB: 0.03, batchRows: 64 };
     const short = await run(joinSql, { cluster: { ...o, diskMB: 64 }, planner: { joinStrategy: "shuffle", shufflePartitions: 8 } });
     const peak = Math.max(...short.state.nodes.map((w: any) => w.disk.peak));
     assert.ok(peak > 0 && short.state.nodes.every((w: any) => w.disk.capacity === 64 * 1024 * 1024));
@@ -258,10 +258,10 @@ describe("execution: a coordinator and workers", () => {
   test("shuffle partitions: auto is 2 per worker", () => {
     const sql = "select k, count(*) from f group by k";
     for (const workers of [1, 3]) {
-      const physical = kostka(db.compile(sql, { cluster: { workers } }).start()).plan;
+      const physical = kostka(db.compile(sql, { cluster: { nodes: workers } }).start()).plan;
       assert.deepEqual(physical.buffers.filter((b) => b.mode === "shuffle").map((b) => b.n), [2 * workers]);
     }
-    const physical = kostka(db.compile(sql, { cluster: { workers: 3 }, planner: { shufflePartitions: 5 } }).start()).plan;
+    const physical = kostka(db.compile(sql, { cluster: { nodes: 3 }, planner: { shufflePartitions: 5 } }).start()).plan;
     assert.deepEqual(physical.buffers.filter((b) => b.mode === "shuffle").map((b) => b.n), [5]);
   });
 
@@ -279,7 +279,7 @@ describe("execution: a coordinator and workers", () => {
   test("a join that multiplies rows emits them in batches of at most batchRows", async () => {
     // without filter_pushdown the join condition stays in a Filter above a cross join
     const rules = ["file_pruning", "join_reorder", "projection_pushdown", "topn"];
-    const { state, rows } = await run("select count(*) from f, d where f.k = d.k", { rules, cluster: { workers: 2, batchRows: 1000 } });
+    const { state, rows } = await run("select count(*) from f, d where f.k = d.k", { rules, cluster: { nodes: 2, batchRows: 1000 } });
     assert.deepEqual(rows, [[4000]]);
     const probe = state.pipelines.flatMap((p: any) => p.ops).find((o: any) => o.label.startsWith("HashProbe(cross"));
     assert.equal(probe.metrics.rows_out, 4000 * 500);
@@ -298,7 +298,7 @@ describe("execution: a coordinator and workers", () => {
   });
 
   test("runtime filters: build splits report keys, the coordinator skips probe files", async () => {
-    const { state, rows, execution } = await run("select count(*) from f join d on f.k = d.k where d.name = 'name-3'", { cluster: { workers: 2 } });
+    const { state, rows, execution } = await run("select count(*) from f join d on f.k = d.k where d.name = 'name-3'", { cluster: { nodes: 2 } });
     assert.deepEqual(rows, [[8]]);
     const scan = state.pipelines.find((p: any) => p.label.startsWith("Scan(f"));
     assert.ok(scan.splits.total < 16, String(scan.splits.total));
@@ -310,9 +310,9 @@ describe("execution: a coordinator and workers", () => {
 
 describe("execution: fault tolerance", () => {
   const queries: [string, QueryOptions][] = [
-    ["select name, sum(v), count(*) from f join d on f.k = d.k group by name", { cluster: { workers: 3, cpu: "model", batchRows: 64, splitRows: 300 }, planner: { joinStrategy: "shuffle", shufflePartitions: 4 } }],
-    ["select name, sum(v) from f join d on f.k = d.k group by name order by 2 desc limit 7", { cluster: { workers: 2, cpu: "model" }, planner: { joinStrategy: "broadcast" } }],
-    ["select count(*) from f", { cluster: { workers: 2, cpu: "model" } }],
+    ["select name, sum(v), count(*) from f join d on f.k = d.k group by name", { cluster: { nodes: 3, cpu: "model", batchRows: 64, splitRows: 300 }, planner: { joinStrategy: "shuffle", shufflePartitions: 4 } }],
+    ["select name, sum(v) from f join d on f.k = d.k group by name order by 2 desc limit 7", { cluster: { nodes: 2, cpu: "model" }, planner: { joinStrategy: "broadcast" } }],
+    ["select count(*) from f", { cluster: { nodes: 2, cpu: "model" } }],
   ];
 
   for (const [sql, o] of queries) {
@@ -347,6 +347,25 @@ describe("execution: fault tolerance", () => {
     assert.equal(e.state().nodes[1]!.status, "gone");
     assert.ok(e.events.some((x) => x.kind === "worker_gone" && x.node === 1));
     assert.equal(key(await e.run()), key(await db.compile(sql, o).start().run()));
+  });
+
+  test("state().workers: each worker with the node it is on, and gone with its node", async () => {
+    const e = kostka(db.compile("select count(*) from f", { cluster: { nodes: 2 } }).start());
+    await e.step();
+    const before = e.state() as any;
+    assert.deepEqual(before.workers.map((w: any) => [w.worker, w.node, w.status]), [[0, 0, "up"], [1, 1, "up"]]);
+    assert.ok(before.workers.every((w: any) => Array.isArray(w.queued) && Array.isArray(w.cache)), "with its queues and cache");
+    e.stopNode(1);
+    const after = e.state() as any;
+    assert.deepEqual(after.workers.map((w: any) => w.status), ["up", "gone"]);
+    assert.equal(after.nodes[1].status, "gone");
+  });
+
+  test("stopNode on a node that does not exist names it and the nodes there are", async () => {
+    const e = db.compile("select count(*) from f", { cluster: { nodes: 2 } }).start();
+    assert.throws(() => e.stopNode(5), (err: Error) => err instanceof RangeError && err.message === "there is no node 5; the cluster has nodes 0 to 1");
+    e.stopNode(1);
+    assert.throws(() => e.stopNode(1), /node 1 is gone already/);
   });
 
   test("lost outputs are made again from their lineage", async () => {

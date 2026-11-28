@@ -83,17 +83,19 @@ export const DISK_OPTIONS_MB = [1, 2, 4, 8, 16, 32, 64, 128, 256, 1024] as const
 export const BATCH_SIZES = [1024, 4096, 8192, 16384, 65536] as const;
 export const DEFAULT_CLUSTER: ClusterConfig = { nodes: 1, cores: 1, memoryMB: 2, diskMB: 16, io: "cloud", batchRows: 4096, splitRows: 65536, cpu: "measured" };
 
-/** Cluster settings as a query gives them: any of them, and `workers`, the name
- * `nodes` had before nodes had cores (kostka runs one worker per node). */
-export type ClusterInput = Partial<ClusterConfig> & { readonly workers?: number };
+/** Cluster settings as a query gives them: any of them. A query's options may come
+ * from JSON, so other keys can be there too: clusterConfig refuses them. */
+export type ClusterInput = Partial<ClusterConfig>;
 
-/** The cluster a query runs on: the defaults, overridden by `input`, checked. */
+const SETTINGS: readonly string[] = Object.keys(DEFAULT_CLUSTER);
+
+/** The cluster a query runs on: the defaults, overridden by `input`, checked. A key
+ * that is not a cluster setting fails with a RangeError that lists the settings. */
 export function clusterConfig(input: ClusterInput = {}): ClusterConfig {
-  const { workers, ...rest } = input;
-  if (workers !== undefined && rest.nodes !== undefined && workers !== rest.nodes) {
-    throw new RangeError(`workers (${workers}) and nodes (${rest.nodes}) disagree: workers is the old name of nodes, so give only nodes`);
+  for (const key of Object.keys(input)) {
+    if (!SETTINGS.includes(key)) throw new RangeError(`the cluster has no setting ${JSON.stringify(key)}: its settings are ${SETTINGS.join(", ")}`);
   }
-  return checkCluster({ ...DEFAULT_CLUSTER, ...(workers === undefined ? {} : { nodes: workers }), ...rest });
+  return checkCluster({ ...DEFAULT_CLUSTER, ...input });
 }
 
 export function checkCluster(c: ClusterConfig): ClusterConfig {

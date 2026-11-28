@@ -1,8 +1,11 @@
-// The cluster's settings: nodes and cores per node, and `workers`, the old name of
-// nodes, which must agree with nodes if both are given.
+// The cluster's settings: nodes and cores per node, checked; a setting the cluster
+// does not have is refused, and so is `workers`, the old name of nodes: a query that
+// gives it is told to use nodes for the machines and kostka's workersPerNode for its
+// workers.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { DEFAULT_CLUSTER, clusterConfig } from "../../src/cluster/config.ts";
+import { tables } from "../helpers/db.ts";
 
 describe("cluster settings", () => {
   test("the defaults: one node with one core", () => {
@@ -11,10 +14,16 @@ describe("cluster settings", () => {
     assert.equal(DEFAULT_CLUSTER.cores, 1);
   });
 
-  test("workers is another name for nodes", () => {
-    assert.equal(clusterConfig({ workers: 3 }).nodes, 3);
-    assert.equal(clusterConfig({ workers: 3, nodes: 3 }).nodes, 3);
-    assert.throws(() => clusterConfig({ workers: 3, nodes: 2 }), /workers \(3\) and nodes \(2\) disagree/);
+  test("a setting the cluster does not have is refused, with the settings it has", () => {
+    // options from JSON (the workbench's), where any key can be
+    const options = JSON.parse('{ "nodes": 2, "slots": 3 }');
+    assert.throws(() => clusterConfig(options), /the cluster has no setting "slots": its settings are nodes, cores, memoryMB/);
+  });
+
+  test("a query with cluster: { workers: 2 } fails, naming nodes and workersPerNode", async () => {
+    const db = await tables({ t: { columns: [["x", "int"]], rows: [[1]] } });
+    assert.throws(() => db.compile("select x from t", { cluster: { workers: 2 } }),
+      (e: Error) => e instanceof RangeError && /\bnodes\b/.test(e.message) && /\bworkersPerNode\b/.test(e.message));
   });
 
   test("nodes and cores: whole numbers from 1 to 64", () => {

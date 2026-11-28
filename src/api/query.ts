@@ -2,7 +2,8 @@
 // Execution on the engine the query names (execution/engine.ts). The engine plans the
 // optimized plan in its own way (its "physical" phase) and runs it on the simulated
 // cluster. Each compilation phase is timed (`phases`), and each optimizer pass
-// (`timings`). The optimized plan is immutable; each `start()` plans and runs afresh.
+// (`timings`). The optimized plan is immutable; each `start()` builds the cluster
+// (cluster/cluster.ts) before the engine starts, then plans and runs afresh on it.
 
 import { parse } from "../sql/parser.ts";
 import { analyze } from "../sql/analyzer.ts";
@@ -12,6 +13,7 @@ import { DEFAULT_RULES } from "../sql/optimizer/rules.ts";
 import type { CatalogReader } from "../catalog/meta.ts";
 import type { TableReader } from "../storage/table-reader.ts";
 import { clusterConfig, type ClusterConfig, type ClusterInput } from "../cluster/config.ts";
+import { Cluster } from "../cluster/cluster.ts";
 import type { Engine, Execution } from "../execution/engine.ts";
 import type { Engines } from "../execution/registry.ts";
 import type { Field } from "../core/expr.ts";
@@ -27,7 +29,8 @@ export interface QueryOptions {
   settings?: Readonly<Record<string, unknown>>;
   /** The same as `settings`, by kostka's old name for them. */
   planner?: Readonly<Record<string, unknown>>;
-  cluster?: ClusterInput;
+  /** The machines. `workers` is refused: it was the old name of `nodes`. */
+  cluster?: ClusterInput & { readonly workers?: unknown };
 }
 
 export const ALL_RULES: readonly Rule[] = DEFAULT_RULES;
@@ -57,7 +60,7 @@ export class CompiledQuery {
     this.reader = reader;
     // The engine and the cluster are checked first: a wrong name fails before any work.
     this.engine = engines.get(o.engine);
-    this.cluster = clusterConfig(o.cluster ?? {});
+    this.cluster = clusterOf(o.cluster ?? {});
     this.settings = { ...o.planner, ...o.settings };
     const timed = <T,>(phase: PhaseTiming["phase"], fn: () => T): T => {
       const start = performance.now();
@@ -78,13 +81,25 @@ export class CompiledQuery {
     return this.optimized.schema;
   }
 
-  /** Plans the query on its engine and starts an execution; nothing runs yet. */
+  /** Builds the cluster, plans the query on its engine and starts an execution on
+   * that cluster; nothing runs yet. */
   start(): Execution {
     const start = performance.now();
-    const execution = this.engine.start({ optimized: this.optimized, reader: this.reader, cluster: this.cluster, settings: this.settings });
+    const cluster = new Cluster(this.cluster);
+    const execution = this.engine.start({ optimized: this.optimized, reader: this.reader, cluster, settings: this.settings });
     const i = this.phases.findIndex((x) => x.phase === "physical");
     if (i >= 0) this.phases.splice(i, 1);
     this.phases.push({ phase: "physical", start, end: performance.now() });
     return execution;
   }
+}
+
+/** The cluster a query's options describe. `workers` was the old name of `nodes`,
+ * from when an engine's worker was a machine: now the machines and what an engine
+ * runs on them are set apart. */
+function clusterOf(input: ClusterInput & { readonly workers?: unknown }): ClusterConfig {
+  if (input.workers !== undefined) {
+    throw new RangeError("the cluster setting workers is gone: give nodes for the machines, and kostka's workersPerNode setting for its workers on each node");
+  }
+  return clusterConfig(input);
 }

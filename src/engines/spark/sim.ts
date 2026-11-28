@@ -2,7 +2,9 @@
 // domain) wired to the shared infrastructure (cluster/). This file is the adapter
 // between them; it decides nothing about the query.
 //
-// - Nodes: executor i is on node i, with as many task slots as the node has cores.
+// - Nodes: the cluster (cluster/cluster.ts) is built before the engine starts, and
+//   given to it. Executor i is placed on node i, with as many task slots as the node
+//   has cores.
 //   Each slot is a thread of the node (cluster/thread.ts): tasks in different slots
 //   run side by side, and wait for the node's cores, network and disk only when
 //   another task is using them. It uses the node's memory, disk and block store.
@@ -14,22 +16,23 @@
 //   another node, the transfer books that node's network out and this node's network
 //   in together (Unit.transfer). The driver's broadcasts are fetched over the network.
 // - Failures: `stopNode(n)` stops node n just before the next thing happens. The
-//   events its executor sent that were not delivered yet are lost with it, its shuffle
-//   files are gone, and the driver gets ExecutorLost.
+//   events its executors sent that were not delivered yet are lost with it, their
+//   shuffle files are gone, and the driver gets ExecutorLost for each.
 //
 // It also keeps the history: every message, grouped into steps (a driver decision
 // with the event it handled and the commands it sent; a task an executor ran with the
-// event it sent), and every node's frame after each.
+// event it sent), and, after each, every node's frame and the frames of the executors
+// on it. In the state, `nodes` are the machines only, and `executors` are the
+// executors, each with the node it is on and its slots.
 
 import { ExecutionError, internal } from "../../core/errors.ts";
 import { CATEGORIES, type Category, type SegmentKind } from "../../core/time.ts";
 import type { Row } from "../../core/types.ts";
 import type { PlanNode } from "../../sql/plan.ts";
-import { BlockLostError, BlockStore, DataPlane } from "../../cluster/blocks.ts";
-import { IO_PROFILES, checkCluster, type ClusterConfig } from "../../cluster/config.ts";
+import { BlockLostError, type DataPlane } from "../../cluster/blocks.ts";
+import type { Cluster } from "../../cluster/cluster.ts";
 import { EventLoop, History, type LoggedMessage, type Runnable } from "../../cluster/loop.ts";
-import { MemoryPool } from "../../cluster/memory.ts";
-import { Node, type NodeFrame } from "../../cluster/node.ts";
+import type { Node } from "../../cluster/node.ts";
 import type { Thread, Unit } from "../../cluster/thread.ts";
 import type { ExecEvent, ExecState, Execution } from "../../execution/engine.ts";
 import { DAGScheduler, MAX_STAGE_ATTEMPTS, type Decision } from "./driver/dag-scheduler.ts";
@@ -119,7 +122,9 @@ export interface UnitRecord {
   readonly seq: number;
 }
 
-type SparkNodeFrame = NodeFrame & ReturnType<Executor["state"]>;
+/** An executor as the views show it, right after a step: its slots, what it holds,
+ * and the node it is on. */
+export type ExecutorFrame = ReturnType<Executor["state"]> & { readonly node: number };
 
 const sum = (xs: readonly number[]) => xs.reduce((a, b) => a + b, 0);
 
@@ -127,16 +132,19 @@ export class SparkExecution implements Execution {
   readonly engine = "spark";
   readonly plan: SparkPlan;
   readonly stages: StagePlan;
-  readonly cluster: ClusterConfig;
+  /** The machines it runs on, given to it. */
+  readonly cluster: Cluster;
   readonly settings: SparkSettings;
   readonly driver: DAGScheduler;
   readonly executors: Executor[];
-  readonly nodes: Node[];
+  /** The node each executor is on: executor e on `placement[e]`. */
+  private readonly placement: readonly number[];
   /** Each executor's threads, one per slot: `threads[e][s]` runs slot s of executor e. */
   private readonly threads: readonly (readonly Thread[])[];
   readonly units: UnitRecord[] = [];
   private readonly loop: EventLoop<DriverEvent, QueuedTask>;
-  private readonly history: History<SparkNodeFrame>;
+  /** After each step: every node, and the frames of the executors on it. */
+  private readonly history: History<readonly ExecutorFrame[]>;
   private readonly plane: DataPlane<Node>;
   private readonly planIds: ReadonlyMap<PlanNode, number>;
   /** The event the driver is handling: its first decision logs it. */
@@ -145,29 +153,31 @@ export class SparkExecution implements Execution {
   private lastError: Error | null = null;
   private thrown = false;
 
-  constructor(plan: SparkPlan, stages: StagePlan, cluster: ClusterConfig, settings: SparkSettings, planIds: ReadonlyMap<PlanNode, number>) {
+  constructor(plan: SparkPlan, stages: StagePlan, cluster: Cluster, settings: SparkSettings, planIds: ReadonlyMap<PlanNode, number>) {
     this.plan = plan;
     this.stages = stages;
-    this.cluster = checkCluster(cluster);
+    this.cluster = cluster;
     this.settings = settings;
     this.planIds = planIds;
-    const profile = IO_PROFILES[cluster.io];
-    if (!profile) throw internal(`checkCluster let through IO profile ${cluster.io}`);
-    const capacity = Math.round(cluster.memoryMB * 1024 * 1024), disk = Math.round(cluster.diskMB * 1024 * 1024);
-    this.nodes = Array.from({ length: cluster.nodes }, (_, i) =>
-      new Node(i, cluster.cores, profile, new MemoryPool(`executor ${i}`, capacity, disk, "Give each node more disk, or more memory."), new BlockStore(i)));
-    this.plane = new DataPlane(this.nodes);
-    const measured = cluster.cpu === "measured";
-    const share = Math.floor(capacity / cluster.cores);
-    this.threads = this.nodes.map((n) => Array.from({ length: cluster.cores }, () => n.thread()));
-    this.executors = this.nodes.map((n) => new Executor(n.id, stages, cluster.cores, share, cluster.batchRows, {
-      begin: (slot, start) => new SimTaskClock(this.threadOf(n.id, slot).begin(start), measured, this.plane),
-      readBlock: (node, block) => this.readBlock(node, block),
-      fetchBroadcast: (b) => this.driver.broadcast(b),
-      memory: n.memory,
-      blocks: n.blocks,
-    }));
-    this.loop = new EventLoop(this.nodes, {
+    const config = cluster.config;
+    this.plane = cluster.plane;
+    const measured = config.cpu === "measured";
+    const slots = config.cores;
+    const share = Math.floor(Math.round(config.memoryMB * 1024 * 1024) / slots);
+    // one executor per node: executor e on node e, with a thread per slot
+    this.placement = cluster.nodes.map((n) => n.id);
+    this.threads = this.placement.map((n) => Array.from({ length: slots }, () => cluster.thread(n)));
+    this.executors = this.placement.map((n, e) => {
+      const node = cluster.node(n);
+      return new Executor(e, stages, slots, share, config.batchRows, {
+        begin: (slot, start) => new SimTaskClock(this.threadOf(e, slot).begin(start), measured, this.plane),
+        readBlock: (holder, block) => this.readBlock(holder, block),
+        fetchBroadcast: (b) => this.driver.broadcast(b),
+        memory: node.memory,
+        blocks: node.blocks,
+      });
+    });
+    this.loop = new EventLoop(cluster, {
       deliver: (event, at) => {
         this.handling = { event, at, extra: [] };
         this.driver.on(event, at);
@@ -176,8 +186,8 @@ export class SparkExecution implements Execution {
       runnable: () => this.executors.flatMap((e) => e.waiting().map(({ slot, task }) => ({ thread: this.threadOf(e.id, slot), arrived: task.at, executor: e, slot, task }))),
       run: (u, start) => this.runTask(u, start),
     });
-    this.history = new History(this.nodes, (n) => ({ ...n.frame(), ...this.executorOf(n.id).state() }));
-    this.driver = new DAGScheduler(stages, { executors: cluster.nodes, slots: cluster.cores, maxTaskFailures: settings.maxTaskFailures, maxStageAttempts: MAX_STAGE_ATTEMPTS }, {
+    this.history = new History(cluster.nodes, (n) => this.executorsOn(n.id).map((e) => ({ ...e.state(), node: n.id })));
+    this.driver = new DAGScheduler(stages, { executors: this.executors.length, slots, maxTaskFailures: settings.maxTaskFailures, maxStageAttempts: MAX_STAGE_ATTEMPTS }, {
       decide: (d, now) => this.decided(d, now),
       seq: () => this.events.length,
     });
@@ -198,6 +208,18 @@ export class SparkExecution implements Execution {
     const e = this.executors[i];
     if (!e) throw internal(`there is no executor ${i}`);
     return e;
+  }
+
+  /** The node executor `e` is on. */
+  private nodeOf(e: number): number {
+    const n = this.placement[e];
+    if (n === undefined) throw internal(`there is no executor ${e}`);
+    return n;
+  }
+
+  /** The executors on node `n`. */
+  private executorsOn(n: number): Executor[] {
+    return this.executors.filter((e) => this.placement[e.id] === n);
   }
 
   private readBlock(node: number, block: number): BlockRead {
@@ -244,17 +266,17 @@ export class SparkExecution implements Execution {
     const touched = new Set<number>();
     if (this.handling) {
       msgs.push(this.log(this.handling.event, "event", this.handling.at), ...this.handling.extra);
-      touched.add(this.handling.event.executor);
+      touched.add(this.nodeOf(this.handling.event.executor));
       this.handling = null;
     }
     for (const c of d.commands) {
       msgs.push(this.log(c, "command", now));
       this.executorOf(c.executor).handle(c, now);
-      touched.add(c.executor);
+      touched.add(this.nodeOf(c.executor));
     }
     const refs: Record<string, number> = {};
     for (const [k, v] of Object.entries(d.refs)) if (typeof v === "number") refs[k] = v;
-    this.history.record({ ms: now / 1e6, kind: d.kind, text: d.text, node: d.refs.executor ?? null, refs, messages: msgs }, touched);
+    this.history.record({ ms: now / 1e6, kind: d.kind, text: d.text, node: d.refs.executor === undefined ? null : this.nodeOf(d.refs.executor), refs, messages: msgs }, touched);
   }
 
   // --- the executor -----------------------------------------------------------------
@@ -274,7 +296,7 @@ export class SparkExecution implements Execution {
     const failed = ev.type === "TaskFailed" ? (ev.fetchFailed ? `FetchFailed: ${ev.error}` : ev.error) : null;
     this.units.push({
       id: this.units.length, tid: c.tid, stage: c.stage, stageAttempt: c.stageAttempt, partition: c.partition, attempt: c.attempt,
-      node: e.id, slot: u.slot, start: m.start, end: m.end, failed, segments: m.segments, time: m.time, seq: this.events.length,
+      node: this.nodeOf(e.id), slot: u.slot, start: m.start, end: m.end, failed, segments: m.segments, time: m.time, seq: this.events.length,
     });
     const io = (m.time.storage + m.time.network + m.time.spill_read + m.time.spill_write) / 1e6;
     const cost = `${(m.time.cpu / 1e6).toFixed(2)} ms CPU, ${io.toFixed(2)} ms IO`;
@@ -290,25 +312,27 @@ export class SparkExecution implements Execution {
     const text = failed
       ? `executor ${e.id} ran ${taskName(c)} in slot ${u.slot}, and it failed: ${failed}`
       : `executor ${e.id} ran ${taskName(c)} in slot ${u.slot}: ${did.join("; ") || "no rows"}; ${cost}; TaskFinished`;
-    this.history.record({ ms: m.end / 1e6, kind: "TaskRan", text, node: e.id, refs: { stage: c.stage, tid: c.tid, partition: c.partition, executor: e.id }, messages: msgs },
+    this.history.record({ ms: m.end / 1e6, kind: "TaskRan", text, node: this.nodeOf(e.id), refs: { stage: c.stage, tid: c.tid, partition: c.partition, executor: e.id }, messages: msgs },
       // the nodes it read shuffle files from served them: their network out changed too
-      new Set([e.id, ...(this.threadOf(e.id, u.slot).last?.peers ?? [])]));
+      new Set([this.nodeOf(e.id), ...(this.threadOf(e.id, u.slot).last?.peers ?? [])]));
   }
 
-  /** A failure: node `n` (and its executor) stops just before the next thing happens. */
+  /** A failure: node `n` (and the executors on it) stops just before the next thing
+   * happens. Throws the cluster's RangeError if there is no node `n`, or it is gone
+   * already. */
   stopNode(n: number): void {
     if (this.done || this.driver.failed) throw new ExecutionError("the query is over");
-    const node = this.nodes[n];
-    if (!node) throw new RangeError(`there is no node ${n}`);
-    if (!node.up) throw new RangeError(`node ${n} is gone already`);
     const last = this.events[this.events.length - 1];
     const { at, lost } = this.loop.stop(n, last ? last.ms * 1e6 : 0);
-    this.executorOf(n).lost();
-    const extra = lost.map((q) => ({ ...this.log(q.event, "lost", q.at), text: `lost with executor ${n}: ${describeMessage(q.event)}` }));
-    const event: DriverEvent = { type: "ExecutorLost", executor: n };
-    this.handling = { event, at, extra };
-    this.driver.on(event, at);
-    this.handling = null;
+    const gone = this.executorsOn(n);
+    for (const e of gone) e.lost();
+    const extra = lost.map((q) => ({ ...this.log(q.event, "lost", q.at), text: `lost with node ${n}: ${describeMessage(q.event)}` }));
+    for (const e of gone) {
+      const event: DriverEvent = { type: "ExecutorLost", executor: e.id };
+      this.handling = { event, at, extra: e === gone[0] ? extra : [] };
+      this.driver.on(event, at);
+      this.handling = null;
+    }
   }
 
   private check(): void {
@@ -401,7 +425,7 @@ export class SparkExecution implements Execution {
     if (!a) return null;
     if (a.kind === "deliver") return { node: null, kind: "event", label: describeMessage(a.event), refs: {} };
     const c = a.unit.task.cmd;
-    return { node: a.unit.executor.id, kind: "task", label: taskName(c), refs: { stage: c.stage, tid: c.tid, partition: c.partition } };
+    return { node: this.nodeOf(a.unit.executor.id), kind: "task", label: taskName(c), refs: { stage: c.stage, tid: c.tid, partition: c.partition } };
   }
 
   state(at = this.events.length - 1): ExecState {
@@ -409,7 +433,8 @@ export class SparkExecution implements Execution {
     const ev = this.events[at];
     if (!ev) throw internal("an execution always has its first step");
     const d = this.driver;
-    const nodes = this.history.framesAt(at);
+    const frames = this.history.framesAt(at);
+    const nodes = frames.map((f) => f.node);
     const done = this.events.slice(0, at + 1).some((e) => e.kind === "SQLExecutionEnd");
     const failed = d.failed && d.failed.seq <= at ? { unit: d.failed.unit, error: d.failed.error } : null;
     const units = this.units.filter((u) => u.seq <= at);
@@ -472,8 +497,12 @@ export class SparkExecution implements Execution {
     const elapsed = Math.max(ev.ms, ...nodes.map((w) => w.clock_ms));
     return {
       engine: "spark", at, events: this.events.length, event: ev, done, failed, elapsed_ms: elapsed, next: done || failed ? null : this.nextAfter(at),
-      cluster: this.cluster, settings: { ...this.settings, shuffle_partitions: this.plan.settings.shufflePartitions, memory_share: Math.floor((this.cluster.memoryMB * 1024 * 1024) / this.cluster.cores) },
-      nodes: nodes.map((f) => ({ ...f, executor_status: d.executors[f.node]?.after(at) ?? "up", running: tasks.filter((t) => t.executor === f.node && t.status === "running").map((t) => ({ tid: t.tid, slot: t.slot, stage: t.stage, partition: t.partition, attempt: t.attempt, ran: t.ran })) })),
+      cluster: this.cluster.config, settings: { ...this.settings, shuffle_partitions: this.plan.settings.shufflePartitions, memory_share: Math.floor((this.cluster.config.memoryMB * 1024 * 1024) / this.cluster.config.cores) },
+      nodes,
+      executors: frames.flatMap((f) => f.engine).sort((a, b) => a.executor - b.executor).map((x) => ({
+        ...x, status: d.executors[x.executor]?.after(at) ?? "up",
+        running: tasks.filter((t) => t.executor === x.executor && t.status === "running").map((t) => ({ tid: t.tid, slot: t.slot, stage: t.stage, partition: t.partition, attempt: t.attempt, ran: t.ran })),
+      })),
       units: units.map((u) => ({
         id: u.id, node: u.node, thread: u.slot, start_ms: u.start / 1e6, end_ms: u.end / 1e6, label: `stage ${u.stage}.${u.stageAttempt}, task ${u.partition}.${u.attempt}`, group: `S${u.stage}`, failed: u.failed,
         segments: u.segments.map(([k, a, b]) => [k, a / 1e6, b / 1e6] as const), tid: u.tid, stage: u.stage, stage_attempt: u.stageAttempt, partition: u.partition, attempt: u.attempt,

@@ -18,6 +18,7 @@ import type { Row } from "../core/types.ts";
 import type { PlanNode } from "../sql/plan.ts";
 import type { TableReader } from "../storage/table-reader.ts";
 import type { ClusterConfig } from "../cluster/config.ts";
+import type { Cluster } from "../cluster/cluster.ts";
 import type { NodeFrame } from "../cluster/node.ts";
 import type { SegmentKind } from "../cluster/thread.ts";
 import type { LoggedMessage, Step } from "../cluster/loop.ts";
@@ -41,7 +42,9 @@ export interface StepKindInfo {
 export interface EngineStart {
   readonly optimized: PlanNode;
   readonly reader: TableReader;
-  readonly cluster: ClusterConfig;
+  /** The machines, built before the engine starts: the engine places its own runners
+   * on their nodes, and builds no node itself. */
+  readonly cluster: Cluster;
   /** The engine's own settings, unchecked: the engine checks them. */
   readonly settings: Readonly<Record<string, unknown>>;
 }
@@ -90,7 +93,8 @@ export interface ExecState {
   /** What happens next: a unit on a node, or the scheduler. */
   readonly next: { readonly node: number | null; readonly kind: string; readonly label: string; readonly refs: Readonly<Record<string, number>> } | null;
   readonly cluster: ClusterConfig;
-  /** Each node right after the step, with the engine's view of it. */
+  /** Each node right after the step: the machine only. The engine puts what it runs
+   * on the nodes in fields of its own (kostka: `workers`; Spark: `executors`). */
   readonly nodes: readonly NodeFrame[];
   readonly units: readonly UnitFrame[];
   /** Result rows received so far. */

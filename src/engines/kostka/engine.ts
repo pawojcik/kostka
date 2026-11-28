@@ -65,7 +65,7 @@ export const kostka: Engine = {
   unitSteps: ["process"],
   start(q: EngineStart): SimExecution {
     const settings = kostkaSettings(q.settings);
-    const physical = plan(q.optimized, q.reader, { ...settings, workers: q.cluster.nodes });
+    const physical = plan(q.optimized, q.reader, { ...settings, workers: q.cluster.config.nodes });
     return new SimExecution(physical, q.cluster, planIds(q.optimized));
   },
 };

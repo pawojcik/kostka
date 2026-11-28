@@ -1,7 +1,8 @@
 // A toy engine, registered only in tests, to show that the shared layers (the API, the
 // Session, the cluster) run an engine with no kostka code involved (ADR 0001).
 //
-// It ignores the plan: it runs one unit per node, unit k on node k, and unit k returns
+// It runs on the cluster it is given, and builds no node itself. It ignores the plan:
+// it runs one unit per node, unit k on node k, and unit k returns
 // the fixed row [k]. A unit takes 1 ms of CPU and reads 1 KB from storage. When a node
 // stops, the units it had not reported fail, and run again on the next node that is up.
 // Its steps: "start", "work" (a unit ran), "collect" (the scheduler got its rows),
@@ -9,10 +10,8 @@
 
 import type { Row } from "../../src/core/types.ts";
 import type { ClusterConfig } from "../../src/cluster/config.ts";
-import { IO_PROFILES } from "../../src/cluster/config.ts";
-import { Node, type NodeFrame } from "../../src/cluster/node.ts";
-import { MemoryPool } from "../../src/cluster/memory.ts";
-import { BlockStore } from "../../src/cluster/blocks.ts";
+import type { Cluster } from "../../src/cluster/cluster.ts";
+import type { Node } from "../../src/cluster/node.ts";
 import { EventLoop, History, type Runnable, type Step } from "../../src/cluster/loop.ts";
 import type { Thread } from "../../src/cluster/thread.ts";
 import type { Engine, EngineStart, ExecState, Execution, UnitFrame } from "../../src/execution/engine.ts";
@@ -24,26 +23,25 @@ interface ToyRunnable extends Runnable { readonly attempt: Attempt }
 class ToyExecution implements Execution {
   readonly engine = "toy";
   private readonly cluster: ClusterConfig;
-  private readonly nodes: Node[];
+  private readonly nodes: readonly Node[];
   /** One thread per node: `threads[n]` runs node n's units. */
   private readonly threads: Thread[];
   private readonly loop: EventLoop<Done, ToyRunnable>;
-  private readonly history: History<NodeFrame>;
+  /** The toy has nothing of its own on a node. */
+  private readonly history: History<null>;
   private readonly attempts: Attempt[] = [];
   private readonly units: UnitFrame[] = [];
   private readonly results = new Map<number, Row>();
   private over = false;
   private failure: string | null = null;
 
-  constructor(cluster: ClusterConfig) {
-    this.cluster = cluster;
-    const profile = IO_PROFILES[cluster.io];
-    if (!profile) throw new RangeError(`no IO profile ${cluster.io}`);
-    this.nodes = Array.from({ length: cluster.nodes }, (_, i) => new Node(i, cluster.cores, profile, new MemoryPool(`N${i}`, cluster.memoryMB * 1024 * 1024), new BlockStore(i)));
-    this.threads = this.nodes.map((n) => n.thread());
-    for (let i = 0; i < cluster.nodes; i++) this.attempts.push({ unit: i, node: i, attempt: 1, arrived: 0, status: "waiting" });
-    this.history = new History(this.nodes, (n) => n.frame());
-    this.loop = new EventLoop<Done, ToyRunnable>(this.nodes, {
+  constructor(machines: Cluster) {
+    this.cluster = machines.config;
+    this.nodes = machines.nodes;
+    this.threads = this.nodes.map((n) => machines.thread(n.id));
+    for (const n of this.nodes) this.attempts.push({ unit: n.id, node: n.id, attempt: 1, arrived: 0, status: "waiting" });
+    this.history = new History(this.nodes, () => null);
+    this.loop = new EventLoop<Done, ToyRunnable>(machines, {
       runnable: () => this.nodes.filter((n) => n.up).flatMap((n) => {
         const a = this.attempts.find((x) => x.node === n.id && x.status === "waiting");
         return a ? [{ thread: this.threads[n.id]!, arrived: a.arrived, attempt: a }] : []; // a thread per node
@@ -51,7 +49,7 @@ class ToyExecution implements Execution {
       run: async (r, start) => this.work(r.attempt, start),
       deliver: (e, at) => this.collect(e, at),
     });
-    this.record("start", `one unit on each of ${cluster.nodes} nodes`, 0, null, {});
+    this.record("start", `one unit on each of ${this.nodes.length} nodes`, 0, null, {});
   }
 
   private record(kind: string, text: string, ns: number, node: number | null, refs: Record<string, number>, touched: number[] = []): void {
@@ -148,7 +146,7 @@ class ToyExecution implements Execution {
     if (!event) throw new RangeError(`there is no step ${at}`);
     const steps = this.history.steps.slice(0, at + 1);
     const units = this.units.filter((_, i) => i < steps.filter((s) => s.kind === "work").length);
-    const nodes = this.history.framesAt(at);
+    const nodes = this.history.framesAt(at).map((f) => f.node);
     return {
       engine: this.engine, at, events: this.history.steps.length, event,
       done: steps.some((s) => s.kind === "done"),

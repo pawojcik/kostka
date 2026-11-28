@@ -78,7 +78,7 @@ export const spark: Engine = {
     const settings = sparkSettings(q.settings);
     const plan = planSpark(q.optimized, q.reader, {
       broadcastThreshold: settings.broadcastThreshold,
-      shufflePartitions: sparkPartitions(settings, q.cluster.nodes, q.cluster.cores),
+      shufflePartitions: sparkPartitions(settings, q.cluster.config.nodes, q.cluster.config.cores),
     });
     return new SparkExecution(plan, cutStages(plan), q.cluster, settings, planIds(q.optimized));
   },

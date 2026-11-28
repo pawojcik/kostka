@@ -54,9 +54,10 @@ src/
   sql/          the compiler front end: lexer, parser, AST, analyzer, logical plan
     optimizer/  rules, cardinality estimates
   cluster/      the simulated cluster every engine runs on (infrastructure): settings
-                and IO profiles, nodes (cores, network, disk) and the threads
-                that run on them, memory and disk space, blocks and the data
-                plane, the event loop and its history
+                and IO profiles, the Cluster that builds the machines, nodes
+                (cores, network, disk) and the threads that run on them, memory
+                and disk space, blocks and the data plane, the event loop and its
+                history
   execution/    the seam: what an engine is, an Execution, the state every engine
                 shows (ExecState), and the registry of engines
   api/          Database (tables + loaders + queries) and CompiledQuery
@@ -631,10 +632,16 @@ coordinator recovers from **lineage**, without restarting the query:
 
 ### Infrastructure: the cluster (`cluster/`) and the simulation (`sim.ts`)
 
-The cluster is shared by every engine; `engines/kostka/sim.ts` places one worker on
-each node, with a thread of its own, and connects the coordinator and the workers
-to it.
+The cluster is shared by every engine. It is built once, before the engine starts:
+`CompiledQuery.start()` makes a `Cluster` (`cluster.ts`) from the query's
+`ClusterConfig` and gives it to the engine, which places its own runners on its
+nodes and builds no node itself. `engines/kostka/sim.ts` places one worker on each
+node, with a thread of its own, and connects the coordinator and the workers to it.
 
+- **Cluster** (`cluster.ts`): the nodes, numbered from 0, and the data plane.
+  `thread(node)` starts a thread on a node; `stop(n)` marks a node gone. A node that
+  does not exist is a `RangeError` that names the nodes there are ("there is no node
+  5; the cluster has nodes 0 to 1").
 - **Nodes** (`node.ts`): `nodes` simulated machines. Each has its memory and disk
   space (`memory.ts`), its blocks (`blocks.ts`), and four **resources** that are
   booked separately (`resource.ts`):
@@ -679,25 +686,30 @@ to it.
   resource of every node forgets the bookings that ended before it. That is the
   loop's time, not the node's own clocks: a reader on another node may book a node's
   network out at a time before them.
-- **History** (`loop.ts`): every step with its messages, and a frame of every node
-  right after it (a node the step did not touch shares the frame before).
+- **History** (`loop.ts`): every step with its messages, and for every node right
+  after it two frames: the machine's (`Node.frame`), and the engine's view of what
+  runs on it (kostka: its workers; Spark: its executors). A node the step did not
+  touch shares both with the step before.
 - **Data plane** (`blocks.ts`): a node reads a block from the node holding it, and
   the data plane names that node: a transfer that books both nodes' networks if it
   is another node, disk time if it was spilled; no network on the same node; `BlockLostError`
   if that node is gone (kostka's worker sees it as a lost piece).
 - **Failures**: `stopNode(n)` stops a node just before the next thing happens: its
   events not yet delivered are lost with it, and kostka's coordinator gets
-  `WorkerGone`.
+  `WorkerGone` for each worker on it.
 - **Table storage**: data files are read from shared storage over the node's
   network in (storage time, counted in the node's `network_in` bytes too).
-- **Settings** (`config.ts`): nodes (1 to 64, the workbench offers 1, 2, 4 and 8;
-  `workers` is another name for it), cores per node (1 to 64, default 1; kostka runs
+- **Settings** (`config.ts`): they describe only the machines. Nodes (1 to 64, the
+  workbench offers 1, 2, 4 and 8), cores per node (1 to 64, default 1; kostka runs
   one thread per node, the Spark-style engine one per core), memory per node
   (default 2 MB), disk per node (default 16 MB), an IO profile (cloud, fast, slow,
   none: bandwidth and latency of shared storage, local disk and network), batch rows
   (the size of a batch, and of the pieces a sink writes; default 4,096), split rows,
   CPU time (measured or model). The small memory default makes the larger examples
-  spill now and then.
+  spill now and then. A setting the cluster does not have is refused. `workers`, the
+  old name of `nodes` from when a worker was a machine, is refused too, with an error
+  that says to give `nodes` for the machines and kostka's `workersPerNode` for its
+  workers.
 
 ### The Execution API (`execution/engine.ts`, `execution/registry.ts`)
 
@@ -708,7 +720,7 @@ interface Engine {
   name: string; label: string;              // "kostka", "kostka (pipelines)"
   steps: StepKindInfo[];                    // its kinds of step: who takes them, labels, docs
   unitSteps: string[];                      // the steps where a unit ran ("process")
-  start(q: { optimized, reader, cluster, settings }): Execution;  // plans; runs nothing
+  start(q: { optimized, reader, cluster, settings }): Execution;  // plans on the given Cluster; runs nothing
 }
 
 interface Execution {
@@ -727,15 +739,17 @@ interface Execution {
 ```
 
 `ExecState` has what every engine shows: `engine`, `at`, `events`, `event`, `done`,
-`failed`, `elapsed_ms`, `next`, `cluster`, `nodes` (each node's frame: status, its
-cores, each thread's clock, time by category, bytes, memory and disk), `units` (each
-unit on its node and thread: start, end, label, group, failure, segments) and
-`result_rows`; then the engine's own objects (kostka: pipelines, splits, buffers,
-filters, the log; Spark: operators, joins, jobs, stages, tasks, shuffles, the log).
+`failed`, `elapsed_ms`, `next`, `cluster` (its settings), `nodes` (each node's frame,
+the machine only: status, its cores, each thread's clock, time by category, bytes,
+memory and disk), `units` (each unit on its node and thread: start, end, label,
+group, failure, segments) and `result_rows`; then the engine's own objects (kostka:
+`workers`, each with the node it is on, its queues and cache; pipelines, splits,
+buffers, filters, the log; Spark: `executors`, each with the node it is on and its
+slots; operators, joins, jobs, stages, tasks, shuffles, the log).
 `Engines` (`registry.ts`) holds the engines a Database was given, by name.
 
 kostka's `SimExecution` is its coordinator, its workers and the simulation above;
-`stopWorker(w)` is another name for `stopNode(w)` there.
+`stopWorker(w)` stops the node worker `w` is on.
 
 Nothing runs until it is stepped. The history is the message log, grouped into
 **steps** (`ExecEvent`: seq, simulated ms, kind, text, the node it happened on (null
@@ -900,9 +914,9 @@ broadcasts.
   the trace and timings) → an Execution on its engine. `phases` records the real
   time of parse, analyze, optimize and the engine's planning ("physical").
   Options: `rules`, `engine` (by name), `settings` (the engine's own; `planner` is
-  another name for them), `cluster` (`nodes`, or `workers`, and the rest of the
-  cluster's settings). The optimized plan is immutable: every `start()` plans and
-  runs it afresh.
+  another name for them), `cluster` (`nodes` and the rest of the cluster's
+  settings). The optimized plan is immutable: every `start()` builds the cluster,
+  then plans and runs it afresh.
 - **Database** (`database.ts`), on any `SqlDb` and `FileStore`, with the engines it is
   given: tables (`listTables`, `describe`, `files`, `history`, `createTable`, `dropTable`,
   `writer`, `append`, `replace`, `revert`, the `file_rows` setting), loaders

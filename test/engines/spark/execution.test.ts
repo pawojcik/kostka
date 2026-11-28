@@ -181,6 +181,27 @@ describe("Spark-style: recovery", () => {
     await assert.rejects(e.run(), /every node is gone: no executor can run stage \d+/);
     assert.equal(e.events.at(-1)!.kind, "SQLExecutionFailed");
   });
+
+  test("stopNode on a node that does not exist names it and the nodes there are", async () => {
+    const db = await cases[1]![1]();
+    const e = spark(db, cases[1]![2], { cluster: { nodes: 2 } });
+    assert.throws(() => e.stopNode(5), (err: Error) => err instanceof RangeError && err.message === "there is no node 5; the cluster has nodes 0 to 1");
+  });
+});
+
+describe("Spark-style: executors on nodes", () => {
+  test("state().executors: each executor with the node it is on and its slots, and lost with its node", async () => {
+    const db = openDatabase();
+    await db.loadSample();
+    const e = spark(db, SAMPLE.find((q) => q.id === "s1")!.sql, { cluster: { nodes: 2, cores: 3 } });
+    for (let i = 0; i < 4; i++) await e.step();
+    const before = e.state() as any;
+    assert.deepEqual(before.executors.map((x: any) => [x.executor, x.node, x.slots.length, x.status]), [[0, 0, 3, "up"], [1, 1, 3, "up"]]);
+    e.stopNode(1);
+    const after = e.state() as any;
+    assert.deepEqual(after.executors.map((x: any) => x.status), ["up", "gone"]);
+    assert.equal(after.nodes[1].status, "gone");
+  });
 });
 
 describe("Spark-style: memory", () => {

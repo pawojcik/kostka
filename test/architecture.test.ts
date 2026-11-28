@@ -71,6 +71,15 @@ test("the Spark-style engine's domain does not import the cluster", () => {
   assert.ok(crossings(["engines/spark"], "cluster").length > 0, "its adapter does: the check sees it");
 });
 
+test("only the cluster builds nodes: no file under src/ outside src/cluster/ calls new Node(", () => {
+  // nodes-as-machines, task 03: the cluster (cluster/cluster.ts) builds the machines
+  // once, before any engine starts; an engine is given them.
+  const cluster = join(src, "cluster");
+  const bad = files(src).filter((f) => !f.startsWith(cluster + "/") && /\bnew Node\(/.test(readFileSync(f, "utf8"))).map((f) => relative(root, f));
+  assert.deepEqual(bad, []);
+  assert.ok(files(cluster).some((f) => /\bnew Node\(/.test(readFileSync(f, "utf8"))), "the cluster does: the check sees it");
+});
+
 test("both engines get their kernels from core", () => {
   // ADR 0002, criterion 9: the hash table, the accumulators, the row order, the
   // batch and the history live in core/, once. Each engine's operators import them
