@@ -16,11 +16,11 @@ import type { ExecutorEvent, ShuffleInput } from "../../../src/engines/spark/pro
 import { tables } from "../../helpers/db.ts";
 
 /** Ports that keep blocks and memory in maps and time nothing. */
-function fakePorts(node: { blocks: Map<number, RowBlock>; held: Map<string, number>; fetched: number[]; network: number[] }, others: Map<number, Map<number, RowBlock>> = new Map()): ExecutorPorts {
+function fakePorts(node: { blocks: Map<number, RowBlock>; held: Map<string, number>; fetched: number[]; network: number[]; fetches: [number, number][] }, others: Map<number, Map<number, RowBlock>> = new Map()): ExecutorPorts {
   let next = 0;
   const clock = (): TaskClock => ({
     measured: false, cpu() {}, cpuTaken() {}, readStorage() {}, writeDisk() {}, readDisk() {}, network: (b) => { node.network.push(b); },
-    fetch: (_n, b) => { node.network.push(b); },
+    fetch: (n, b) => { node.fetches.push([n, b]); },
     end: () => ({ start: 0, end: 1, time: { cpu: 0, storage: 0, network: 0, spill_write: 0, spill_read: 0 }, segments: [] }),
   });
   return {
@@ -70,7 +70,7 @@ describe("Spark-style executor", () => {
 
   test("a map task writes one shuffle file; a reduce task reads its partition of it", async () => {
     const p = plan("select k, count(*) from t group by k");
-    const node = { blocks: new Map<number, RowBlock>(), held: new Map<string, number>(), fetched: [], network: [] };
+    const node = { blocks: new Map<number, RowBlock>(), held: new Map<string, number>(), fetched: [], network: [], fetches: [] };
     const e = new Executor(0, p, 2, 1 << 20, 64, fakePorts(node));
     e.handle(launch(0, 0), 0);
     assert.deepEqual(e.waiting().map((w) => w.slot), [0]);
@@ -96,11 +96,42 @@ describe("Spark-style executor", () => {
     e.handle({ type: "RemoveShuffle", executor: 0, shuffle: 0 }, 2);
     assert.equal(e.blocks.state().shuffle_files.length, 0);
     assert.deepEqual([...node.held.keys()].filter((k) => k.startsWith("shuffle:")), []);
+    assert.deepEqual(node.fetches, [], "its own shuffle file is read with no network");
+  });
+
+  test("a reduce task reads a shuffle file another node holds by fetching it from that node", async () => {
+    const p = plan("select k, count(*) from t group by k");
+    const mapNode = { blocks: new Map<number, RowBlock>(), held: new Map<string, number>(), fetched: [], network: [], fetches: [] };
+    const mapper = new Executor(0, p, 1, 1 << 20, 64, fakePorts(mapNode));
+    mapper.handle(launch(0, 0), 0);
+    await mapper.prepare(mapper.slots[0]!);
+    mapper.run(0, 0);
+    const done = event(mapper);
+    const ms = done.type === "TaskFinished" ? done.mapStatus : null;
+    assert.ok(ms, "a MapStatus");
+    // executor 1, on node 1, reads the file executor 0 wrote on node 0
+    const reduceNode = { blocks: new Map<number, RowBlock>(), held: new Map<string, number>(), fetched: [], network: [] as number[], fetches: [] as [number, number][] };
+    const reducer = new Executor(1, p, 1, 1 << 20, 64, fakePorts(reduceNode, new Map([[0, mapNode.blocks]])));
+    let rows = 0;
+    for (const part of [0, 1]) {
+      reducer.handle({ ...launch(1, part, [{ shuffle: 0, maps: [ms] }], [], 1 + part), executor: 1 }, 1);
+      reducer.run(0, 1);
+      const r = event(reducer);
+      assert.equal(r.type, "TaskFinished");
+      if (r.type === "TaskFinished") rows += r.rows?.length ?? 0;
+    }
+    assert.equal(rows, 2);
+    // every partition with rows in the file is fetched from node 0, with its bytes
+    const expected = ms.bytes.map((b, part) => [part, b] as const).filter(([part]) => (ms.offsets[part + 1] ?? 0) > (ms.offsets[part] ?? 0)).map(([, b]): [number, number] => [0, b]);
+    assert.ok(expected.length > 0);
+    assert.deepEqual(reduceNode.fetches, expected);
+    // the only network traffic besides the fetches is the rows sent to the driver
+    assert.equal(reduceNode.network.length, 2, "one result send per task, no shuffle read over network()");
   });
 
   test("a missing shuffle location fails the task with FetchFailed", () => {
     const p = plan("select k, count(*) from t group by k");
-    const node = { blocks: new Map<number, RowBlock>(), held: new Map<string, number>(), fetched: [], network: [] };
+    const node = { blocks: new Map<number, RowBlock>(), held: new Map<string, number>(), fetched: [], network: [], fetches: [] };
     const e = new Executor(0, p, 1, 1 << 20, 64, fakePorts(node));
     e.handle(launch(1, 0, [{ shuffle: 0, maps: [null] }]), 0);
     e.run(0, 0);
@@ -112,7 +143,7 @@ describe("Spark-style executor", () => {
   test("a broadcast is fetched and built once per executor, and shared by its tasks", async () => {
     const p = plan("select name, count(*) from t join d on t.k = d.k group by name", 1 << 20);
     const probe = p.stages.find((s) => s.broadcasts.length)!;
-    const node = { blocks: new Map<number, RowBlock>(), held: new Map<string, number>(), fetched: [] as number[], network: [] };
+    const node = { blocks: new Map<number, RowBlock>(), held: new Map<string, number>(), fetched: [] as number[], network: [], fetches: [] };
     const e = new Executor(0, p, 1, 1 << 20, 64, fakePorts(node));
     for (const part of [0, 1, 2]) {
       e.handle(launch(probe.id, part, [], probe.broadcasts, part), part);
@@ -138,7 +169,7 @@ describe("Spark-style executor", () => {
     assert.equal(held.size, 0);
     // an aggregate too big for its share: the task fails, and its memory is freed
     const p = plan("select v, count(*) from t group by v");
-    const node = { blocks: new Map<number, RowBlock>(), held: new Map<string, number>(), fetched: [], network: [] };
+    const node = { blocks: new Map<number, RowBlock>(), held: new Map<string, number>(), fetched: [], network: [], fetches: [] };
     const e = new Executor(0, p, 1, 64, 64, fakePorts(node));
     e.handle(launch(0, 0), 0);
     await e.prepare(e.slots[0]!);
