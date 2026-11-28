@@ -3,8 +3,8 @@
 ### Node and npx are not on PATH on this machine
 
 - **Kind:** gotcha
-- **Seen:** 2026-11-28 (01)
-- **Evidence:** implementor report of 01, round 1.
+- **Seen:** 2026-11-28 (01, 02)
+- **Evidence:** implementor reports of 01 and 02, round 1.
 - **Do:** run the type check, tests and build with `PATH=/home/pwojcik/.local/node/bin:$PATH`.
 
 ### The full test suite takes about 5 minutes
@@ -17,8 +17,8 @@
 ### The golden fixture breaks on any change to simulated time, and has no recorder
 
 - **Kind:** gotcha
-- **Seen:** 2026-11-28 (01)
-- **Evidence:** 01 round 1: all 162 golden tests failed on their digests of every step's simulated ms; the implementor recorded `test/fixtures/golden-kostka.json` again with a throwaway script.
+- **Seen:** 2026-11-28 (01, 02)
+- **Evidence:** 01 round 1: all 162 golden tests failed on their digests of every step's simulated ms; the implementor recorded `test/fixtures/golden-kostka.json` again with a throwaway script. 02 round 1: 48 failures, recorded again the same way (`goldenOf` over `GOLDEN_CASES`, 1-space indent, trailing newline); 4 queries without ORDER BY changed row order.
 - **Do:** when a change moves simulated time on purpose, expect `test/api/golden.test.ts` to fail, check that only the times changed (the step counts are the same), and record the fixture again. A plan that changes time should say so in the task.
 
 ### A worktree agent can't write files in the main checkout
@@ -52,6 +52,20 @@
 ### A safety rule with no test that breaks when it is removed
 
 - **Kind:** review
-- **Seen:** 2026-11-28 (01)
-- **Evidence:** 01 review round 1, finding 1: forgetting old bookings (`Node.forget`, called by the loop) had no test; removing the call left every test green.
-- **Do:** for each rule the code enforces (an invariant, a call that must happen), write the test that fails when the rule is removed, and try removing it.
+- **Seen:** 2026-11-28 (01, 02)
+- **Evidence:** 02 review round 1, finding 1: adding a unit's peers to the step's touched nodes had no test; removing it left every test green while 1 in 3 steps showed stale holder frames. 01 review round 1, finding 1: forgetting old bookings (`Node.forget`, called by the loop) had no test; removing the call left every test green.
+- **Do:** for each rule the code enforces (an invariant, a call that must happen), write the test that fails when the rule is removed, and try removing it. For the simulation's history, check the rule at every step (`e.state(i)`), not only in the final state.
+
+### An interrupted task leaves partial work that may be wrong
+
+- **Kind:** planning
+- **Seen:** 2026-11-28 (02)
+- **Evidence:** 02's first implementor stopped with the orchestrator session, leaving uncommitted changes; the resumed implementor found a bug in them (`Unit.transfer` looped on a stale start when the reader's network in was busy), which only the Spark tests caught.
+- **Do:** when resuming from a worktree, treat its uncommitted changes as a draft: read the diff, and run the whole suite before building on it.
+
+### `rowsBytes` is a sampled estimate, so sizes don't add up across calls
+
+- **Kind:** gotcha
+- **Seen:** 2026-11-28 (02)
+- **Evidence:** implementor report of 02: a test that summed bytes across transfers didn't match; it used a query with an empty result and no join instead.
+- **Do:** don't assert that byte counts from separate `rowsBytes` calls sum to a total; assert on cases where the estimate is exact.
