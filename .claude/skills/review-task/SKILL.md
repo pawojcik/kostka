@@ -1,40 +1,46 @@
 ---
-name: review-adr
-description: Review the implementation of a kostka ADR's issue, independently of whoever wrote it. Confirms each exit criterion is met with evidence in tests, that the project's principles hold (above all a clear purpose and contract for every new or changed domain concept), and that all new functionality is tested; then posts clear, actionable comments for the implementer under the issue. Use when asked to review an issue's implementation, and by implement-adr after it pushes.
+name: review-task
+description: Review the implementation of one task of a kostka project, independently of whoever wrote it, as a fresh subagent started by run-project. Confirms each acceptance criterion is met with evidence in tests, that the project's principles hold (above all a clear purpose and contract for every new or changed domain concept), and that all new functionality is tested; then writes a review with clear, actionable findings in the task file's Log. Use only when run-project starts you on a task.
 ---
 
-# Review an ADR's implementation
+# Review a task
 
-The input is an issue (`#N`) and the commits that implement it. The result is one
-review comment under the issue, clear enough that the implementer can act on every
-finding without asking.
+The orchestrator (`run-project`) starts you with:
 
-You are **independent**. Judge only the issue, the ADR (with its corrections),
-`AGENTS.md` and the code. Ignore the implementer's reasoning, even if it is in your
-context. Don't fix the code yourself: the implementer does.
+- the **task file**: an absolute path in the main checkout,
+  `<main>/work/<name>/tasks/<id>.md`;
+- the **worktree** that holds the implementation: an absolute path, on the
+  implementor's branch. The change is `git -C <worktree> diff main...HEAD`.
+
+The result is one review entry in the task's Log, clear enough that the implementor
+can act on every finding without asking, and a verdict.
+
+You are **independent**. Judge only the task, the spec, `AGENTS.md`, `LEARNINGS.md`
+and the code. Read the Log for the changes to the criteria and the earlier reviews,
+but don't take the implementor's account as evidence: check it. Don't fix the code
+yourself, and don't commit in the worktree.
+
+Read nothing else in `work/`: not other projects, not other tasks.
 
 ## 1. Load the work
 
-- `gh issue view N --comments`: the exit criteria, the plan, what is out of scope, and
-  earlier reviews and replies.
-- The ADR the issue links to, with its **Corrections** section, and `AGENTS.md`.
-- The commits: `git log --grep "#N"`. The diff runs from the parent of the first commit
-  to the last (`git diff <first>^..<last>`). Read the whole diff, then the code around
-  it that it depends on.
-- On a re-review, read only the commits since your last review. Also check again every
-  finding from it that was not resolved.
+- The task file: goal, context, acceptance criteria (as they are now), and the Log.
+- The project's `spec.md`, if there is one: the goals the task serves, the design.
+- `AGENTS.md` and `LEARNINGS.md`.
+- The diff (`git -C <worktree> diff main...HEAD`), whole, then the code around it that
+  it depends on.
+- On a re-review, read the commits since your last review
+  (`git -C <worktree> log main..HEAD`), and check again every finding from it.
 
 ## 2. Run the checks
 
-- The type check (`npx tsc --noEmit -p . --noUnusedLocals --noUnusedParameters`),
-  `npm test` and `npm run build`.
-- The CI run for the last commit (`gh run list --commit <sha>`).
+In the worktree: the type check
+(`npx tsc --noEmit -p . --noUnusedLocals --noUnusedParameters`), `npm test` and
+`npm run build`. If any fails, that is a blocking finding.
 
-If any of them fails, that is a blocking finding.
+## 3. Acceptance criteria: met, with evidence
 
-## 3. Exit criteria: met, with evidence
-
-This is the main goal. For each exit criterion:
+This is the main goal. For each acceptance criterion:
 
 1. **Find the evidence:** the test or tests that check it (file, test name), as the
    criterion's "Checked by" names.
@@ -56,6 +62,10 @@ This is the main goal. For each exit criterion:
 A criterion that is not met, or met without a test when a test is practical, is a
 blocking finding.
 
+**Changed criteria:** if the implementor changed a criterion, check that the reason
+holds and that the new criteria still show the task's goal. If they don't, that is a
+blocking finding.
+
 ## 4. Domain concepts: a clear purpose and contract
 
 List every domain concept the change **adds or modifies**: a type, a class, a module
@@ -70,14 +80,15 @@ like). For each one, check:
   - how it fails is stated, with a typed error.
 - **Tests:** unit tests check that contract with no infrastructure (no files, no
   simulation).
-- **Name:** the same name as in the ADR, used the same way in the code, the README and
-  the workbench.
+- **Name:** the same name as in the spec, used the same way in the code, the README
+  and the workbench.
 - **Need:** it has a purpose of its own, not one that overlaps an existing concept, and
   it isn't an abstraction without a second use.
 
 ## 5. Principles and code
 
-Against `AGENTS.md`'s principles and `implement-adr`'s TypeScript rules:
+Against `AGENTS.md`'s principles, `LEARNINGS.md`, and `implement-task`'s TypeScript
+rules:
 
 - **Modules:**
   - modules by purpose, narrow and deep;
@@ -97,7 +108,7 @@ Against `AGENTS.md`'s principles and `implement-adr`'s TypeScript rules:
   - no copied logic;
   - no hidden errors;
   - no skipped or weakened tests.
-- **Scope:** nothing out of the issue's scope, and no unrelated changes.
+- **Scope:** nothing outside the task's goal, and no unrelated changes.
 - **Docs:** `README.md`, the comments, and the tutorials where they show it, match the
   code.
 
@@ -110,22 +121,21 @@ List what the change makes possible that wasn't possible before:
 - settings;
 - what the workbench shows.
 
-Each must be covered by a test, beyond the exit criteria. Anything untested is a
+Each must be covered by a test, beyond the acceptance criteria. Anything untested is a
 blocking finding, unless a test is not practical. The usual case is a workbench view:
-it can be checked in the browser instead, but the logic behind the view still needs a
-test.
+it can be checked in the browser instead (`npm run dev` in the worktree; stop it when
+done, its port is shared), but the logic behind the view still needs a test.
 
-## 7. Post the review
+## 7. Write the review
 
-Write the comment to a file, and post it with
-`gh issue comment N --body-file <file>`. Use this shape:
+Append it to the task's Log, in this shape:
 
 ```markdown
-## Review of <first sha>..<last sha>
+### Round <n>: review of <first sha>..<last sha> (YYYY-MM-DD)
 
 **Verdict:** Approved | Changes needed (<k> blocking)
 
-### Exit criteria
+#### Acceptance criteria
 
 | # | criterion (short) | verdict | evidence |
 |---|---|---|---|
@@ -133,32 +143,31 @@ Write the comment to a file, and post it with
 | 2 | … | Met, not tested | ran in the browser: …; a test isn't practical because … |
 | 3 | … | Not met | see finding 2 |
 
-### Domain concepts
+#### Domain concepts
 
 | concept | added or changed | purpose | contract | unit tests |
 |---|---|---|---|---|
 | `Stage` | added | ✓ | invariants not stated: finding 4 | ✓ |
 
-### Findings
+#### Findings
 
-1. **Blocking**: [`src/engines/spark/driver/dag.ts:42`](<permalink>)
+1. **Blocking**: `src/engines/spark/driver/dag.ts:42`
    - **What:** what is wrong, in one or two sentences.
-   - **Why:** the criterion, principle or rule it breaks.
+   - **Why:** the criterion, principle, learning or rule it breaks.
    - **Do:** the concrete change that resolves it.
 2. **Should fix**: …
 3. **Note**: …
 ```
 
 Every finding:
-- **Names a place:** a GitHub permalink to the line at the reviewed commit
-  (`https://github.com/pawojcik/kostka/blob/<sha>/<path>#L<line>`).
+- **Names a place:** a path and line in the worktree.
 - **Is concrete:**
   - "add a test that stops a node during stage 2 and asserts FetchFailed", not "test
     recovery more";
   - "state the invariant that a task's attempts are numbered from 0", not "unclear
     contract".
 - **Has a severity:**
-  - **Blocking** means the issue can't be accepted. That covers a criterion not met or
+  - **Blocking** means the task can't be approved. That covers a criterion not met or
     without evidence, a broken principle, untested new functionality, a workaround,
     failing checks, or a domain concept without a clear purpose.
   - **Should fix** means quality the implementer should address.
@@ -169,7 +178,14 @@ Every finding:
 On a re-review, start with the earlier findings by number: resolved, or still open and
 why. Then add the new findings, numbered after the earlier ones.
 
-The verdict is **Approved** only when no blocking finding is left. Approval is not
-acceptance: the user accepts by closing the issue.
+The verdict is **Approved** only when no blocking finding is left.
 
-Report back only the comment's link and the verdict.
+## 8. Report
+
+End with a short report to the orchestrator, in this shape and nothing more:
+
+```
+verdict: approved | changes needed
+blocking: <k>
+findings: <one line each: severity, kind (criterion, contract, test, principle, docs, scope), what>
+```

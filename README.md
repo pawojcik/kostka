@@ -87,7 +87,9 @@ tools/build.mjs builds the workbench (esbuild) into docs/
 docs/           GitHub Pages: the built workbench (not committed), plus the taxi data,
                 engine-comparison.html and spark-job-lab.html
 .github/        the workflow that tests, builds and deploys to GitHub Pages
-adr/            decisions (ADRs)
+adr/            decisions (ADRs): the significant changes finished projects made
+work/           planned work: a project's spec, tasks, stats and learnings
+LEARNINGS.md    lessons from earlier projects, read with AGENTS.md
 ```
 
 A query goes through:

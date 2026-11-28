@@ -30,24 +30,36 @@ Keep this file short and true: if you find something here stale or wrong, fix it
   simulation).
 - No abstraction until a second use needs it.
 
-## Decisions (ADRs)
+## Work
 
-A significant change (a new concept, protocol, module boundary, or a change to how the
-engine works) starts with an ADR in `adr/NNNN-short-name.md`: one goal each, with its
-design (Mermaid diagrams), falsifiable exit criteria, alternatives considered, and the
-paths it **Affects**. The `plan-work` skill writes one, with its issue;
-`implement-adr` implements the issue, and `review-adr` reviews it under the issue. An
-ADR is **Proposed** until the user accepts it, then **Accepted** until a later one
-supersedes it (say so in both).
+Every change is planned and run as work in `work/<name>/`:
 
-Don't read ADRs by default. Before changing code, `grep -l <path> adr/` and read the
-ones that concern it.
+- `plan-work`: discuss a proposal with the user until the plan is clear. A **project**
+  gets `spec.md` (goals, non-goals, design with Mermaid diagrams, exit criteria); a
+  small change is a **single task**.
+- `plan-tasks`: split a project's spec into `tasks/NN-<slug>.md`, each with one goal
+  and falsifiable acceptance criteria, depending on each other as a DAG.
+- `run-project`: the orchestrator. It runs implementors (`implement-task`) in their
+  own worktrees and fresh reviewers (`review-task`) until each task is approved, with
+  no human approval, and keeps notes in the task files, `stats.md` and
+  `learnings.md`. At the end it writes ADRs and runs `fold-learnings`.
+- `fold-learnings`: merges a project's learnings into `LEARNINGS.md` (the top 20) and
+  promotes a group that generalizes into a principle here.
+
+Read `LEARNINGS.md` with this file. **Don't read `work/` by default:** read only the
+project you are working on. `plan-work` may look at other projects for precedent;
+execution never does.
+
+`adr/NNNN-short-name.md` records the significant changes (a new concept, protocol,
+module boundary, or a change to how the engine works) that finished projects made, as
+built. Don't read ADRs by default. Before changing code, `grep -l <path> adr/` and
+read the ones that concern it.
 
 ## Workflow
 
 - Work on `main` unless asked otherwise. Commit and push only when asked; asking for
-  an issue to be implemented (`implement-adr`) is asking for its commit and push.
-- Before a significant change, agree on a proposed ADR first. Small fixes need none.
+  a project to be run (`run-project`) is asking for its commits and its push.
+- Before a significant change, agree on a plan with `plan-work` first.
 - Leave `data/` and `.venv/` alone. Delete only what you were asked to delete.
 - No new dependencies without asking.
 - Done means: the type check and `npm test` pass, `README.md` (and a tutorial in
@@ -76,7 +88,7 @@ ones that concern it.
 
 ## Writing
 
-The README, ADRs, comments, the workbench's text and errors are read by someone
+The README, specs, tasks, ADRs, comments, the workbench's text and errors are read by someone
 learning. Write plain, concrete English: short sentences, everyday words. Name things
 as the code does (pipeline, split, output, buffer, owner). Errors say what happened
 and what to do.

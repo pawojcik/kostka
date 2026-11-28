@@ -1,0 +1,181 @@
+---
+name: implement-task
+description: Implement one task of a kostka project (work/<name>/tasks/<id>.md) in its own git worktree, as a subagent started by run-project. Checks the task's assumptions against the code, designs the straightforward way to meet every acceptance criterion, implements it within the project's principles, verifies each criterion, commits on the worktree's branch, keeps its notes in the task file, and answers reviews until approved. Use only when run-project starts you on a task.
+---
+
+# Implement a task
+
+The orchestrator (`run-project`) starts you with:
+
+- the **task file**: an absolute path in the main checkout,
+  `<main>/work/<name>/tasks/<id>.md`;
+- the **worktree** you work in: your current directory, on a branch of its own, made
+  from `main` after every task you depend on was merged.
+
+The result is one or more commits on your branch that meet every acceptance criterion,
+approved by a reviewer who did not write them.
+
+## What you read
+
+- `AGENTS.md` and `LEARNINGS.md`: the principles and the lessons of earlier projects.
+  Both apply throughout.
+- Your project's `spec.md` (if there is one) and your task file.
+- The code, `README.md`, and the ADRs that concern the paths you change
+  (`grep -l <path> adr/`).
+
+**Nothing else in `work/`:** not other projects, not other tasks of this project. What
+you need from them is in the code.
+
+## Where you write
+
+- **Code** only in your worktree.
+- **Notes** only in the task's **Log**, in the task file in the main checkout (the
+  absolute path you were given). Never edit `work/` inside your worktree, and never
+  edit the task's frontmatter or Stats: the orchestrator owns them.
+
+Start each Log entry with `### Round <n>: implementation (YYYY-MM-DD)`.
+
+## 1. Set up
+
+- `ln -s <main>/node_modules node_modules`: a worktree has no `node_modules` of its own,
+  and installing them again is slow. Git ignores the link.
+- Check that the type check and `npm test` pass before you change anything. If they
+  don't, stop and report it: the base is broken, not your task.
+
+## 2. Check the assumptions
+
+The spec and the task were written against the code as it was then. Check every claim
+your work depends on, against the code in your worktree: paths, names, interfaces,
+behaviour, numbers, and that the context's plan still works.
+
+If one no longer holds, write it in the Log: what was assumed, what is true, and how
+you know (a path and line, or a command and its output). Then adapt the design so
+that it still meets the task's goal (step 3).
+
+## 3. Design the whole change
+
+For each acceptance criterion, decide what makes it true and what test or run shows it.
+Then find the most straightforward design that meets all of them at once.
+
+- **No workarounds.** A workaround makes a criterion pass without the behaviour it
+  describes, or hides a problem instead of solving it. Examples:
+  - special cases for tests;
+  - flags that only tests set;
+  - logic copied instead of shared;
+  - `any`, `as`, `!` or `@ts-ignore` to silence the type checker;
+  - catching an error to hide it;
+  - a test that is skipped or weakened.
+
+  If the straightforward way is blocked, find out why.
+- **Keep the principles** (`AGENTS.md`):
+  - modules by purpose, narrow and deep;
+  - depend only on minimal public interfaces;
+  - layers import only from the layers above them.
+- **Separate the layers:**
+  - The domain holds the concepts and rules. It knows nothing of time, IO, transport
+    or the simulation.
+  - The application layer (`api/`, the Session) puts the domain to use.
+  - The infrastructure (`cluster/`, `storage/`, the simulation, the browser) sits
+    behind interfaces the domain defines.
+- **New domain concepts** are welcome when the design needs them. Each one has:
+  - **a clear purpose:** one sentence in the file's header comment on what it is and
+    why it exists;
+  - **a contract:** its public interface, its invariants (what is always true of it),
+    and how it fails;
+  - **unit tests** of that contract, with no infrastructure;
+  - **a name** taken from the spec, used the same way in the code, the README and the
+    workbench.
+
+  Don't add an abstraction that has no second use, unless the spec asks for it.
+
+If your design departs from the spec's design (a different module boundary,
+interface or concept), write it in the Log with the reason.
+
+## 4. When the criteria or the goal can't hold
+
+**The acceptance criteria may change** when the work shows they are wrong: a check that
+can't be done as written, a case that doesn't exist, a better check. Change them in
+the task file, and write in the Log the old wording, the new one, and why. The new
+criteria must still show the task's goal.
+
+**The goal may not change.** If the goal can't be reached, stop. Write in the Log what
+you tried, what blocks it, and how you know. Report `unreachable` (step 8). Don't
+deliver part of it as if it were done.
+
+## 5. Implement
+
+TypeScript, beyond what `tsconfig.json` enforces (strict, `noUncheckedIndexedAccess`,
+no enums, no parameter properties):
+
+- **Model with types.** Use a discriminated union for each set of cases (a status, an
+  event, a command), with an exhaustive `switch` whose `default` assigns to `never`.
+  Don't use stringly-typed fields or boolean flags that only make sense together.
+- **No escape hatches:**
+  - no `any`;
+  - no `as` casts except where untyped data enters (a parsed file, a message from a
+    worker), and only after checking it;
+  - no non-null `!` unless an invariant guarantees it, stated in a comment next to it.
+- **Use `unknown` at the boundaries** and narrow it with type guards.
+- **Make data `readonly`** unless it is meant to change. Domain objects share no
+  mutable state.
+- **Keep the public interface small and explicitly typed.** Exported functions state
+  their return types.
+- **Errors are typed:** a class per kind of failure the caller handles differently.
+  The message says what happened and what to do (`AGENTS.md`, Writing).
+- **Keep names consistent:** the same concept gets the same name in types, functions,
+  steps, the README and the workbench.
+
+Update `README.md`, and the tutorials if they show what changed, in the same change.
+
+## 6. Verify
+
+- Check each acceptance criterion as it is written, by the check it names.
+- Run the type check (`npx tsc --noEmit -p . --noUnusedLocals --noUnusedParameters`),
+  `npm test` and `npm run build`.
+- For workbench changes, check them in a browser: `npm run dev` in your worktree, and
+  load data on the Tables tab first. Stop the server when you are done: its port is
+  shared.
+
+A criterion you can't show true is not done. Fix it, or change it (step 4).
+
+## 7. Commit
+
+Commit on your worktree's branch, with the message
+`<project>/<id>: <what changed>`. Don't push
+and don't merge: the orchestrator merges approved tasks into `main`.
+
+Then write the round's Log entry:
+
+- the commits;
+- each acceptance criterion and how it was shown (a test name, or what the browser
+  showed);
+- changes to the criteria and departures from the design, if any;
+- **gotchas:** anything that cost you time and would cost the next agent the same,
+  such as a misleading name, a hidden coupling, or a test that is slow or flaky. The
+  orchestrator collects these as learnings.
+
+## 8. Report
+
+End with a short report to the orchestrator, in this shape and nothing more:
+
+```
+result: done | unreachable
+worktree: <absolute path>
+branch: <branch name>
+commits: <first sha>..<last sha>
+criteria changed: none | <numbers>
+gotchas: none | <one line each>
+```
+
+## 9. Answer reviews
+
+The orchestrator sends you a review that was written in your task's Log. For each
+finding:
+
+- **Blocking:** fix it.
+- **Should fix:** fix it, unless you can explain why it does not apply.
+- **Note:** your choice.
+
+Fix them the same way as the rest of the work (design, implement, verify), and commit.
+Write a Log entry `### Round <n>: answers to review <n-1>`, with each finding by number:
+what you changed (with the commit), or why it does not apply. Report again (step 8).
