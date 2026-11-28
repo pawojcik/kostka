@@ -29,7 +29,6 @@ function harness(n: number, work: number[], ns: number) {
       left[id]!--;
       log.push(`run N${id} @${start}`);
       loop.send(t.end, id, `done N${id} @${t.end}`);
-
     },
     deliver: (e, at) => log.push(`deliver ${e} (at ${at})`),
   });
@@ -47,6 +46,27 @@ describe("the event loop", () => {
     ]);
     assert.equal(loop.elapsed, 20);
     assert.equal(await loop.advance(), false);
+  });
+
+  test("every node's resources forget what ended before the loop's time, also on a node that ran nothing", async () => {
+    const { loop, log, nodes: ns } = harness(2, [3, 0], 10);
+    while (!log.includes("run N0 @20")) assert.ok(await loop.advance(), "the loop gets to 20 ns");
+    for (const node of ns) {
+      for (const r of [node.cores, node.networkIn, node.networkOut, node.disk]) {
+        assert.throws(() => r.book(19, 1), /before 20 ns/, `node ${node.id}`);
+      }
+    }
+    assert.equal(ns[1]!.cores.book(20, 1), 20, "from the loop's time on, booking works");
+  });
+
+  test("a runnable on a thread of a node the loop does not have is a bug", async () => {
+    const [stray] = nodes(1);
+    const loop = new EventLoop<string, Runnable>(nodes(1), {
+      runnable: () => [{ thread: stray!.thread(), arrived: 0 }],
+      run: async () => undefined,
+      deliver: () => undefined,
+    });
+    assert.throws(() => loop.peek(), /not in the loop/);
   });
 
   test("a stopped node: it runs nothing more, and its undelivered events are lost", async () => {

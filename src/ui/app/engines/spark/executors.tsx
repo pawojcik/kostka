@@ -60,7 +60,6 @@ export function ExecutorsView({ q, state }: { q: Query; state: Json }) {
               </div>
               <TimeBar tm={tm} scale={Math.max(elapsed * slots, busiest)} legend={false} />
               <div class="wl">memory per running task: {bytes(state.settings.memory_share)} (memory / {slots} slot{slots === 1 ? "" : "s"})</div>
-
               <div class="wl">memory {bytes(w.memory.used)} of {bytes(w.memory.capacity)} · peak {bytes(w.memory.peak)}</div>
               <Strip items={w.memory.items} cap={w.memory.capacity} />
               <div class="wl">disk {bytes(w.disk.used)} of {bytes(w.disk.capacity)} · peak {bytes(w.disk.peak)}</div>

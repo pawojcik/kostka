@@ -165,7 +165,16 @@ describe("a thread", () => {
     assert.throws(() => th.begin(0), /before its clock/);
     assert.throws(() => node(0), /at least one core/);
     assert.deepEqual(n.threads.map((t) => t.id), [0]);
-    assert.equal(n.thread().id, 1);
+    const other = n.thread();
+    assert.equal(other.id, 1);
+    assert.throws(() => other.ended(th.begin(20), true), /not running that unit/);
+  });
+
+  test("Node.forget(t): each of its four resources refuses a booking before t", () => {
+    const n = node(2);
+    n.forget(5e6);
+    for (const r of [n.cores, n.networkIn, n.networkOut, n.disk]) assert.throws(() => r.book(5e6 - 1, 1), /before 5000000 ns/);
+    assert.equal(n.disk.book(5e6, 1), 5e6);
   });
 
   test("a failed unit takes its time but does not count as a run", () => {

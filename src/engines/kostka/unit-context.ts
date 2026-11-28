@@ -189,7 +189,6 @@ export class RunContext implements UnitContext {
 
   spillWrite(bytes: number): void {
     this.addIo("spill_write", this.current, (u) => u.disk("write", bytes));
-
   }
 
   tableBuilt(op: Charged, info: { partition: number | null; rows: number; keys: number; bytes: number; again: boolean }, text: string): void {

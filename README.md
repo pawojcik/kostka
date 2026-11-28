@@ -520,9 +520,10 @@ IO time is always computed, from bytes and the IO profile.
 A query runs on an **engine** (`execution/engine.ts`). An engine takes the optimized
 plan, plans it in its own way and runs it on the shared simulated **cluster**
 (`cluster/`): nodes with cores, a network interface, a disk, memory and blocks,
-threads that run units of work on them, an event loop and a history of steps. The API, the Session and the workbench's shared views see
-only what every engine has (an `Execution` and its `ExecState`); each engine's own
-objects pass through its state to its own views. A query picks its engine by name
+threads that run units of work on them, an event loop and a history of steps. The
+API, the Session and the workbench's shared views see only what every engine has (an
+`Execution` and its `ExecState`); each engine's own objects pass through its state to
+its own views. A query picks its engine by name
 (`engine`: `kostka`, the default, or `spark`); an unknown name fails with
 `UnknownEngineError`, which lists the engines there are.
 
@@ -680,10 +681,10 @@ to it.
   `workers` is another name for it), cores per node (1 to 64, default 1; kostka runs
   one thread per node, the Spark-style engine one per core), memory per node
   (default 2 MB), disk per node (default 16 MB), an IO profile (cloud, fast, slow,
-  none: bandwidth and latency of shared storage, local disk and network), batch rows (the size of a
-  batch, and of the pieces a sink writes; default 4,096), split rows, CPU time
-  (measured or model). The small memory default makes the larger examples spill now
-  and then.
+  none: bandwidth and latency of shared storage, local disk and network), batch rows
+  (the size of a batch, and of the pieces a sink writes; default 4,096), split rows,
+  CPU time (measured or model). The small memory default makes the larger examples
+  spill now and then.
 
 ### The Execution API (`execution/engine.ts`, `execution/registry.ts`)
 
@@ -715,10 +716,9 @@ interface Execution {
 `ExecState` has what every engine shows: `engine`, `at`, `events`, `event`, `done`,
 `failed`, `elapsed_ms`, `next`, `cluster`, `nodes` (each node's frame: status, its
 cores, each thread's clock, time by category, bytes, memory and disk), `units` (each
-unit on its node and thread: start, end, label, group, failure, segments) and `result_rows`; then
-
-the engine's own objects (kostka: pipelines, splits, buffers, filters, the log; Spark:
-operators, joins, jobs, stages, tasks, shuffles, the log).
+unit on its node and thread: start, end, label, group, failure, segments) and
+`result_rows`; then the engine's own objects (kostka: pipelines, splits, buffers,
+filters, the log; Spark: operators, joins, jobs, stages, tasks, shuffles, the log).
 `Engines` (`registry.ts`) holds the engines a Database was given, by name.
 
 kostka's `SimExecution` is its coordinator, its workers and the simulation above;
@@ -867,11 +867,10 @@ Commands (driver → executor) and events (→ driver), `protocol.ts`:
 
 Executor *i* is on node *i*; `sim.ts` turns the driver's commands into tasks on its
 slots' threads, and a stopped node into ExecutorLost. A task is a unit on its slot's
-thread: CPU from
-the shared cost model (or measured), reading Parquet from storage, writing and reading
-shuffle files and spilled runs on the node's disk (the spill write and spill read
-segments), and fetching a shuffle file from another node, or a broadcast from the
-driver, over the network.
+thread: CPU from the shared cost model (or measured), reading Parquet from storage,
+writing and reading shuffle files and spilled runs on the node's disk (the spill write
+and spill read segments), and fetching a shuffle file from another node, or a
+broadcast from the driver, over the network.
 
 Its kinds of step: `SQLExecutionStart`, `JobStart`, `StageSubmitted`, `TaskStart` (a
 LaunchTask), `TaskRan` (an executor ran a task: `Session.next` stops at these),
@@ -980,22 +979,22 @@ not available (another tab holds it, a private window) everything is in memory.
   show the query as it was right after the step chosen. The timeline has a row per
   node and a lane per thread in it, named by the engine (kostka "W0"; Spark
   "executor 0 · slot 1"); a unit's time waiting for a core, the network or the disk
-  is hatched, a pattern for each, with a legend. Plan, steps,
- trace, the timeline and result are shared by every engine
-  (`app/timeline.tsx`, `events.tsx`, `trace.tsx`); program, query state and workers
-  are kostka's own (`app/engines/kostka/`), and the query tab picks an engine's views
-  by `state.engine` (`app/engines/index.ts`). The Spark-style engine's own views
-  (`app/engines/spark/`) are in Spark's orange, and the query's header says
-  "Spark-style engine": **Plan by stage** (in place of Program: the stages as cards in
-  columns from the scans to the result, each with its operators in a WholeStageCodegen
-  box and its Exchange or BroadcastExchange as the edge to the stages that read it;
-  click a join to see why it was broadcast or shuffled), **Jobs · Stages · Tasks** (in
-  place of Query state, after Spark's web UI: jobs with their stages done; stages with
-  their attempt, tasks done, running and failed, input, shuffle read and write, spill
-  and time; the tasks of the stage chosen with partition, attempt, executor, slot,
-  status, time, spill and error) and **Executors** (in place of Workers: the timeline,
-  each executor's slots, busy or free and with which task, the memory per running
-  task, what its node holds, its shuffle files and broadcasts, failed tasks, and Stop).
+  is hatched, a pattern for each, with a legend. Plan, steps, trace, the timeline and
+  result are shared by every engine (`app/timeline.tsx`, `events.tsx`, `trace.tsx`);
+  program, query state and workers are kostka's own (`app/engines/kostka/`), and the
+  query tab picks an engine's views by `state.engine` (`app/engines/index.ts`). The
+  Spark-style engine's own views (`app/engines/spark/`) are in Spark's orange, and the
+  query's header says "Spark-style engine": **Plan by stage** (in place of Program: the
+  stages as cards in columns from the scans to the result, each with its operators in a
+  WholeStageCodegen box and its Exchange or BroadcastExchange as the edge to the stages
+  that read it; click a join to see why it was broadcast or shuffled), **Jobs · Stages ·
+  Tasks** (in place of Query state, after Spark's web UI: jobs with their stages done;
+  stages with their attempt, tasks done, running and failed, input, shuffle read and
+  write, spill and time; the tasks of the stage chosen with partition, attempt,
+  executor, slot, status, time, spill and error) and **Executors** (in place of Workers:
+  the timeline, each executor's slots, busy or free and with which task, the memory per
+  running task, what its node holds, its shuffle files and broadcasts, failed tasks, and
+  Stop).
 
 `npm run dev` rebuilds on every change and serves `docs/` on http://127.0.0.1:8765
 (unminified, with source maps). `npm run build` bundles `src/ui/main.tsx` → `docs/app.js` and `src/ui/worker.ts` →
@@ -1013,11 +1012,12 @@ cover the planner (broadcast or shuffle, jobs, stages and task counts), the driv
 the executor with no simulation, stages as barriers, slots and cores, recovery from a
 node stopped at 20 steps, out of memory after 4 attempts, and a sort that spills; the
 shared kernels have their own (`test/core/kernels.test.ts`).
-kostka's steps and rows are checked against a fixture recorded before the engine seam,
-and again when nodes got threads and separate resources (which changed the times),
-(`test/fixtures/golden-kostka.json`), on 1 and 2 cores. A toy engine registered only
-in the tests runs through the Database and the Session, the cluster's parts have
-unit tests with no engine, and a test checks that the shared layers import no engine.
+kostka's steps and rows are checked against a fixture
+(`test/fixtures/golden-kostka.json`), on 1 and 2 cores, recorded before the engine
+seam and again when nodes got threads and separate resources, which changed the
+times. A toy engine registered only in the tests runs through the Database and the
+Session, the cluster's parts have unit tests with no engine, and a test checks that
+the shared layers import no engine.
 Also: functions and casts (including int overflow), the parser and analyzer (errors
 and their spans), each optimizer rule, execution (the protocol's order, partition
 owners and moves, cutting splits from outputs, self-contained splits, limits,

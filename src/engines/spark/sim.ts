@@ -466,8 +466,7 @@ export class SparkExecution implements Execution {
       cluster: this.cluster, settings: { ...this.settings, shuffle_partitions: this.plan.settings.shufflePartitions, memory_share: Math.floor((this.cluster.memoryMB * 1024 * 1024) / this.cluster.cores) },
       nodes: nodes.map((f) => ({ ...f, executor_status: d.executors[f.node]?.after(at) ?? "up", running: tasks.filter((t) => t.executor === f.node && t.status === "running").map((t) => ({ tid: t.tid, slot: t.slot, stage: t.stage, partition: t.partition, attempt: t.attempt, ran: t.ran })) })),
       units: units.map((u) => ({
-        id: u.id, node: u.node, thread: u.slot, start_ms
-: u.start / 1e6, end_ms: u.end / 1e6, label: `stage ${u.stage}.${u.stageAttempt}, task ${u.partition}.${u.attempt}`, group: `S${u.stage}`, failed: u.failed,
+        id: u.id, node: u.node, thread: u.slot, start_ms: u.start / 1e6, end_ms: u.end / 1e6, label: `stage ${u.stage}.${u.stageAttempt}, task ${u.partition}.${u.attempt}`, group: `S${u.stage}`, failed: u.failed,
         segments: u.segments.map(([k, a, b]) => [k, a / 1e6, b / 1e6] as const), tid: u.tid, stage: u.stage, stage_attempt: u.stageAttempt, partition: u.partition, attempt: u.attempt,
         time_ms: Object.fromEntries(CATEGORIES.map((c) => [c, (u.time[c] ?? 0) / 1e6])), seq: u.seq,
       })),

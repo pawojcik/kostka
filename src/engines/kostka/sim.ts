@@ -471,8 +471,7 @@ export class SimExecution implements Execution {
       cluster: this.cluster, settings: this.plan.settings, queue_depth: this.coordinator.settings.queueDepth,
       pipelines, splits,
       units: units.map((u) => ({
-        id: u.id, node: u.worker, thread: u.thread, group
-: `P${u.pipeline}`, pipeline: u.pipeline, worker: u.worker, split: u.split, attempt: u.attempt, label: u.label, seq: u.seq, failed: u.failed,
+        id: u.id, node: u.worker, thread: u.thread, group: `P${u.pipeline}`, pipeline: u.pipeline, worker: u.worker, split: u.split, attempt: u.attempt, label: u.label, seq: u.seq, failed: u.failed,
         start_ms: u.start / 1e6, end_ms: u.end / 1e6,
         time_ms: Object.fromEntries(CATEGORIES.map((c) => [c, (u.report?.time[c] ?? 0) / 1e6])),
         segments: (u.report?.segments ?? []).map(([k, a, b]) => [k, a / 1e6, b / 1e6] as const),

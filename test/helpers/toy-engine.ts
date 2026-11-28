@@ -103,7 +103,6 @@ class ToyExecution implements Execution {
       const a = this.loop.peek();
       if (a?.kind === "unit" && seen.has(a.unit.thread.node.id)) break;
       if (a?.kind === "unit") seen.add(a.unit.thread.node.id);
-
       await this.step();
       n++;
     }
