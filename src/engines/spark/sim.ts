@@ -137,6 +137,8 @@ export class SparkExecution implements Execution {
   readonly settings: SparkSettings;
   readonly driver: DAGScheduler;
   readonly executors: Executor[];
+  /** Bytes a running task may hold: its node's memory divided by its executor's slots. */
+  private readonly memoryShare: number;
   /** The node each executor is on: executor e on `placement[e]`. */
   private readonly placement: readonly number[];
   /** Each executor's threads, one per slot: `threads[e][s]` runs slot s of executor e. */
@@ -164,6 +166,7 @@ export class SparkExecution implements Execution {
     const measured = config.cpu === "measured";
     const slots = config.cores;
     const share = Math.floor(Math.round(config.memoryMB * 1024 * 1024) / slots);
+    this.memoryShare = share;
     // one executor per node: executor e on node e, with a thread per slot
     this.placement = cluster.nodes.map((n) => n.id);
     this.threads = this.placement.map((n) => Array.from({ length: slots }, () => cluster.thread(n)));
@@ -497,7 +500,7 @@ export class SparkExecution implements Execution {
     const elapsed = Math.max(ev.ms, ...nodes.map((w) => w.clock_ms));
     return {
       engine: "spark", at, events: this.events.length, event: ev, done, failed, elapsed_ms: elapsed, next: done || failed ? null : this.nextAfter(at),
-      cluster: this.cluster.config, settings: { ...this.settings, shuffle_partitions: this.plan.settings.shufflePartitions, memory_share: Math.floor((this.cluster.config.memoryMB * 1024 * 1024) / this.cluster.config.cores) },
+      cluster: this.cluster.config, settings: { ...this.settings, shuffle_partitions: this.plan.settings.shufflePartitions, memory_share: this.memoryShare },
       nodes,
       executors: frames.flatMap((f) => f.engine).sort((a, b) => a.executor - b.executor).map((x) => ({
         ...x, status: d.executors[x.executor]?.after(at) ?? "up",
