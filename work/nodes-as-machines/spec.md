@@ -413,4 +413,8 @@ None.
 
 ## Changes during execution
 
-None.
+- **01:** the rule that bookings are forgotten by the loop's current time (planned for
+  02) came with 01: with threads, the old floor (the earliest core's clock) no longer
+  meant anything. 02 keeps the booking of both ends.
+- **01:** `Node.thread()` takes no name: the engines' views name the lanes. The
+  `Cluster.thread(node, name)` of the design is left to 03.
