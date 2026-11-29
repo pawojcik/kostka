@@ -9,6 +9,7 @@ import { Spinner } from "./logo.tsx";
 import { PlanView } from "./plans.tsx";
 import { Timeline } from "./timeline.tsx";
 import { TraceView } from "./trace.tsx";
+import { NodesView } from "./nodes.tsx";
 import { EventBanner, EventsView } from "./events.tsx";
 import { viewsOf } from "./engines/index.ts";
 import { ms, n } from "./format.ts";
@@ -97,7 +98,7 @@ function compileOptions(q: Query) {
 }
 
 /** The tabs every engine has; the rest are an engine's own. */
-const SHARED_TABS: readonly SubTab[] = ["plan", "events", "trace", "result"];
+const SHARED_TABS: readonly SubTab[] = ["plan", "nodes", "events", "trace", "result"];
 
 export async function compile(q: Query): Promise<void> {
   if (S.busy) return toast("Another operation is still running.");
@@ -220,7 +221,7 @@ function Controls({ q }: { q: Query }) {
               {info.engines.map((e: Json) => (
                 <label class={`rule eng-pick ${o.engine === e.name ? "on" : ""}`} data-tour={`engine-${e.name}`}><input type="radio" name={`engine-${q.key}`} checked={o.engine === e.name} onChange={() => set(() => (o.engine = e.name))} /><span><b>{e.label}</b></span></label>
               ))}
-              <span class="note grow">{isSpark ? "Spark's model: the plan is cut into stages at every shuffle; each stage runs as tasks, one per partition, in the task slots of executors (by default one executor per node, with a slot per core). A stage starts when its parents are done." : "kostka's model: the plan is cut into pipelines joined by output buffers; every worker can run a split of any pipeline, one at a time."} The choice applies when you compile.</span>
+              <span class="note grow">{isSpark ? "Spark's model: the plan is cut into stages at every shuffle; each stage runs as tasks, one per partition, in the task slots of executors (by default one executor per node, with as many slots as the node has cores; a slot is a thread, not a core). A stage starts when its parents are done." : "kostka's model: the plan is cut into pipelines joined by output buffers; every worker can run a split of any pipeline, one at a time."} The choice applies when you compile.</span>
             </div>
           </section>
           <section class="ogroup" data-tour="rules">
@@ -333,8 +334,8 @@ function Controls({ q }: { q: Query }) {
 export function QueryTab({ q }: { q: Query }) {
   const state = shownState(q);
   const views = state ? viewsOf(state.engine) : null;
-  // the shared tabs, with the engine's own after Plan
-  const tabs: [SubTab, string][] = [["plan", "Plan"], ...(views?.tabs ?? []).map((t): [SubTab, string] => [t.key, t.label]), ["events", "Steps"], ["trace", "Trace"], ["result", "Result"]];
+  // the shared tabs, with the engine's own after Plan, and the machines after those
+  const tabs: [SubTab, string][] = [["plan", "Plan"], ...(views?.tabs ?? []).map((t): [SubTab, string] => [t.key, t.label]), ["nodes", "Nodes"], ["events", "Steps"], ["trace", "Trace"], ["result", "Result"]];
   const own = views?.tabs.find((t) => t.key === q.sub);
   const engine = state?.engine ?? q.options.engine;
   const label = S.info?.engines.find((e: Json) => e.name === engine)?.label ?? engine;
@@ -353,6 +354,7 @@ export function QueryTab({ q }: { q: Query }) {
           {state.error && <div class="failbox" data-tour="failbox"><b>The query failed</b>{state.failed && <span class="note">in {state.failed.unit}</span>}<span class="mono">{state.error}</span></div>}
           {q.sub !== "workers" && q.sub !== "trace" && q.sub !== "events" && state.units.length > 0 && <Timeline q={q} state={state} compact />}
           {q.sub === "plan" && <PlanView q={q} state={state} />}
+          {q.sub === "nodes" && <NodesView q={q} state={state} />}
           {own && own.view({ q, state })}
           {q.sub === "events" && <EventsView q={q} state={state} go={(k) => showStep(q, k)} />}
           {q.sub === "trace" && <TraceView q={q} state={state} />}

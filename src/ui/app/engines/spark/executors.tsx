@@ -4,15 +4,15 @@
 // (state.units); its memory share and the memory each running task may hold; the
 // shuffle files and broadcasts it holds, its failed tasks, and what its memory
 // manager holds in memory and on disk (shuffle files, broadcast tables, task memory,
-// spilled runs) (state.executors). And, from the node it is on (state.nodes): its
-// disk, its bytes, and a button that stops the node (a failure: every executor on it
-// is gone). Then the driver's log.
+// spilled runs) (state.executors). An executor whose node is gone says so. The
+// machines themselves (their bytes, disk, charts and the Stop button) are on the
+// shared Nodes tab. Then the driver's log.
 
 import type { Json, Query } from "../../store.ts";
 import { bytes, ms, n, pc } from "../../format.ts";
-import { KV, TimeBar } from "../../widgets.tsx";
+import { TimeBar } from "../../widgets.tsx";
 import { KindChip } from "../../events.tsx";
-import { StopButton, Timeline } from "../../timeline.tsx";
+import { Timeline } from "../../timeline.tsx";
 
 const KINDS: Record<string, string> = { shuffle: "shuffle files", broadcast: "broadcast tables", task: "task memory", spill: "spilled runs" };
 
@@ -46,7 +46,6 @@ export function ExecutorsView({ q, state }: { q: Query; state: Json }) {
       </section>
       <div class="wgrid" data-tour="executors">
         {state.executors.map((w: Json) => {
-          const nd: Json = state.nodes[w.node];
           const gone = w.status === "gone";
           const slots: number = w.slots.length;
           const mine = timeOf(w);
@@ -61,8 +60,8 @@ export function ExecutorsView({ q, state }: { q: Query; state: Json }) {
           }
           return (
             <div class={`wcard ${gone ? "gone" : ""}`} data-tour={`ecard-${w.executor}`}>
-              <div class="row"><b class="grow">Executor {w.executor}</b>{gone ? <span class="chip bad">gone</span> : <StopButton q={q} state={state} w={w.node} />}</div>
-              <span class="note">on node {w.node} · {n(mine.runs)} tasks · busy {ms(mine.busy)} · {n(w.failed_tasks)} failed</span>
+              <div class="row"><b class="grow">Executor {w.executor}</b>{gone ? <span class="chip bad">node {w.node} is gone</span> : <span class="chip">on node {w.node}</span>}</div>
+              <span class="note">{gone ? `gone with node ${w.node}` : `on node ${w.node}`} · {n(mine.runs)} tasks · busy {ms(mine.busy)} · {n(w.failed_tasks)} failed</span>
               <div class="slots" data-tour={`slots-${w.executor}`}>
                 {w.slots.map((_: Json, slot: number) => {
                   const t = (w.running ?? []).find((x: Json) => x.slot === slot);
@@ -71,20 +70,19 @@ export function ExecutorsView({ q, state }: { q: Query; state: Json }) {
               </div>
               <TimeBar tm={tm} scale={Math.max(elapsed * slots, busiest)} legend={false} />
               <div class="wl">memory per running task: {bytes(w.memory_share)} (its {bytes(w.memory.memory.share)} / {slots} slot{slots === 1 ? "" : "s"})</div>
-              <div class="wl">memory {bytes(w.memory.memory.used)} of {bytes(w.memory.memory.share)} (the node's {bytes(nd.memory.capacity)} / {state.settings.executorsPerNode} executor{state.settings.executorsPerNode === 1 ? "" : "s"}) · peak {bytes(w.memory.memory.peak)}</div>
+              <div class="wl">memory {bytes(w.memory.memory.used)} of {bytes(w.memory.memory.share)} (its node's memory / {state.settings.executorsPerNode} executor{state.settings.executorsPerNode === 1 ? "" : "s"}) · peak {bytes(w.memory.memory.peak)}</div>
               <Strip items={w.memory.memory.items} cap={w.memory.memory.share} />
-              <div class="wl">disk {bytes(w.memory.disk.used)} of the node's {bytes(nd.disk.capacity)} · peak {bytes(w.memory.disk.peak)}</div>
-              <Strip items={w.memory.disk.items} cap={nd.disk.capacity} />
+              <div class="wl">on disk {bytes(w.memory.disk.used)} · peak {bytes(w.memory.disk.peak)}</div>
+              <Strip items={w.memory.disk.items} cap={w.memory.disk.peak} />
               {byShuffle.size > 0 && <div class="wl">shuffle files: {[...byShuffle].map(([s, x]) => `shuffle ${s}: ${n(x.count)} (${bytes(x.bytes)})`).join(" · ")}</div>}
               {(w.broadcasts ?? []).length > 0 && <div class="wl">broadcasts: {w.broadcasts.map((b: Json) => `${b.broadcast} (${bytes(b.bytes)}, used by ${n(b.hits + 1)} task${b.hits ? "s" : ""})`).join(" · ")}</div>}
-              <KV pairs={[[`node ${w.node}: storage read`, bytes(nd.bytes.storage_read)], ["network in / out", `${bytes(nd.bytes.network_in)} / ${bytes(nd.bytes.network_out)}`]]} />
             </div>
           );
         })}
       </div>
       <div class="tlegend">
         {Object.entries(KINDS).map(([k, l]) => <span><i class={`sw pc-x k-${k}`} />{l}</span>)}
-        <span class="note">Memory and disk strips: each item as wide as its bytes, colored by the stage holding it. Shuffle files are written to disk; a broadcast's table is held in memory on every executor that read it. The Stop button is a failure: the node is gone with every executor on it, their running tasks and their shuffle files; it is not replaced.</span>
+        <span class="note">Memory and disk strips: each item as wide as its bytes, colored by the stage holding it. Shuffle files are written to disk; a broadcast's table is held in memory on every executor that read it. The disk strip is as wide as the executor's peak on disk. Stopping a node (on the Nodes tab) is a failure: every executor on it is gone with its running tasks and its shuffle files; it is not replaced.</span>
       </div>
       <section class="panel stack">
         <h4>Events so far</h4>

@@ -4,46 +4,11 @@
 // rectangle in its thread's lane, drawn as its engine says; the time it spent
 // waiting for one of the node's cores, its network or its disk is hatched, a
 // pattern for each, with a legend. The line is the thread's clock: when it is free
-// again. Also the Stop button, a failure: the node stops now, with everything on it.
+// again. (The Stop button, which stops a node, is on the Nodes tab: nodes.tsx.)
 
-import { call } from "../rpc.ts";
-import { S, toast, update, type Json, type Query } from "./store.ts";
+import type { Json, Query } from "./store.ts";
 import { ms } from "./format.ts";
 import { viewsOf } from "./engines/index.ts";
-
-/** Stops node `node` now: its engine's scheduler hears of it at once. Only at the
- * latest step, while the query runs. */
-async function stop(q: Query, node: number, name: string): Promise<void> {
-  if (S.busy) return;
-  S.busy = true;
-  q.pending = `Stopping ${name}`;
-  update();
-  try {
-    const r = await call("stopNode", q.key, node, q.events.length);
-    q.events.push(...r.events);
-    q.hist.set(r.at, r.state);
-    q.state = r.state;
-    q.at = null;
-  } catch (e) {
-    toast((e as Error).message);
-  } finally {
-    S.busy = false;
-    q.pending = null;
-    update();
-  }
-}
-
-export function StopButton({ q, state, w }: { q: Query; state: Json; w: number }) {
-  if (state.nodes?.[w]?.status !== "up") return null;
-  const v = viewsOf(state.engine);
-  const name = v.nodeName(w);
-  const latest = q.at === null;
-  const over = state.done || !!state.error;
-  const why = over ? "the query is over" : !latest ? "go to the latest step first: a failure happens now, not in the past" : `stop ${name} now, with everything it holds: the scheduler hears that it is gone and recovers`;
-  return (
-    <button class="btn small danger" data-tour={`stop-${w}`} disabled={over || !latest || S.busy} title={why} onClick={(e) => { e.stopPropagation(); void stop(q, w, name); }}>Stop</button>
-  );
-}
 
 /** What a unit can wait for, as its segments name it, and how the legend says it. */
 const WAITS = [["wait:cpu", "waiting for a core"], ["wait:network", "waiting for the network"], ["wait:disk", "waiting for the disk"]] as const;

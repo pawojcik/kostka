@@ -16,7 +16,7 @@ export interface QueryOptions {
   spark: { broadcastThreshold: number; shufflePartitions: number | "auto"; maxTaskFailures: number; executorsPerNode: number; slotsPerExecutor: number | "auto" };
 }
 
-export type SubTab = "plan" | "program" | "events" | "state" | "workers" | "trace" | "result" | "spark-plan" | "spark-jobs" | "spark-executors";
+export type SubTab = "plan" | "program" | "events" | "state" | "workers" | "trace" | "result" | "spark-plan" | "spark-jobs" | "spark-executors" | "nodes";
 
 export interface Query {
   key: string;

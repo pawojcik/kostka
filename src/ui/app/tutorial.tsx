@@ -64,7 +64,7 @@ const stageOf = (rule: string) => (S.info?.rules ?? []).findIndex((r: Json) => r
 const optionsOpen = () => !!(document.querySelector("[data-tour=options]") as HTMLDetailsElement | null)?.open;
 const sub = (t: Run, k: string) => t.q?.sub === k;
 const gone = (t: Run): number[] => (latest(t)?.nodes ?? []).filter((m: Json) => m.status === "gone").map((m: Json) => m.node);
-const upWorkers = (t: Run): number[] => (latest(t)?.workers ?? []).filter((w: Json) => w.status !== "gone").map((w: Json) => w.worker);
+const upNodes = (t: Run): number[] => (latest(t)?.nodes ?? []).filter((m: Json) => m.status === "up").map((m: Json) => m.node);
 
 const B = ({ children }: { children: ComponentChildren }) => <b>{children}</b>;
 
@@ -202,19 +202,23 @@ const SCENARIOS: Scenario[] = [
   {
     id: "failure",
     title: "A worker fails",
-    summary: "Stop a worker in the middle of a query and watch the coordinator recover from lineage: lost outputs, new owners, splits that run again.",
+    summary: "Stop a worker's node in the middle of a query and watch the coordinator recover from lineage: lost outputs, new owners, splits that run again.",
     dataset: "taxi", example: "taxi5", name: "Borough to borough", workers: 3,
     steps: [
-      see("The query", "query", () => <>This query counts taxi trips from borough to borough, on 3 workers. You'll stop a worker in the middle of the run.</>),
+      see("The query", "query", () => <>This query counts taxi trips from borough to borough, on 3 workers. You'll stop a node, and so its worker, in the middle of the run.</>),
       compile("Compile it"),
       see("Ready to run", "banner", () => <>Compiling also started the run: the coordinator made the first pipelines' splits and assigned them. This banner always says what the latest step did.</>),
       act("Get some work done", "wave", "Click Wave.", (t) => (pipeOf(t, "trips")?.splits.done ?? 0) >= 3,
         (t) => <>P2 scans trips, looks up both zones, and pre-aggregates. Each split it finishes leaves outputs, partial counts in shuffle partitions, on the worker that ran it. Keep clicking Wave until P2 has finished 3 splits: {pipeOf(t, "trips")?.splits.done ?? 0} so far.</>),
       see("Work in progress", "timeline", () => <>The trips splits are spread over the three workers.</>),
       openTab("workers", "Workers", () => <>Each card shows what a worker holds in memory and its queued splits.</>),
-      act("Stop a worker", "stop-1", "Press Stop on W1.", (t) => gone(t).length > 0 || !!t.q?.events.some((e: Json) => e.kind === "worker_gone"),
-        () => <>Stop is a failure: W1 is gone with everything it holds: its queued splits, its outputs and its hash tables. It is not replaced.</>),
-      see("W1 is gone", "wcard-1", () => <>The coordinator got a WorkerGone event. W1 runs nothing more.</>),
+      see("W1 and its node", "wcard-1", () => <>A worker runs on a node, a machine of the cluster: W1 is on node 1. A worker fails with its machine, so you stop a node, on the Nodes tab.</>),
+      openTab("nodes", "Nodes", () => <>A card per node, with charts of what it did over time.</>),
+      act("Stop node 1", "stop-1", "Press Stop on node 1.", (t) => gone(t).length > 0 || !!t.q?.events.some((e: Json) => e.kind === "worker_gone"),
+        () => <>Stop is a failure: node 1 is gone, and W1 with it, with everything it holds: its queued splits, its outputs and its hash tables. It is not replaced.</>),
+      see("Node 1 is gone", "ncard-1", () => <>Node 1 is gone, with everything on it. Its charts keep the work it had done; it will do nothing more, while nodes 0 and 2 go on.</>),
+      openTab("workers", "Workers"),
+      see("W1 is gone", "wcard-1", () => <>The coordinator got a WorkerGone event for W1, the worker on node 1. W1 runs nothing more.</>),
       openTab("state", "Query state", () => <>What does the coordinator do about it?</>),
       see("Recovery from lineage", "state-buffers", () => <>The coordinator knows which split wrote each output. W1's outputs are marked lost, W1's partitions get new owners, and the splits that made the lost outputs go back to the queue: a small number on a square or queue slot is its attempt. Splits are self-contained, so running one again gives the same output.</>),
       runToEnd(() => <>Let the two remaining workers finish.</>),
@@ -222,9 +226,9 @@ const SCENARIOS: Scenario[] = [
       compile("Start over", () => <>Now with no survivors.</>),
       see("A fresh run", "banner", () => <>A new run from the start, with all three workers back.</>),
       act("A little work", "wave", "Click Wave.", (t) => since(t, "wave") >= 1),
-      openTab("workers", "Workers"),
-      act("Stop every worker", (t) => `stop-${upWorkers(t)[0] ?? 0}`, (t) => `Press Stop on W${upWorkers(t)[0] ?? 0}.`, (t) => !!latest(t)?.error,
-        (t) => <>Stop them one at a time: {3 - upWorkers(t).length} of 3 stopped.</>),
+      openTab("nodes", "Nodes"),
+      act("Stop every node", (t) => `stop-${upNodes(t)[0] ?? 0}`, (t) => `Press Stop on node ${upNodes(t)[0] ?? 0}.`, (t) => !!latest(t)?.error,
+        (t) => <>Stop them one at a time: {3 - upNodes(t).length} of 3 stopped. Each takes its worker with it.</>),
       see("The query failed", "failbox", () => <>With no worker left, nobody can run the lost splits again. That's the limit of recovery from lineage: the coordinator can always run a split again, but not without a worker to run it on.</>),
     ],
   },
@@ -293,11 +297,18 @@ const SCENARIOS: Scenario[] = [
       runToEnd(),
       openTab("spark-executors", "Executors"),
       see("Side by side", "timeline", () => <>Each node now has two lanes, one per task slot: two tasks run side by side. But the node still has one core. A task uses the core only for its CPU work, and the node's network only for its reads, so while one task reads, the other computes. The hatched parts are a task waiting: for the core (while the other task computes), the network or the disk (the legend under the timeline says which). More slots than cores overlap IO with CPU work, but add no CPU: for that, give the nodes more cores. Each running task also gets half its executor's memory (the executor's memory / 2 slots), so a big sort spills sooner.</>),
+      openTab("nodes", "Nodes", () => <>The executors and their slots are Spark's. The machines they run on are the same for every engine: the Nodes tab shows them.</>),
+      see("CPU", "ncpu-0", () => <>A card per node, with four charts over the query's simulated time. <B>CPU</B> is the share of the node's cores that were busy: with one core and two slots, it is often at 100%, the core never idle while a task has CPU work to do.</>),
+      see("Network", "nnet-0", () => <><B>Network</B> is the bytes per second through the node's interface: <B>in</B> (blue) for the table data it reads and the shuffle files it reads from the other node, <B>out</B> (orange) for its shuffle files the other node reads. In and out don't wait for each other. Disk IO and the memory and disk used are below.</>),
+      act("Go back in time", "history", "Drag the History slider back to a step in the middle.", (t) => t.q?.at !== null && t.q?.at !== undefined,
+        () => <>The dashed line in each chart is the time of the step shown.</>),
+      see("The charts as they were", "ncpu-0", () => <>The charts now end at the line: they show only the work done up to that step. Step forward and they fill in.</>),
       compile("Start over", () => <>Now a failure, in the last stage.</>),
       act("Up to the last stage", "finish", "Click Finish until the last stage is running.", (t) => finalStage(t)?.status === "running" && t.q?.at === null,
         (t) => <>The last stage reads the shuffle files the stage before it wrote, on both nodes. Finish runs until the stages running now are done; the next ones are submitted right then. The last stage is {finalStage(t)?.status ?? "waiting"}.</>),
-      act("Stop a node", "stop-1", "Press Stop on executor 1.", (t) => gone(t).length > 0,
+      act("Stop a node", "stop-1", "Press Stop on node 1.", (t) => gone(t).length > 0,
         () => <>Stop is a failure: node 1 is gone with its executor, its running tasks and the shuffle files on its disk. It is not replaced.</>),
+      see("Node 1 is gone", "ncard-1", () => <>Node 1 is gone, with everything on it. Its charts keep the work it had done; it will do nothing more, while node 0 goes on alone.</>),
       runToEnd(() => <>Let the other node finish.</>),
       openTab("events", "Steps", () => <>What happened?</>),
       see("FetchFailed", "events", (t) => <>{t.q?.events.some((e: Json) => e.kind === "FetchFailed") ? <>Find <B>FetchFailed</B> in the list: a task of the last stage could not read a shuffle file that was on node 1. That stage attempt failed; the driver resubmitted the stage before it (<B>StageResubmitted</B>, attempt 1) for the lost partitions only, and then the last stage again.</> : <>The last stage's tasks had read their shuffle files before node 1 was gone, so no fetch failed this time: find <B>StageResubmitted</B> instead, or start over and stop the node right after the last stage is submitted.</>} The result is the same; it came later.</>),

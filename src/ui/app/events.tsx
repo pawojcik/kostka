@@ -65,7 +65,7 @@ export function EventsView({ q, state, go }: { q: Query; state: Json; go: (at: n
   const LIMIT = 2000;
   const start = Math.max(0, shown.findIndex((e) => e.seq >= at) - LIMIT / 2);
   return (
-    <div class="stack">
+    <div class="stack" data-tour="events">
       {v.stepsNote}
       <div class="row evfilter">
         {kinds.filter((k) => counts.has(k.kind)).map(({ kind: k }) => (

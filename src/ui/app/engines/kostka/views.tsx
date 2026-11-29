@@ -57,7 +57,7 @@ export const KOSTKA_VIEWS: EngineViews = {
   controlsNote: <p class="note"><b>Compile</b> analyzes the SQL, runs the chosen rules and plans the pipelines, pinned to the tables' current versions. <b>Step</b> goes to the next step: the coordinator making a pipeline's splits, assigning splits, handling a SplitDone or a worker gone; a worker processing a split; a pipeline done. It runs the simulation when that step has not happened yet. <b>Next split</b> goes on to the next split processed. <b>Wave</b> runs until each worker ran one split. <b>Finish</b> runs until the pipelines running now are done. Every step, with its messages, stays in the history.</p>,
   tabs: [
     { key: "program", label: "Program", view: ({ q, state }) => <ProgramView q={q} state={state} /> },
-    { key: "state", label: "Query state", view: ({ q, state }) => <QueryStateView q={q} state={state} /> },
+    { key: "state", label: "Query state", view: ({ state }) => <QueryStateView state={state} /> },
     { key: "workers", label: "Workers", view: ({ q, state }) => <WorkersView q={q} state={state} /> },
   ],
 };

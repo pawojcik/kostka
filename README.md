@@ -78,7 +78,7 @@ src/
       driver/   the DAGScheduler, the TaskScheduler and the MapOutputTracker (domain)
       executor/ executors: task slots, the block manager, task memory (domain)
       protocol.ts  commands and events
-      sim.ts    SparkExecution: the driver and one executor per node on the cluster
+      sim.ts    SparkExecution: the driver, and its executors placed on the nodes
   loaders/      CSV import, column generators, the users/orders sample's queries,
                 NYC taxi, SSB and TPC-DS data and queries
   node.ts       openDatabase on Node, with every engine
@@ -593,7 +593,7 @@ Commands (coordinator → worker) and events (→ coordinator), `engines/kostka/
 |---|---|
 | `SplitDone` | a split ran: the pieces it wrote (its outputs), the runtime filter keys it collected, result rows, and a report (time, per-operator metrics) |
 | `SplitFailed` | the error; or that a piece it read was gone (its worker was), so it can run again later |
-| `WorkerGone` | from the infrastructure, not a worker: a worker stopped, with everything it held |
+| `WorkerGone` | from the infrastructure, not a worker: a worker is gone with its node, with everything it held; one for each worker on the node |
 
 Everything a split did reaches the coordinator in one `SplitDone`, so a split is
 either known to be done, with all its outputs, or not done at all.
@@ -1041,14 +1041,16 @@ not available (another tab holds it, a private window) everything is in memory.
   catalog, and squiggles under parse and analysis errors as you type.
 - **Tutorials** (`app/tutorial.tsx`): a Tutorial button opens six guided scenarios:
   your first query (NYC taxi), how the work is split (SSB Q2.1: broadcast and shuffle
-  joins, splits, partitions), a worker fails (NYC taxi on 3 workers: lost outputs,
-  recovery, then every worker stopped), what the optimizer saves you (SSB Q4.1 with
+  joins, splits, partitions), a worker fails (NYC taxi on 3 nodes: node 1 stopped on
+  the Nodes tab, and its worker W1 with it; lost outputs, recovery, then every node
+  stopped), what the optimizer saves you (SSB Q4.1 with
   rules turned off: refused cross joins, then the cost of reading every column),
   Spark-style: stages, shuffles and slots (the sample on the Spark-style engine:
   "revenue per city" shuffles and "orders from one city" broadcasts, a higher threshold
   broadcasts the first too, 2 slots per executor on 1 core run tasks side by side,
-  one computing while the other reads, and a node stopped in the last stage gives
-  FetchFailed and a resubmitted stage), and skew (the
+  one computing while the other reads; the Nodes tab's CPU and network charts on its
+  2 nodes, and the charts as they were at an earlier step; and a node stopped in the
+  last stage gives FetchFailed and a resubmitted stage), and skew (the
   taxi trips joined on their skewed payment type, on 4 nodes with the cost model:
   broadcast spreads the work, a shuffle join puts 94% of the trips in one partition,
   one kostka worker or one Spark task does most of the work, and why more partitions
@@ -1058,7 +1060,7 @@ not available (another tab holds it, a private window) everything is in memory.
   a ring marks the element it is about (`data-tour` attributes; a control inside the
   closed Options is marked by Options). A step asks for at most one action, and the
   step after an action points at what it did (the plan, the banner, the timeline, the
-  result, a stopped worker, the failure). Steps that ask for an action move on once
+  result, a stopped node, the failure). Steps that ask for an action move on once
   the reader has done it, judged from the query's state and a count
   of the controls used; the reader always uses the real controls.
 - **App** (`app/`, Preact): a Tables tab (load CSV, NYC taxi, SSB, TPC-DS or a sample, create empty
@@ -1087,8 +1089,19 @@ not available (another tab holds it, a private window) everything is in memory.
   buffer as partitions × outputs, by holder, with owners and lost outputs;
   lineage: hover a split or an output to see what it reads and what reads it;
   runtime filters), workers (the timeline, with a lane per worker on its node;
-  each worker with its node, its time by category, memory, disk and cached tables,
-  and a button to stop its node), steps (the list,
+  each worker with the node it is on, the time its splits took by category, its
+  queues, cached tables, and what its memory manager holds in its memory share and on
+  disk; a worker whose node is gone says so), **nodes** (the machines, the same for
+  every engine: a card per node with its status, cores, memory and disk, the
+  engine's threads on it, the bytes it read, sent and received and moved to and from
+  its disk, a Stop button (a failure: the node is gone now, with every runner on it;
+  only at the latest step), and four charts over simulated time drawn as SVG from the
+  node's series in the state: CPU (busy cores, 0 to 100%), network in and out,
+  disk read and write (bytes per second, scaled to the busiest node), and memory and
+  disk used (against their capacities); every chart has the same time axis, to the
+  latest step's time, and a dashed line at the step shown, so going back in the
+  history shows the charts as they were then (`app/nodes.tsx`, `app/charts.ts`)),
+  steps (the list,
   filtered by kind, each with its commands and events; click one to go to it),
   trace (one Gantt tree on one time axis from the start of parsing: parse,
   analyze, each optimizer pass and physical planning in real time, then the
@@ -1099,8 +1112,9 @@ not available (another tab holds it, a private window) everything is in memory.
   show the query as it was right after the step chosen. The timeline has a row per
   node and a lane per thread in it, named by the engine (kostka "W0"; Spark
   "executor 0 · slot 1"); a unit's time waiting for a core, the network or the disk
-  is hatched, a pattern for each, with a legend. Plan, steps, trace, the timeline and
-  result are shared by every engine (`app/timeline.tsx`, `events.tsx`, `trace.tsx`);
+  is hatched, a pattern for each, with a legend. Plan, nodes, steps, trace, the
+  timeline and result are shared by every engine (`app/timeline.tsx`, `nodes.tsx`,
+  `events.tsx`, `trace.tsx`), and the engine's own tabs come between Plan and Nodes;
   program, query state and workers are kostka's own (`app/engines/kostka/`), and the
   query tab picks an engine's views by `state.engine` (`app/engines/index.ts`). The
   Spark-style engine's own views (`app/engines/spark/`) are in Spark's orange, and the
@@ -1114,8 +1128,8 @@ not available (another tab holds it, a private window) everything is in memory.
   executor, slot, status, time, spill and error) and **Executors** (in place of Workers:
   the timeline, each executor with its node, its slots, busy or free and with which
   task, its memory share and the memory per running task, what its memory manager
-  holds in memory and on disk, its shuffle files and broadcasts, failed tasks, and
-  Stop, which stops its node).
+  holds in memory and on disk, its shuffle files and broadcasts, and failed tasks; an
+  executor whose node is gone says so).
 
 `npm run dev` rebuilds on every change and serves `docs/` on http://127.0.0.1:8765
 (unminified, with source maps). `npm run build` bundles `src/ui/main.tsx` → `docs/app.js` and `src/ui/worker.ts` →
@@ -1127,7 +1141,7 @@ and copies `sqlite3.wasm`, the stylesheet and `index.html`.
 `node --test`, mirroring `src/`. Query results are checked against SQLite
 (`node:sqlite`) on the same rows: hand-written queries over small tables (on kostka,
 and on the Spark-style engine with 1, 3 and 4 nodes, 1 and 2 cores, and broadcasts off
-or always, 2 executors of 3 slots per node, and the defaults on 4 cores), and every NYC taxi, SSB and TPC-DS example on 1, 4 and 8 workers, ignoring
+or always, 2 executors of 3 slots per node, and the defaults on 4 cores), and every NYC taxi, SSB and TPC-DS example on 1, 4 and 8 nodes, ignoring
 row order unless the query sorts. The Spark-style engine's tests (`test/engines/spark/`)
 cover the planner (broadcast or shuffle, jobs, stages and task counts), the driver and
 the executor with no simulation, stages as barriers, slots and cores, executors per
@@ -1144,7 +1158,8 @@ the shared layers import no engine.
 Also: functions and casts (including int overflow), the parser and analyzer (errors
 and their spans), each optimizer rule, execution (the protocol's order, partition
 owners and moves, cutting splits from outputs, self-contained splits, limits,
-spilling, out of memory, recovery from a stopped worker at every step of a query,
+spilling, out of memory, recovery from a stopped node at every step of a query,
 with the same result), the catalog (commits,
 conflicts, time travel, revert), storage (Parquet round trips, statistics, sketches),
-the writer (compaction, retries), CSV, NYC taxi loading, SSB and TPC-DS generation, and the Session.
+the writer (compaction, retries), CSV, NYC taxi loading, SSB and TPC-DS generation, the
+Session, and where the Nodes tab's charts put each value of a node's series.

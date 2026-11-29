@@ -644,3 +644,22 @@ td.small { font-size: 11px; }
 .k-shuffle { background-image: repeating-linear-gradient(-45deg, rgba(255, 255, 255, .5) 0 2px, transparent 2px 5px); }
 .k-broadcast { background-image: repeating-linear-gradient(45deg, rgba(255, 255, 255, .5) 0 2px, transparent 2px 5px); }
 .k-spill { background-image: repeating-linear-gradient(0deg, rgba(255, 255, 255, .5) 0 1px, transparent 1px 4px); }
+
+/* The Nodes tab: a card per node with four charts over simulated time. A chart's
+   first series is blue, its second orange; the line is the step shown. */
+.ngrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 10px; }
+.ncard { cursor: default; gap: 4px; }
+.ncard .note { white-space: normal; overflow: visible; }
+.ncard:hover { border-color: var(--line-strong); }
+.nchart { display: flex; flex-direction: column; gap: 1px; }
+.nchead { gap: 8px; font-size: 11px; color: var(--muted); }
+.nchart svg { width: 100%; height: 56px; display: block; background: var(--surface-2); border-radius: 4px; overflow: visible; }
+.nchart polyline { fill: none; stroke-width: 1.5; stroke-linejoin: round; }
+.nchart polyline.ln-a { stroke: var(--c-cpu); }
+.nkey.ln-a i { background: var(--c-cpu); }
+.nchart polyline.ln-b { stroke: var(--c-storage); }
+.nkey.ln-b i { background: var(--c-storage); }
+.nchart .nbase { stroke: var(--line-strong); stroke-width: 1; }
+.nchart .nnow { stroke: var(--ink); stroke-width: 1; stroke-dasharray: 3 2; }
+.nkey { display: inline-flex; align-items: center; gap: 3px; }
+.nkey i { display: inline-block; width: 10px; height: 2px; }

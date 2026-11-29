@@ -7,10 +7,9 @@
 // split that made an output and the splits that read it.
 
 import { useState } from "preact/hooks";
-import type { Json, Query } from "../../store.ts";
+import type { Json } from "../../store.ts";
 import { bytes, n, pc } from "../../format.ts";
 import { Chip } from "../../widgets.tsx";
-import { StopButton } from "../../timeline.tsx";
 
 /** What the pointer is on: a split, or an output (buffer, split, partition). */
 type Hover = { split: number } | { output: [number, number, number] } | null;
@@ -91,7 +90,7 @@ function Square({ s, lit, hot, next, hover }: { s: Json; lit: Lit; hot: boolean;
   );
 }
 
-function Cluster({ q, state }: { q: Query; state: Json }) {
+function Cluster({ state }: { state: Json }) {
   const k = state.queue_depth ?? 2;
   return (
     <div class="qcluster">
@@ -102,7 +101,7 @@ function Cluster({ q, state }: { q: Query; state: Json }) {
         for (const p of state.pipelines) for (const [part, o] of Object.entries(p.owners)) if (o === w.worker) owns.add(Number(part));
         return (
           <div class={`qworker wk-${w.worker % 8} ${gone ? "gone" : ""}`}>
-            <div class="row"><b class="qwname">W{w.worker}</b><Chip kind={gone ? "bad" : "ok"}>{gone ? "gone" : "up"}</Chip><span class="grow" /><StopButton q={q} state={state} w={w.node} /></div>
+            <div class="row"><b class="qwname">W{w.worker}</b><Chip kind={gone ? "bad" : "ok"}>{gone ? "gone" : "up"}</Chip><span class="grow" /><span class="faint" title={gone ? `its node, node ${w.node}, was stopped` : `it runs on node ${w.node}; stop the node on the Nodes tab`}>{gone ? `node ${w.node} gone` : `node ${w.node}`}</span></div>
             <div class="qqueues">
               {state.pipelines.filter((p: Json) => p.status === "running").map((p: Json) => {
                 const queued = state.splits.filter((s: Json) => s.pipeline === p.index && s.status === "queued" && s.worker === w.worker);
@@ -263,7 +262,7 @@ function Filters({ state }: { state: Json }) {
   );
 }
 
-export function QueryStateView({ q, state }: { q: Query; state: Json }) {
+export function QueryStateView({ state }: { state: Json }) {
   const [h, setH] = useState<Hover>(null);
   const lit = lineage(state, h);
   const gone = state.workers.filter((w: Json) => w.status === "gone").length;
@@ -272,7 +271,7 @@ export function QueryStateView({ q, state }: { q: Query; state: Json }) {
       <p class="note">What the <b>coordinator</b> knows right after step {n(state.at)}, built only from the plan and the events it handled: which workers are up, which splits it gave out and to whom, every <b>output</b> (what a split wrote to a partition, and where it is), the partition owners and the runtime filter keys. A worker that is gone takes its outputs with it: the coordinator marks them <b>lost</b> and runs again the splits that made them, if a reader still needs them. Hover a split or an output for its lineage.</p>
       <section class="panel stack" data-tour="state-cluster">
         <div class="row"><h4 class="grow">Cluster</h4><span class="note">{n(state.workers.length - gone)} of {n(state.workers.length)} workers up · at most {n(state.queue_depth)} splits queued per worker and pipeline · no new workers are provisioned</span></div>
-        <Cluster q={q} state={state} />
+        <Cluster state={state} />
       </section>
       <section class="panel stack" data-tour="state-pipes">
         <div class="row"><h4 class="grow">Pipelines and their splits</h4>
