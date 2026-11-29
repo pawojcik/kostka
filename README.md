@@ -1108,7 +1108,10 @@ not available (another tab holds it, a private window) everything is in memory.
   disk read and write (bytes per second, scaled to the busiest node), and memory and
   disk used (against their capacities); every chart has the same time axis, to the
   latest step's time, and a dashed line at the step shown, so going back in the
-  history shows the charts as they were then (`app/nodes.tsx`, `app/charts.ts`)),
+  history shows the charts as they were then (`app/nodes.tsx`, `app/charts.ts`). A
+  gone node's charts are flat from its stop on, but its card's numbers (busy time,
+  bytes moved, peaks) still count the work its units had done ahead of the stop,
+  work that was lost with it and runs again elsewhere),
   steps (the list,
   filtered by kind, each with its commands and events; click one to go to it),
   trace (one Gantt tree on one time axis from the start of parsing: parse,

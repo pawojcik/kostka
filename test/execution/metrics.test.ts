@@ -81,6 +81,9 @@ describe("every node's metrics, in every engine", async () => {
       const after = (m: { bucket_ms: number }, i: number, t: number) => i * m.bucket_ms >= t + 1e-9 * Math.max(1, t);
       // a stop at a time its node had booked work past (units run ahead of the loop)
       let ahead = 0;
+      // a stop whose first step has the same spans as the step before it, so the two
+      // can be compared span by span
+      let compared = 0;
       // stop, at many steps, a node whose disk holds blocks then
       for (let k = 1; k < 12; k++) {
         const e = db.compile(sql, { engine, cluster }).start();
@@ -96,6 +99,14 @@ describe("every node's metrics, in every engine", async () => {
         const pre = e.state(stopped - 1).nodes[gone]?.metrics;
         assert.ok(pre);
         if (t > 0 && SERIES.some((s) => pre[s].some((v, i) => v > 0 && after(pre, i, t)))) ahead++;
+        // what came before the stop is as it was: every span that ends by the stop
+        // (with room for rounding) holds what it held in the step before the stop
+        const first = e.state(stopped).nodes[gone]?.metrics;
+        assert.ok(first);
+        if (t > 0 && first.bucket_ms === pre.bucket_ms) {
+          compared++;
+          for (const s of SERIES) first[s].forEach((v, i) => { if ((i + 1) * pre.bucket_ms <= t * (1 - 1e-9)) assert.equal(v, pre[s][i], `stopped after ${k} steps: ${s}, span ${i}, as before the stop`); });
+        }
         for (let at = 0; at < e.events.length; at++) {
           const st = e.state(at), n = st.nodes[gone];
           assert.ok(n);
@@ -110,6 +121,7 @@ describe("every node's metrics, in every engine", async () => {
         }
       }
       assert.ok(ahead > 0, "some stop came while its node had work booked past it");
+      assert.ok(compared > 0, "some stop's spans were compared with the step before it");
     });
 
     test(`${engine}: a query on an empty table gives every node series of zeros`, async () => {

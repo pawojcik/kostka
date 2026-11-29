@@ -138,11 +138,12 @@ describe("a node that is stopped", () => {
     const step = (touched: number[]) => history.record({ ms: 0, kind: "run", text: "", node: null, refs: {}, messages: [] }, new Set(touched));
     const t = 10e6; // the stop
     // B's unit runs ahead, far past the stop (cloud profile): CPU 0-8 ms, holding
-    // 2 MB of memory from 8 ms; a table read of 1 MB from 8 ms (13.4 ms long); a spill
-    // of 3 MB to its disk; 5 ms of CPU
+    // 2 MB of memory and 1 MB of disk space from 8 ms; a table read of 1 MB from 8 ms
+    // (13.4 ms long); a spill of 3 MB to its disk; 5 ms of CPU
     const ub = c.thread(1).begin(0);
     ub.cpu(8e6);
     b.memory.reserve(2 * MB, "a hash table", "");
+    b.diskSpace.reserve(MB, "a file", "");
     ub.readTable(MB);
     b.diskSpace.reserve(3 * MB, "spilling", "");
     ub.disk("write", 3 * MB);
@@ -169,7 +170,7 @@ describe("a node that is stopped", () => {
     step([0]); // step 2: a later one
 
     // its frame: nothing used, from the stop on
-    assert.equal(history.framesAt(0)[1]?.node.disk.used, 3 * MB, "before the stop, its disk held the spill");
+    assert.equal(history.framesAt(0)[1]?.node.disk.used, 4 * MB, "before the stop, its disk held the file and the spill");
     for (const at of [1, 2]) {
       const f = history.framesAt(at)[1]?.node;
       assert.ok(f);
@@ -191,17 +192,51 @@ describe("a node that is stopped", () => {
       close(tot.network_out, MB * sent, `step ${at}: B's end of the transfer up to the stop`);
       assert.equal(tot.disk_write, 0, `step ${at}: the spill was after the stop`);
       assert.equal(Math.max(...m.memory), 2 * MB, `step ${at}: B's memory before the stop`);
-      assert.equal(Math.max(...m.disk), 0, `step ${at}: the disk space was reserved after the stop`);
+      assert.equal(Math.max(...m.disk), MB, `step ${at}: the spill's disk space was reserved after the stop`);
+      // every span that ends by the stop is as it was before the stop, for every
+      // metric; and the memory and disk held from 8 ms are held up to the stop
+      for (const k of ["cpu", "network_in", "network_out", "disk_read", "disk_write", "memory", "disk"] as const) {
+        m[k].forEach((v, i) => { if ((i + 1) * len <= t) assert.equal(v, before.b[k][i], `step ${at}, ${k}, span ${i}: as before the stop`); });
+      }
+      const last = Math.floor(t / len) - 1, at8 = Math.floor(8e6 / len);
+      assert.ok(last > at8, "spans between 8 ms and the stop");
+      for (let i = at8; i <= Math.min(last + 1, spans - 1); i++) {
+        assert.equal(m.memory[i], 2 * MB, `step ${at}, memory, span ${i}: held up to the stop`);
+        assert.equal(m.disk[i], MB, `step ${at}, disk, span ${i}: held up to the stop`);
+      }
     }
     // the step before the stop keeps what was known then, the work past it too
     close(totals(before.b, 1).cpu, 13e6, "before the stop: all 13 ms of B's CPU");
-    assert.equal(Math.max(...before.b.disk), 3 * MB, "before the stop: the spill");
+    assert.equal(Math.max(...before.b.disk), 4 * MB, "before the stop: the file and the spill");
     assert.deepEqual(b.metrics(0, spans, until), before.b, "step 0's series of B don't change");
 
     // the other node is not touched: A's series at every step are as before, with the
     // whole transfer in its network in (its unit ran, and its rows count)
     for (const at of [0, 1, 2]) assert.deepEqual(a.metrics(at, spans, until), before.a, `step ${at}: A's series`);
     close(totals(before.a, 1).network_in, MB, "A's network in holds the whole transfer");
+  });
+
+  test("its memory and disk drop to 0 at the stop's time, not at the loop's earlier time", () => {
+    // a unit on a 1-core node holds 2 MB of memory and 1 MB of disk space from 5 ms,
+    // and runs to 15 ms; the loop is still at 0 when the node is stopped at 10 ms
+    const n = node(0, 1);
+    const history = new History([n], () => null);
+    const u = n.thread().begin(0);
+    u.cpu(5e6);
+    n.memory.reserve(2 * MB, "rows", "");
+    n.diskSpace.reserve(MB, "a file", "");
+    u.cpu(10e6);
+    u.end(true);
+    history.record({ ms: 0, kind: "run", text: "", node: 0, refs: {}, messages: [] }, new Set([0]));
+    n.stop(10e6);
+    history.record({ ms: 10, kind: "gone", text: "", node: 0, refs: {}, messages: [] }, new Set());
+    // spans of 1 ms, up to 20 ms
+    const held = (v: number) => [0, 0, 0, 0, 0, v, v, v, v, v, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    for (const at of [0, 1]) {
+      const m = n.metrics(at, 20, 20e6);
+      assert.deepEqual(m.memory, at === 0 ? [...held(2 * MB).slice(0, 10), ...new Array(10).fill(2 * MB)] : held(2 * MB), `step ${at}: memory`);
+      assert.deepEqual(m.disk, at === 0 ? [...held(MB).slice(0, 10), ...new Array(10).fill(MB)] : held(MB), `step ${at}: disk`);
+    }
   });
 
   test("a node is stopped once, and then its accounts hold nothing: freeing more is a bug", () => {

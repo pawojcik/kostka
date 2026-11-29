@@ -10,8 +10,10 @@
 // how many were free, and ends with the advice the caller gave: the engine knows what
 // to change, the node does not.
 //
-// It tells its node of every change (`onChange`, with the bytes used after it), so
-// that the node's metrics show how it filled up over time (metrics.ts).
+// It tells its node of every reservation and free (`onChange`, with the bytes used
+// after it), so that the node's metrics show how it filled up over time
+// (metrics.ts). When its node is stopped it is cleared, and the node records that
+// drop itself, at the time of the stop.
 //
 // Invariants: 0 <= used <= capacity; peak is the highest `used` so far.
 
@@ -83,11 +85,12 @@ export class Account {
     this.onChange(this.usedBytes);
   }
 
-  /** Everything reserved is gone (its node is): used drops to 0. The peak stays: it
-   * is the highest so far. */
+  /** Everything reserved is gone (its node is stopped): used drops to 0. The peak
+   * stays: it is the highest so far. It does not call `onChange`: the account can't
+   * tell when the stop happened (no unit runs then), so the node records the drop
+   * itself, at the stop's time. */
   clear(): void {
     this.usedBytes = 0;
-    this.onChange(0);
   }
 
   frame(): AccountFrame {

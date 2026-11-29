@@ -125,8 +125,12 @@ export class Node {
     if (!this.up) throw internal(`node ${this.id} is stopped twice`);
     this.stoppedAt = at;
     this.log.stopped(at);
+    // The drop to 0 happens at `at`, not at the node's `now`: no unit runs during a
+    // stop, so `now` is the loop's time, which can be earlier than `at`.
     this.memory.clear();
     this.diskSpace.clear();
+    this.log.changed("memory", at, 0);
+    this.log.changed("disk", at, 0);
   }
 
   /** Starts a thread on the node: thread 0, 1, … in the order they are started. */
