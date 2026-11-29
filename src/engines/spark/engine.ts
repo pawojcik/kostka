@@ -33,15 +33,22 @@ export const SPARK_DEFAULTS: SparkSettings = { broadcastThreshold: 32 * 1024, sh
 export const MAX_EXECUTORS_PER_NODE = 8;
 export const MAX_SLOTS_PER_EXECUTOR = 64;
 
-/** Where the executors are: how many there are in the cluster, and the slots of each. */
+/** Where the executors are, with "auto" resolved: every node runs `executorsPerNode`
+ * executors, so there are `executors = nodes × executorsPerNode` of them, numbered in
+ * turn across the nodes (executor e is on node `e % nodes`), and each has
+ * `slotsPerExecutor` task slots. It stores the counts per node, so the executors
+ * always fill the nodes evenly. */
 export interface SparkPlacement {
-  readonly executors: number;
+  readonly nodes: number;
+  readonly executorsPerNode: number;
   readonly slotsPerExecutor: number;
+  /** nodes × executorsPerNode. */
+  readonly executors: number;
 }
 
-/** The executors and slots of these settings on `nodes` nodes of `cores` cores. */
+/** The placement of these settings on `nodes` nodes of `cores` cores. */
 export function sparkPlacement(s: Pick<SparkSettings, "executorsPerNode" | "slotsPerExecutor">, nodes: number, cores: number): SparkPlacement {
-  return { executors: nodes * s.executorsPerNode, slotsPerExecutor: s.slotsPerExecutor === "auto" ? cores : s.slotsPerExecutor };
+  return { nodes, executorsPerNode: s.executorsPerNode, slotsPerExecutor: s.slotsPerExecutor === "auto" ? cores : s.slotsPerExecutor, executors: nodes * s.executorsPerNode };
 }
 
 /** The partitions of a hash Exchange: "auto" is 2 per task slot in the cluster

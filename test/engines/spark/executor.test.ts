@@ -2,7 +2,8 @@
 // task writes one shuffle file and reports its MapStatus; a reduce task reads its
 // partition of every file; a broadcast is fetched and built once per executor and
 // shared by its tasks; a file another executor on the same node wrote is read with no
-// network; a failed task leaves nothing behind; RemoveShuffle and RemoveBroadcast free what they name.
+// network; a failed task leaves nothing behind; RemoveShuffle and RemoveBroadcast
+// free what they name.
 import assert from "node:assert/strict";
 import { before, describe, test } from "node:test";
 import type { Database } from "../../../src/api/database.ts";

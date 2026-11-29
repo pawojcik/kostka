@@ -14,8 +14,9 @@ import { cutStages, type StagePlan } from "../../../src/engines/spark/physical/s
 import type { Command, MapStatus, TaskMetrics } from "../../../src/engines/spark/protocol.ts";
 import { tables } from "../../helpers/db.ts";
 
-/** A MapStatus of executor `executor`, on the node of the same number. */
-const status = (executor: number, n: number): MapStatus => ({ executor, node: executor, block: 0, bytes: Array.from({ length: n }, () => 10), offsets: Array.from({ length: n + 1 }, (_, i) => i) });
+/** A MapStatus of executor `executor`, on node `node` (by default, the node of the
+ * same number). */
+const status = (executor: number, n: number, node = executor): MapStatus => ({ executor, node, block: 0, bytes: Array.from({ length: n }, () => 10), offsets: Array.from({ length: n + 1 }, (_, i) => i) });
 const metrics: TaskMetrics = {
   start: 0, end: 0, time: { cpu: 0, storage: 0, network: 0, spill_write: 0, spill_read: 0 }, segments: [], inputBytes: 0, inputRows: 0, shuffleReadBytes: 0,
   shuffleReadRows: 0, shuffleWriteBytes: 0, shuffleWriteRows: 0, spillBytes: 0, peakMemory: 0, ops: [], fetched: [],
@@ -89,6 +90,20 @@ describe("MapOutputTracker", () => {
     assert.equal(t.at(0, 3)[1]?.state, "available", "the state after an earlier step");
     t.remove(0, 5);
     assert.deepEqual(t.missing(0), [0, 1, 2]);
+  });
+
+  test("an executor lost loses only the files it wrote, not those of another executor on its node", () => {
+    const t = new MapOutputTracker([3]);
+    // executors 0 and 2 on node 0, executor 1 on node 1
+    t.register(0, 0, status(0, 2, 0), 0, 1);
+    t.register(0, 1, status(2, 2, 0), 1, 2);
+    t.register(0, 2, status(1, 2, 1), 2, 3);
+    assert.deepEqual(t.lostWith(2, 4), [{ shuffle: 0, map: 1 }]);
+    assert.deepEqual(t.missing(0), [1], "executor 0's file, on the same node, is still available");
+    assert.deepEqual(t.inputs([0])[0]!.maps.map((m) => (m ? [m.executor, m.node] : null)), [[0, 0], null, [1, 1]]);
+    // the node's other executor lost too: its file goes as well
+    assert.deepEqual(t.lostWith(0, 5), [{ shuffle: 0, map: 0 }]);
+    assert.deepEqual(t.missing(0), [0, 1]);
   });
 });
 

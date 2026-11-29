@@ -2,8 +2,8 @@
 //
 // Sort: sorts its partition. It buffers rows while they fit in the task's memory
 // share (memoryMB / executors per node / slots per executor); when the next batch
-// does not fit, it sorts what it holds into a run and spills the run to the node's local disk (Spark's external sorter).
-// At the end it reads the spilled runs back and merges them k-way with the rows still
+// does not fit, it sorts what it holds into a run and spills the run to the node's
+// local disk (Spark's external sorter). At the end it reads the spilled runs back and merges them k-way with the rows still
 // in memory. A Sort over the one partition of an ORDER BY is global; the two Sorts
 // under a SortMergeJoin sort each partition by the join keys.
 //

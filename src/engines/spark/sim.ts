@@ -179,14 +179,13 @@ export class SparkExecution implements Execution {
     this.plane = cluster.plane;
     const measured = config.cpu === "measured";
     const slots = placement.slotsPerExecutor;
-    if (placement.executors % config.nodes !== 0) throw internal(`${placement.executors} executors do not fill ${config.nodes} nodes evenly`);
-    const perNode = placement.executors / config.nodes;
+    if (placement.nodes !== config.nodes) throw internal(`a placement for ${placement.nodes} nodes on a cluster of ${config.nodes}`);
 
     // executor e on node e % nodes, with a thread of that node per slot
-    this.nodeOfExecutor = Array.from({ length: placement.executors }, (_, e) => e % config.nodes);
+    this.nodeOfExecutor = Array.from({ length: placement.executors }, (_, e) => e % placement.nodes);
     this.threads = this.nodeOfExecutor.map((n) => Array.from({ length: slots }, () => cluster.thread(n)));
     // every node has the same memory, split evenly between the executors on it
-    this.executorMemory = Math.floor(cluster.node(0).memory.capacity / perNode);
+    this.executorMemory = Math.floor(cluster.node(0).memory.capacity / placement.executorsPerNode);
     this.executors = this.nodeOfExecutor.map((n, e) => {
       const node = cluster.node(n);
       return new Executor(e, n, stages, slots, this.executorMemory, config.batchRows, {
