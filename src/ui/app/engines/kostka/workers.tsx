@@ -10,6 +10,7 @@ import { bytes, ms, n, pc } from "../../format.ts";
 import { TimeBar } from "../../widgets.tsx";
 import { KindChip } from "../../events.tsx";
 import { Timeline } from "../../timeline.tsx";
+import { timeByRunner } from "../../runners.ts";
 
 const KINDS: Record<string, string> = { output: "output pieces", hash: "hash table", groups: "aggregate groups", sort: "sort buffer", buffer: "buffers" };
 
@@ -29,12 +30,7 @@ function Strip({ items, cap }: { items: Json[]; cap: number }) {
 export function WorkersView({ q, state }: { q: Query; state: Json }) {
   const elapsed = state.elapsed_ms ?? 0;
   // the time each worker's splits took, by category
-  const timeOf = (w: Json) => {
-    const mine = state.units.filter((u: Json) => u.worker === w.worker);
-    const tm: Record<string, number> = {};
-    for (const u of mine) for (const [k, v] of Object.entries(u.time_ms as Record<string, number>)) tm[k] = (tm[k] ?? 0) + v;
-    return { runs: mine.length, busy: mine.reduce((a: number, u: Json) => a + (u.end_ms - u.start_ms), 0), tm };
-  };
+  const timeOf = (w: Json) => timeByRunner<Json>(state.units, (u) => u.worker === w.worker);
   const busiest = Math.max(1e-6, ...state.workers.map((w: Json) => timeOf(w).busy));
   return (
     <div class="stack">
@@ -51,7 +47,7 @@ export function WorkersView({ q, state }: { q: Query; state: Json }) {
           return (
             <div data-tour={`wcard-${w.worker}`} class={`wcard ${gone ? "gone" : ""}`}>
               <div class="row"><b class="grow">W{w.worker}</b>{gone ? <span class="chip bad">node {w.node} is gone</span> : <span class="chip">on node {w.node}</span>}</div>
-              <span class="note">{gone ? `gone with node ${w.node}` : `on node ${w.node}`} · {n(mine.runs)} splits · busy {ms(mine.busy)}</span>
+              <span class="note">{gone ? `gone with node ${w.node}` : `on node ${w.node}`} · {n(mine.runs)} split{mine.runs === 1 ? "" : "s"} · busy {ms(mine.busy)}</span>
               {w.queued.length > 0 && <div class="wl">queued: {w.queued.map((x: Json) => `P${x.pipeline} ${x.splits.map((s: Json) => `${s.id}${s.attempt > 1 ? ` (attempt ${s.attempt})` : ""}`).join(", ")}`).join(" · ")}</div>}
               {w.cache.length > 0 && <div class="wl">cached hash tables: {w.cache.map((c: Json) => `B${c.buffer}${/:p(\d+)/.exec(c.key) ? ` #${/:p(\d+)/.exec(c.key)![1]}` : ""}`).join(", ")}</div>}
               <TimeBar tm={tm} scale={Math.max(elapsed, busiest)} legend={false} />

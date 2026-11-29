@@ -95,7 +95,7 @@ export function NodesView({ q, state }: { q: Query; state: Json }) {
             <div class={`wcard ncard ${gone ? "gone" : ""}`} data-tour={`ncard-${nd.node}`}>
               <div class="row"><b class="grow">Node {nd.node}</b>{gone ? <span class="chip bad">gone</span> : <span class="chip ok">up</span>}<StopButton q={q} state={state} node={nd.node} /></div>
               <span class="note">{n(nd.cores)} core{nd.cores === 1 ? "" : "s"} · memory {bytes(nd.memory.used)} of {bytes(nd.memory.capacity)} (peak {bytes(nd.memory.peak)}) · disk {bytes(nd.disk.used)} of {bytes(nd.disk.capacity)} (peak {bytes(nd.disk.peak)})</span>
-              <span class="note" title={threads.join(", ")}>runs {threads.length ? threads.join(", ") : "nothing"} · {n(nd.runs)} {v.unitNoun}s · busy {ms(nd.busy_ms)}</span>
+              <span class="note" title={threads.join(", ")}>runs {threads.length ? threads.join(", ") : "nothing"} · {n(nd.runs)} {v.unitNoun}{nd.runs === 1 ? "" : "s"} · busy {ms(nd.busy_ms)}</span>
               {c && <>
                 <Chart title="CPU" lines={c.cpu} top="100%" shown_ms={shown_ms} end_ms={end_ms} tour={`ncpu-${nd.node}`} />
                 <Chart title="Network" lines={c.network} top={rate(c.network[0]?.top ?? 0)} shown_ms={shown_ms} end_ms={end_ms} tour={`nnet-${nd.node}`} />

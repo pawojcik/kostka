@@ -13,6 +13,7 @@ import { bytes, ms, n, pc } from "../../format.ts";
 import { TimeBar } from "../../widgets.tsx";
 import { KindChip } from "../../events.tsx";
 import { Timeline } from "../../timeline.tsx";
+import { timeByRunner } from "../../runners.ts";
 
 const KINDS: Record<string, string> = { shuffle: "shuffle files", broadcast: "broadcast tables", task: "task memory", spill: "spilled runs" };
 
@@ -30,12 +31,7 @@ function Strip({ items, cap }: { items: Json[]; cap: number }) {
 export function ExecutorsView({ q, state }: { q: Query; state: Json }) {
   const elapsed = state.elapsed_ms ?? 0;
   // the time each executor's tasks took, by category
-  const timeOf = (x: Json) => {
-    const mine = state.units.filter((u: Json) => u.executor === x.executor);
-    const tm: Record<string, number> = {};
-    for (const u of mine) for (const [k, v] of Object.entries(u.time_ms as Record<string, number>)) tm[k] = (tm[k] ?? 0) + v;
-    return { runs: mine.length, busy: mine.reduce((a: number, u: Json) => a + (u.end_ms - u.start_ms), 0), tm };
-  };
+  const timeOf = (x: Json) => timeByRunner<Json>(state.units, (u) => u.executor === x.executor);
   const busiest = Math.max(1e-6, ...state.executors.map((x: Json) => timeOf(x).busy));
   return (
     <div class="stack" data-tour="spark-executors">
@@ -61,7 +57,7 @@ export function ExecutorsView({ q, state }: { q: Query; state: Json }) {
           return (
             <div class={`wcard ${gone ? "gone" : ""}`} data-tour={`ecard-${w.executor}`}>
               <div class="row"><b class="grow">Executor {w.executor}</b>{gone ? <span class="chip bad">node {w.node} is gone</span> : <span class="chip">on node {w.node}</span>}</div>
-              <span class="note">{gone ? `gone with node ${w.node}` : `on node ${w.node}`} · {n(mine.runs)} tasks · busy {ms(mine.busy)} · {n(w.failed_tasks)} failed</span>
+              <span class="note">{gone ? `gone with node ${w.node}` : `on node ${w.node}`} · {n(mine.runs)} task{mine.runs === 1 ? "" : "s"} · busy {ms(mine.busy)} · {n(w.failed_tasks)} failed</span>
               <div class="slots" data-tour={`slots-${w.executor}`}>
                 {w.slots.map((_: Json, slot: number) => {
                   const t = (w.running ?? []).find((x: Json) => x.slot === slot);

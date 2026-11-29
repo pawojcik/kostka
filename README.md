@@ -1162,4 +1162,5 @@ spilling, out of memory, recovery from a stopped node at every step of a query,
 with the same result), the catalog (commits,
 conflicts, time travel, revert), storage (Parquet round trips, statistics, sketches),
 the writer (compaction, retries), CSV, NYC taxi loading, SSB and TPC-DS generation, the
-Session, and where the Nodes tab's charts put each value of a node's series.
+Session, where the Nodes tab's charts put each value of a node's series, and the
+time a worker's or an executor's units took.
