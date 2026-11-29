@@ -3,15 +3,15 @@
 ### Node and npx are not on PATH on this machine
 
 - **Kind:** gotcha
-- **Seen:** 2026-11-28 (01, 02), 2026-11-29 (03, 04)
-- **Evidence:** implementor reports of 01 to 04, round 1.
+- **Seen:** 2026-11-28 (01, 02), 2026-11-29 (03, 04, 06)
+- **Evidence:** 06 round 1 too. implementor reports of 01 to 04, round 1.
 - **Do:** run the type check, tests and build with `PATH=/home/pwojcik/.local/node/bin:$PATH`.
 
 ### The full test suite takes 5 to 10 minutes
 
 - **Kind:** gotcha
-- **Seen:** 2026-11-28 (01), 2026-11-29 (03, 04)
-- **Evidence:** implementor reports of 01, 03 and 04; in 04 a run started mid-edit failed on moved imports.
+- **Seen:** 2026-11-28 (01), 2026-11-29 (03, 04, 06)
+- **Evidence:** 06: 5 to 9 minutes. implementor reports of 01, 03 and 04; in 04 a run started mid-edit failed on moved imports.
 - **Do:** run `npm test` in the background, don't edit files while it runs, and run the test files you changed directly while you work.
 
 ### The golden fixture breaks on any change to simulated time, and has no recorder
@@ -24,15 +24,15 @@
 ### A worktree agent can't write files in the main checkout
 
 - **Kind:** planning
-- **Seen:** 2026-11-28 (01), 2026-11-29 (03, 04)
-- **Evidence:** 03 and 04 round 1: the same; the orchestrator pasted it. 01 round 1: the sandbox refused the implementor's edit of its task file in the main checkout; its Log entry came back in the report, and the orchestrator pasted it.
+- **Seen:** 2026-11-28 (01), 2026-11-29 (03, 04, 06)
+- **Evidence:** 06 round 1: the same. 03 and 04 round 1: the same; the orchestrator pasted it. 01 round 1: the sandbox refused the implementor's edit of its task file in the main checkout; its Log entry came back in the report, and the orchestrator pasted it.
 - **Do:** an implementor in a worktree returns its Log entry in its report, and the orchestrator writes it to the task file. (`implement-task` and `run-project` should say so.)
 
 ### A worktree starts from the pushed main, not the local one
 
 - **Kind:** planning
-- **Seen:** 2026-11-28 (01)
-- **Evidence:** 01's worktree was based on `1b72c9f` (origin/main), while local `main` had the plan commit `5f1411b` on top, so the branch can't be merged with `--ff-only`.
+- **Seen:** 2026-11-28 (01), 2026-11-29 (06)
+- **Evidence:** 06's worktree was made from `1b72c9f` again; the implementor reset it to local `main` (`b4b0dab`) before starting. 01's worktree was based on `1b72c9f` (origin/main), while local `main` had the plan commit `5f1411b` on top, so the branch can't be merged with `--ff-only`.
 - **Do:** before merging, rebase the task's branch onto local `main`; or push `main` before starting a task. (`run-project` should say so.)
 
 ### A task's design leaked into the next task's scope
@@ -52,8 +52,8 @@
 ### A safety rule with no test that breaks when it is removed
 
 - **Kind:** review
-- **Seen:** 2026-11-28 (01, 02), 2026-11-29 (04, 05)
-- **Evidence:** 05 review round 1, finding 1: putting back the old `drain()` line (events sent from the worker id, not its node) left every test green. 04 review round 1, finding 2: `ExecutorMemory.grow` replaced by a bare return left every test green. 02 review round 1, finding 1: adding a unit's peers to the step's touched nodes had no test; removing it left every test green while 1 in 3 steps showed stale holder frames. 01 review round 1, finding 1: forgetting old bookings (`Node.forget`, called by the loop) had no test; removing the call left every test green.
+- **Seen:** 2026-11-28 (01, 02), 2026-11-29 (04, 05, 06)
+- **Evidence:** 06 review round 1, finding 1: `MapOutputTracker.lostWith` comparing by node instead of executor left every test green (the helper set node = executor). 05 review round 1, finding 1: putting back the old `drain()` line (events sent from the worker id, not its node) left every test green. 04 review round 1, finding 2: `ExecutorMemory.grow` replaced by a bare return left every test green. 02 review round 1, finding 1: adding a unit's peers to the step's touched nodes had no test; removing it left every test green while 1 in 3 steps showed stale holder frames. 01 review round 1, finding 1: forgetting old bookings (`Node.forget`, called by the loop) had no test; removing the call left every test green.
 - **Do:** for each rule the code enforces (an invariant, a call that must happen), write the test that fails when the rule is removed, and try removing it. For the simulation's history, check the rule at every step (`e.state(i)`), not only in the final state.
 
 ### An interrupted task leaves partial work that may be wrong
@@ -101,15 +101,15 @@
 ### Tests with one runner per node hide a runner id used as a node id
 
 - **Kind:** gotcha
-- **Seen:** 2026-11-29 (05)
-- **Evidence:** implementor report of 05: `fetch()` in kostka's unit-context.ts and `loop.send` in sim.ts's drain() passed a worker id where a node id belonged; every test passed while there was one worker per node.
+- **Seen:** 2026-11-29 (05, 06)
+- **Evidence:** 06: Spark's sim.ts made the same mistake (executor events sent from the node with the executor's number); with 2 executors per node the driver failed with "task ... ended twice". implementor report of 05: `fetch()` in kostka's unit-context.ts and `loop.send` in sim.ts's drain() passed a worker id where a node id belonged; every test passed while there was one worker per node.
 - **Do:** when two kinds of id can be equal (runner and node, task and partition), test with a setup where they differ (2 workers per node), and name parameters by their kind.
 
 ### A criterion stated a number the code never produced
 
 - **Kind:** planning
-- **Seen:** 2026-11-29 (05)
-- **Evidence:** 05's criterion 1 said "plans 6 partitions" for 6 workers; "auto" has always been 2 per worker (12). The implementor reworded it.
+- **Seen:** 2026-11-29 (05, 06)
+- **Evidence:** 06's criterion 1 said 12 shuffle partitions for 12 slots; "auto" is 2 per slot (24). 05's criterion 1 said "plans 6 partitions" for 6 workers; "auto" has always been 2 per worker (12). The implementor reworded it.
 - **Do:** when a criterion names a number the code derives, check how the code derives it before writing the task.
 
 ### A test loop that never reaches the case it is for

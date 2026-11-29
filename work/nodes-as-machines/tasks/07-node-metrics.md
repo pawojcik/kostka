@@ -1,6 +1,6 @@
 ---
 id: 07-node-metrics
-status: todo
+status: in-progress
 depends_on: [02-transfers-book-both-ends, 04-engine-memory-managers]
 origin: planned
 ---

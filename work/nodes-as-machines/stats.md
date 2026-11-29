@@ -7,10 +7,11 @@
 | 03-cluster-built-once | planned | approved | 2 | 262k | 195k | 54 | 77 |
 | 04-engine-memory-managers | planned | approved | 2 | 219k | 189k | 41 | 42 |
 | 05-kostka-workers-per-node | planned | approved | 2 | 175k | 143k | 71 | 477 |
-| **total** | 0 ad hoc | 5 approved | 10 | 1071k+ | 892k | 288 | 748 |
+| 06-spark-executors-and-slots | planned | approved | 2 | 265k | 179k | 53 | 55 |
+| **total** | 0 ad hoc | 6 approved | 12 | 1336k+ | 1071k | 341 | 803 |
 
 - **Project:** started 2026-11-28 21:15.
-- **Criteria changed:** 1 task (05). **Blocked:** 0.
+- **Criteria changed:** 2 tasks (05, 06). **Blocked:** 0.
 - Tokens are as the agents' completion notices report them; a resumed implementor's
   round is the growth of its count since its last round.
 - 02's first implementor was cut off when the orchestrator's session ended (its

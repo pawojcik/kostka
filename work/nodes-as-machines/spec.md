@@ -329,8 +329,9 @@ reader's network.
    `test/engines/kostka/`, and the configuration added to
    `test/api/sql-vs-sqlite.test.ts`. Tasks: 05.
 5. (G2) Spark with `executorsPerNode: 2` and `slotsPerExecutor: 3` on 2 nodes of 2
-   cores has 4 executors with 3 slots each, and its default shuffle partitions are 12;
-   with the defaults on 2 nodes of 4 cores it has 2 executors of 4 slots. Results
+   cores has 4 executors with 3 slots each, and its default shuffle partitions are 24
+   (2 per slot); with the defaults on 2 nodes of 4 cores it has 2 executors of 4
+   slots. Results
    equal SQLite's. Checked by: a test in `test/engines/spark/`, and the configurations
    added to `test/api/sql-vs-sqlite.test.ts`. Tasks: 06.
 6. (G2) Stopping a node with 2 kostka workers on it gives the coordinator a
@@ -438,3 +439,6 @@ None.
   cores)"; 06 should say slots.
 - **05:** exit criterion 4 said "plans 6 partitions"; the planner has always made
   "auto" 2 shuffle partitions per worker, so it now says "plans for 6 workers".
+- **06:** exit criterion 5 said "default shuffle partitions are 12"; "auto" makes 2
+  per slot, so it now says 24. 06 also fixed Spark's sim.ts sending an executor's
+  events from the node with the executor's number, not from its own node.
