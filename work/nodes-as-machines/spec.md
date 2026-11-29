@@ -427,3 +427,11 @@ None.
 - **03:** `QueryOptions.cluster` still has `workers?: unknown` in its type, so a query
   can be refused with a clear message; 05 should revisit it when it adds
   `workersPerNode`.
+- **04:** a node's disk capacity account is `node.diskSpace` (`node.disk` was already the
+  disk's IO resource).
+- **04:** Spark's executor never spills from memory: nothing it held could spill before
+  either, so that dead branch is gone; shuffle files and spilled runs go straight to disk.
+- **04:** the byte counters `spill_written` and `spill_read` are now `disk_written` and
+  `disk_read`, counted on every disk IO: a node can't tell a spill from a shuffle file.
+- **04 (for 06):** Spark's `TaskMemory` advice still says "fewer cores (memory /
+  cores)"; 06 should say slots.

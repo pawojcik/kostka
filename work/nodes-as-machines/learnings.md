@@ -3,16 +3,16 @@
 ### Node and npx are not on PATH on this machine
 
 - **Kind:** gotcha
-- **Seen:** 2026-11-28 (01, 02), 2026-11-29 (03)
-- **Evidence:** implementor reports of 01, 02 and 03, round 1.
+- **Seen:** 2026-11-28 (01, 02), 2026-11-29 (03, 04)
+- **Evidence:** implementor reports of 01 to 04, round 1.
 - **Do:** run the type check, tests and build with `PATH=/home/pwojcik/.local/node/bin:$PATH`.
 
-### The full test suite takes about 5 minutes
+### The full test suite takes 5 to 10 minutes
 
 - **Kind:** gotcha
-- **Seen:** 2026-11-28 (01)
-- **Evidence:** implementor report of 01, round 1.
-- **Do:** run `npm test` in the background, and run the test files you changed directly while you work.
+- **Seen:** 2026-11-28 (01), 2026-11-29 (03, 04)
+- **Evidence:** implementor reports of 01, 03 and 04; in 04 a run started mid-edit failed on moved imports.
+- **Do:** run `npm test` in the background, don't edit files while it runs, and run the test files you changed directly while you work.
 
 ### The golden fixture breaks on any change to simulated time, and has no recorder
 
@@ -24,8 +24,8 @@
 ### A worktree agent can't write files in the main checkout
 
 - **Kind:** planning
-- **Seen:** 2026-11-28 (01), 2026-11-29 (03)
-- **Evidence:** 03 round 1: the same; the orchestrator pasted it. 01 round 1: the sandbox refused the implementor's edit of its task file in the main checkout; its Log entry came back in the report, and the orchestrator pasted it.
+- **Seen:** 2026-11-28 (01), 2026-11-29 (03, 04)
+- **Evidence:** 03 and 04 round 1: the same; the orchestrator pasted it. 01 round 1: the sandbox refused the implementor's edit of its task file in the main checkout; its Log entry came back in the report, and the orchestrator pasted it.
 - **Do:** an implementor in a worktree returns its Log entry in its report, and the orchestrator writes it to the task file. (`implement-task` and `run-project` should say so.)
 
 ### A worktree starts from the pushed main, not the local one
@@ -52,8 +52,8 @@
 ### A safety rule with no test that breaks when it is removed
 
 - **Kind:** review
-- **Seen:** 2026-11-28 (01, 02)
-- **Evidence:** 02 review round 1, finding 1: adding a unit's peers to the step's touched nodes had no test; removing it left every test green while 1 in 3 steps showed stale holder frames. 01 review round 1, finding 1: forgetting old bookings (`Node.forget`, called by the loop) had no test; removing the call left every test green.
+- **Seen:** 2026-11-28 (01, 02), 2026-11-29 (04)
+- **Evidence:** 04 review round 1, finding 2: `ExecutorMemory.grow` replaced by a bare return left every test green. 02 review round 1, finding 1: adding a unit's peers to the step's touched nodes had no test; removing it left every test green while 1 in 3 steps showed stale holder frames. 01 review round 1, finding 1: forgetting old bookings (`Node.forget`, called by the loop) had no test; removing the call left every test green.
 - **Do:** for each rule the code enforces (an invariant, a call that must happen), write the test that fails when the rule is removed, and try removing it. For the simulation's history, check the rule at every step (`e.state(i)`), not only in the final state.
 
 ### An interrupted task leaves partial work that may be wrong
@@ -83,3 +83,17 @@
 - **Seen:** 2026-11-29 (03)
 - **Evidence:** 03 review round 1, finding 1: `Cluster` had no test file of its own; its error branches and per-node settings were never checked, though the engine tests ran through it.
 - **Do:** every new module in `src/` gets its own test file in `test/` that checks its contract directly: each method, each error and its message.
+
+### The worktree guard refuses some shell commands
+
+- **Kind:** gotcha
+- **Seen:** 2026-11-29 (04)
+- **Evidence:** implementor report of 04: compound commands that mention git were refused; `pkill -f <pattern>` killed its own shell (exit 144) because the command's text held the pattern.
+- **Do:** run git commands on their own; stop a server by its pid, not `pkill -f`.
+
+### Comments still name a file or a job that moved
+
+- **Kind:** review
+- **Seen:** 2026-11-29 (04)
+- **Evidence:** 04 review round 1, finding 1: `src/cluster/config.ts`'s header still said "memory.ts decides what spills" after memory.ts became account.ts and spilling moved to the engines.
+- **Do:** after renaming a file or moving a responsibility, grep `src/` and `README.md` for the old file name and for the job's words, and fix every comment that still says the old thing.
