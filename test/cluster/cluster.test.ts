@@ -43,11 +43,11 @@ describe("the cluster", () => {
 
   test("stop(n) marks node n gone, once", () => {
     const c = new Cluster(clusterConfig({ nodes: 2 }));
-    c.stop(1);
+    c.stop(1, 0);
     assert.equal(c.nodes[1]!.up, false);
     assert.equal(c.nodes[1]!.frame().status, "gone");
     assert.equal(c.nodes[0]!.up, true);
-    assert.throws(() => c.stop(1), (e: Error) => e instanceof RangeError && e.message === "node 1 is gone already");
-    assert.throws(() => c.stop(3), noNode("there is no node 3; the cluster has nodes 0 to 1"));
+    assert.throws(() => c.stop(1, 0), (e: Error) => e instanceof RangeError && e.message === "node 1 is gone already");
+    assert.throws(() => c.stop(3, 0), noNode("there is no node 3; the cluster has nodes 0 to 1"));
   });
 });

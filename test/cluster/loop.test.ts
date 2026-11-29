@@ -92,7 +92,7 @@ describe("the history", () => {
     assert.equal(s1.seq, 1);
     assert.equal(h.framesAt(1)[0], h.framesAt(0)[0]);
     assert.notEqual(h.framesAt(1)[1], h.framesAt(0)[1]);
-    ns[0]!.up = false;
+    ns[0]!.stop(0);
     h.record({ ms: 2, kind: "gone", text: "", node: 0, refs: {}, messages: [] }, new Set());
     assert.equal(h.framesAt(2)[0]!.node.status, "gone", "a node gone since gets a new snapshot");
     assert.deepEqual(h.framesAt(2)[0]!.engine, { node: 0, made: 3 }, "with the engine's view of it now");

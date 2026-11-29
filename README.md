@@ -731,7 +731,15 @@ and the workers to it.
   engine handles) at the loop's time; a change is never stamped before the one
   before it, because a unit runs ahead of the loop on its thread's own clock, and
   so the series follow the account and never go over its capacity. A query with no
-  work (an empty table) gives series of zeros.
+  work (an empty table) gives series of zeros. A node stopped at time t did nothing
+  after t: from the step it was stopped in on, its memory and disk used are 0 (in
+  its frame too), and its series are 0 in every span from t on. That includes work
+  its threads had booked past t (units run ahead of the loop): those units are lost
+  with the node and run again on another one, so a piece of work that spans t keeps
+  only its part before t. The steps before the stop still show what was known then.
+  The other nodes' series don't change: a node that read a block from the stopped
+  node over a transfer that ends after t keeps the whole transfer, because its unit
+  ran and its rows count.
 - **History** (`loop.ts`): every step with its messages, and for every node right
   after it two frames: the machine's (`Node.frame`), and the engine's view of what
   runs on it (kostka: its workers; Spark: its executors). A node the step did not
@@ -747,8 +755,8 @@ and the workers to it.
   is another node, disk time if it was spilled; no network on the same node; `BlockLostError`
   if that node is gone (kostka's worker sees it as a lost piece).
 - **Failures**: `stopNode(n)` stops a node just before the next thing happens: its
-  events not yet delivered are lost with it, and kostka's coordinator gets
-  `WorkerGone` for each worker on it.
+  events not yet delivered are lost with it, its memory and disk are empty, and
+  kostka's coordinator gets `WorkerGone` for each worker on it.
 - **Table storage**: data files are read from shared storage over the node's
   network in (storage time, counted in the node's `network_in` bytes too).
 - **Settings** (`config.ts`): they describe only the machines. Nodes (1 to 64, the

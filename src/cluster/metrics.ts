@@ -22,6 +22,16 @@
 // the CPU time booked, a byte rate times the span's length to the bytes moved, and the
 // highest memory value is the account's peak.
 //
+// A node that is stopped at time t (`stopped`) did nothing after t: the work its
+// threads had booked past t (units run ahead of the loop, on their thread's clock)
+// is lost with it, and runs again on another node. So from the step it was stopped
+// in on, the series leave out every piece of work after t (a piece that spans t
+// keeps only its part before t, and its bytes in proportion), every account change
+// from t on, and the accounts drop to 0 at t. The series of the steps before the stop
+// keep it all: that is what was known then. A transfer from the stopped node to
+// another node that ends after t is cut only here; the reader's unit ran, and its
+// node's series keep the whole transfer.
+//
 // The accounts are changed in the order the simulation runs things, which is not
 // always the order of their times: a unit runs ahead of the loop on its thread's own
 // clock. A change is never stamped earlier than the one before it on the same
@@ -73,11 +83,20 @@ export class MetricsLog {
   private readonly bookings: Booking[] = [];
   private readonly changes: Record<AccountKind, Change[]> = { memory: [], disk: [] };
   private step = 0;
+  /** When the node was stopped, and in which step; null while it is up. */
+  private stop: { readonly at: number; readonly step: number } | null = null;
 
   /** What is recorded from now on belongs to step `step`. */
   recording(step: number): void {
     if (!Number.isInteger(step) || step < this.step) throw internal(`a node's metrics cannot go back from step ${this.step} to step ${step}`);
     this.step = step;
+  }
+
+  /** The node was stopped at `at` (ns): from this step on, the series show nothing
+   * after `at`. */
+  stopped(at: number): void {
+    if (this.stop) throw internal(`a node's metrics were stopped twice: at ${this.stop.at} ns and at ${at} ns`);
+    this.stop = { at, step: this.step };
   }
 
   /** A piece of work on `resource` from `start` to `end` (ns), moving `bytes`. */
@@ -102,6 +121,8 @@ export class MetricsLog {
     const len = until > 0 ? until / buckets : 0;
     // the span time `t` falls in; the last one also holds `until` itself
     const span = (t: number) => (len > 0 ? Math.min(buckets - 1, Math.max(0, Math.floor(t / len))) : buckets - 1);
+    // nothing counts from the time the node was stopped, if it was by step `at`
+    const cut = this.stop && this.stop.step <= at ? this.stop.at : Infinity;
     const sums: Record<MetricResource, number[]> = {
       cpu: new Array<number>(buckets).fill(0), network_in: new Array<number>(buckets).fill(0), network_out: new Array<number>(buckets).fill(0),
       disk_read: new Array<number>(buckets).fill(0), disk_write: new Array<number>(buckets).fill(0),
@@ -113,12 +134,15 @@ export class MetricsLog {
       const into = sums[b.resource];
       // CPU work counts its busy time, IO its bytes
       const amount = b.resource === "cpu" ? b.end - b.start : b.bytes;
+      if (b.start >= cut) continue;
+      // a piece that spans the cut keeps only its part before it
+      const end = Math.min(b.end, cut);
       if (b.end === b.start || len === 0) {
-        into[span(b.start)]! += amount;
+        into[span(b.start)]! += b.end > b.start ? amount * ((end - b.start) / (b.end - b.start)) : amount;
         continue;
       }
-      for (let i = span(b.start); i <= span(b.end); i++) {
-        const overlap = Math.min(b.end, i === buckets - 1 ? Infinity : (i + 1) * len) - Math.max(b.start, i * len);
+      for (let i = span(b.start); i <= span(end); i++) {
+        const overlap = Math.min(end, i === buckets - 1 ? Infinity : (i + 1) * len) - Math.max(b.start, i * len);
         if (overlap > 0) into[i]! += amount * (overlap / (b.end - b.start));
       }
     }
@@ -129,17 +153,19 @@ export class MetricsLog {
       cpu: sums.cpu.map((x) => (len > 0 ? x / (cores * len) : 0)),
       network_in: rate(sums.network_in), network_out: rate(sums.network_out),
       disk_read: rate(sums.disk_read), disk_write: rate(sums.disk_write),
-      memory: this.levels("memory", at, buckets, len, span), disk: this.levels("disk", at, buckets, len, span),
+      memory: this.levels("memory", at, buckets, len, span, cut), disk: this.levels("disk", at, buckets, len, span, cut),
     };
   }
 
-  /** The highest bytes used in each span, from the changes recorded up to step `at`. */
-  private levels(kind: AccountKind, at: number, buckets: number, len: number, span: (t: number) => number): number[] {
+  /** The highest bytes used in each span, from the changes recorded up to step `at`,
+   * and 0 from `cut` on (the node was stopped then). */
+  private levels(kind: AccountKind, at: number, buckets: number, len: number, span: (t: number) => number, cut: number): number[] {
     // `out` has `buckets` values, and span() and `filled` stay below that
     const out = new Array<number>(buckets).fill(0);
     let level = 0, filled = 0;
-    for (const c of this.changes[kind]) {
-      if (c.step > at) continue;
+    const changes = this.changes[kind].filter((c) => c.step <= at && c.at < cut);
+    if (cut < Infinity) changes.push({ at: cut, used: 0, step: at });
+    for (const c of changes) {
       const i = span(c.at);
       // the spans before this one hold the level as it was, and so does this one up
       // to the change, unless the change is right at its start

@@ -20,6 +20,10 @@
 // made by a unit happens at that unit's time on its thread; one made outside a unit
 // (a command the engine handles) at the loop's current time.
 //
+// A node that is stopped at time t (`stop`) holds nothing from then on: its memory
+// and disk used are 0, and its series are 0 in every span from t on, in the steps
+// from the stop on. The steps before keep what they showed then.
+//
 // Invariants: no more than `cores` pieces of CPU work run at once, and no more than
 // one transfer at once on each of the network in, the network out and the disk.
 
@@ -86,8 +90,7 @@ export class Node {
   /** The space on the node's disk, as an account of bytes. */
   readonly diskSpace: Account;
   readonly blocks: BlockStore;
-  /** False once the node is gone (stopped), with everything it held. */
-  up = true;
+  private stoppedAt: number | null = null;
   runs = 0;
   readonly time: Record<Category, number> = zeroTime();
   readonly bytes: Record<ByteCounter, number> = { storage_read: 0, network_in: 0, network_out: 0, disk_written: 0, disk_read: 0 };
@@ -105,6 +108,25 @@ export class Node {
     this.memory = new Account(id, "memory", capacity.memory, (used) => this.log.changed("memory", this.now, used));
     this.diskSpace = new Account(id, "disk", capacity.disk, (used) => this.log.changed("disk", this.now, used));
     this.blocks = blocks;
+  }
+
+  /** False once the node is gone (stopped), with everything it held. */
+  get up(): boolean {
+    return this.stoppedAt === null;
+  }
+
+  /** The node fails at `at` (ns), with everything on it: its accounts drop to 0 (what
+   * was in its memory and on its disk is gone), and its metrics show nothing after
+   * `at`, from the step being recorded now on. Its threads run nothing more: the loop
+   * never starts a unit on a node that is gone. Work its threads had booked past `at`
+   * (they run ahead of the loop) never happened: those units' events are lost with
+   * the node, and the engine runs them again elsewhere. */
+  stop(at: number): void {
+    if (!this.up) throw internal(`node ${this.id} is stopped twice`);
+    this.stoppedAt = at;
+    this.log.stopped(at);
+    this.memory.clear();
+    this.diskSpace.clear();
   }
 
   /** Starts a thread on the node: thread 0, 1, … in the order they are started. */

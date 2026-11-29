@@ -7,7 +7,11 @@
 // - an account change made by a unit is at the unit's time, one made outside a unit
 //   at the loop's time;
 // - a piece of work spreads its bytes evenly over its time, one with no time puts
-//   them in its instant's span, and a span's memory is the highest used in it.
+//   them in its instant's span, and a span's memory is the highest used in it;
+// - a node stopped at time t (task 09) shows 0 memory and disk used from then on, and
+//   its series are 0 in every span from t on, in every step from the stop on, even
+//   for work its threads had booked past t; the steps before keep what they showed,
+//   and the other nodes' series (the reader of a transfer that spans t) don't change.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { IO_PROFILES, type IOProfile } from "../../src/cluster/config.ts";
@@ -122,6 +126,93 @@ describe("a node's metrics", () => {
     assert.ok((s1.network_in[9] ?? 0) > 0);
     // the frames the history adds them to agree
     assert.deepEqual(history.nodesAt(0)[0]?.metrics, n.metrics(0, 120, history.elapsedAt(0) * 1e6));
+  });
+});
+
+describe("a node that is stopped", () => {
+  test("shows nothing after the time it was stopped: 0 used, and 0 in every span from then on, even for work booked past it", () => {
+    const c = new Cluster(clusterConfig({ nodes: 2, cores: 1, memoryMB: 8, diskMB: 64 }));
+    const [a, b] = c.nodes;
+    assert.ok(a && b);
+    const history = new History(c.nodes, () => null);
+    const step = (touched: number[]) => history.record({ ms: 0, kind: "run", text: "", node: null, refs: {}, messages: [] }, new Set(touched));
+    const t = 10e6; // the stop
+    // B's unit runs ahead, far past the stop (cloud profile): CPU 0-8 ms, holding
+    // 2 MB of memory from 8 ms; a table read of 1 MB from 8 ms (13.4 ms long); a spill
+    // of 3 MB to its disk; 5 ms of CPU
+    const ub = c.thread(1).begin(0);
+    ub.cpu(8e6);
+    b.memory.reserve(2 * MB, "a hash table", "");
+    ub.readTable(MB);
+    b.diskSpace.reserve(3 * MB, "spilling", "");
+    ub.disk("write", 3 * MB);
+    ub.cpu(5e6);
+    const tb = ub.end(true);
+    // A reads 1 MB from B from 8 ms (8.9 ms long), across the stop
+    const ua = c.thread(0).begin(0);
+    ua.cpu(8e6);
+    ua.transfer(b, MB);
+    const ta = ua.end(true);
+    // the share of the segment of `kind` before the stop
+    const before_t = (segs: typeof ta.segments, kind: string) => {
+      const s = segs.find(([k]) => k === kind);
+      assert.ok(s && s[1] < t && s[2] > t, `the ${kind} segment spans the stop`);
+      return (t - s[1]) / (s[2] - s[1]);
+    };
+    const read = before_t(tb.segments, "storage"), sent = before_t(ta.segments, "network");
+    assert.ok(tb.segments.every(([k, s]) => k !== "spill_write" || s >= t), "the spill is after the stop");
+    step([0, 1]); // step 0: before the stop
+    const until = Math.max(a.clock, b.clock), spans = 20, len = until / spans;
+    const before = { a: a.metrics(0, spans, until), b: b.metrics(0, spans, until) };
+    c.stop(1, t); // in step 1
+    step([]); // step 1: B is gone
+    step([0]); // step 2: a later one
+
+    // its frame: nothing used, from the stop on
+    assert.equal(history.framesAt(0)[1]?.node.disk.used, 3 * MB, "before the stop, its disk held the spill");
+    for (const at of [1, 2]) {
+      const f = history.framesAt(at)[1]?.node;
+      assert.ok(f);
+      assert.equal(f.status, "gone");
+      assert.equal(f.memory.used, 0, `step ${at}: no memory used`);
+      assert.equal(f.disk.used, 0, `step ${at}: no disk used`);
+    }
+
+    // its series, at every step from the stop on: 0 in every span that starts at or
+    // after the stop, for every metric; what came before it is still there, exactly
+    for (const at of [1, 2]) {
+      const m = b.metrics(at, spans, until);
+      for (const k of ["cpu", "network_in", "network_out", "disk_read", "disk_write", "memory", "disk"] as const) {
+        m[k].forEach((v, i) => { if (i * len >= t) assert.equal(v, 0, `step ${at}, ${k}, span ${i}`); });
+      }
+      const tot = totals(m, 1);
+      close(tot.cpu, 8e6, `step ${at}: B's CPU up to the stop`);
+      close(tot.network_in, MB * read, `step ${at}: B's table read up to the stop`);
+      close(tot.network_out, MB * sent, `step ${at}: B's end of the transfer up to the stop`);
+      assert.equal(tot.disk_write, 0, `step ${at}: the spill was after the stop`);
+      assert.equal(Math.max(...m.memory), 2 * MB, `step ${at}: B's memory before the stop`);
+      assert.equal(Math.max(...m.disk), 0, `step ${at}: the disk space was reserved after the stop`);
+    }
+    // the step before the stop keeps what was known then, the work past it too
+    close(totals(before.b, 1).cpu, 13e6, "before the stop: all 13 ms of B's CPU");
+    assert.equal(Math.max(...before.b.disk), 3 * MB, "before the stop: the spill");
+    assert.deepEqual(b.metrics(0, spans, until), before.b, "step 0's series of B don't change");
+
+    // the other node is not touched: A's series at every step are as before, with the
+    // whole transfer in its network in (its unit ran, and its rows count)
+    for (const at of [0, 1, 2]) assert.deepEqual(a.metrics(at, spans, until), before.a, `step ${at}: A's series`);
+    close(totals(before.a, 1).network_in, MB, "A's network in holds the whole transfer");
+  });
+
+  test("a node is stopped once, and then its accounts hold nothing: freeing more is a bug", () => {
+    const n = node(0, 1);
+    n.memory.reserve(MB, "rows", "");
+    n.stop(0);
+    assert.equal(n.up, false);
+    assert.equal(n.memory.used, 0);
+    assert.equal(n.memory.peak, MB, "the peak stays: the highest so far");
+    assert.throws(() => n.stop(0), /stopped twice/);
+    assert.throws(() => n.memory.release(MB), /only 0 are reserved/);
   });
 });
 

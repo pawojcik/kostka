@@ -5,7 +5,11 @@
 //   times the span's length to the node's bytes then, and the highest memory and disk
 //   values are the node's peaks then;
 // - under cpu: "model", two runs of a query give the same metrics at every step;
-// - a query on an empty table gives every node series of zeros.
+// - a query on an empty table gives every node series of zeros;
+// - a node stopped while it holds blocks on its disk (task 09) shows 0 memory and disk
+//   used from the stop on, and its series are 0 in every span from the stop's time
+//   on, at every later step; the other nodes' series stay exact, and the query
+//   returns the same rows as without the stop.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { openDatabase } from "../../src/node.ts";
@@ -16,9 +20,11 @@ import type { ExecState } from "../../src/execution/engine.ts";
 const sum = (xs: readonly number[]) => xs.reduce((a, b) => a + b, 0);
 const close = (actual: number, expected: number, what: string) => assert.ok(Math.abs(actual - expected) <= 1e-6 * Math.max(1, Math.abs(expected)), `${what}: ${actual}, expected ${expected}`);
 
-/** Checks every node's series of state `st` against its frame and its units. */
-function exact(st: ExecState, what: string): void {
+/** Checks every node's series of state `st` against its frame and its units (only
+ * the nodes that are up, if `up`). */
+function exact(st: ExecState, what: string, up = false): void {
   for (const n of st.nodes) {
+    if (up && n.status !== "up") continue;
     const m = n.metrics, at = `${what}, step ${st.at}, node ${n.node}`;
     assert.equal(m.cpu.length, 120, `${at}: 120 spans`);
     close(m.bucket_ms * 120, st.elapsed_ms, `${at}: the spans cover 0 to the elapsed time`);
@@ -65,6 +71,45 @@ describe("every node's metrics, in every engine", async () => {
       const a = await run(), b = await run();
       assert.ok(a.length > 10, "the query has steps");
       assert.deepEqual(a, b);
+    });
+
+    test(`${engine}: a node stopped while its disk holds blocks shows nothing after the stop, in its frame and its series`, async () => {
+      const sql = "select * from orders order by amount, id", cluster: ClusterInput = { nodes: 2, cores: 1, memoryMB: 0.5, cpu: "model" };
+      const SERIES = ["cpu", "network_in", "network_out", "disk_read", "disk_write", "memory", "disk"] as const;
+      const want = await db.compile(sql, { engine, cluster }).start().run();
+      // the spans that start at or after time `t` (ms), with room for rounding
+      const after = (m: { bucket_ms: number }, i: number, t: number) => i * m.bucket_ms >= t + 1e-9 * Math.max(1, t);
+      // a stop at a time its node had booked work past (units run ahead of the loop)
+      let ahead = 0;
+      // stop, at many steps, a node whose disk holds blocks then
+      for (let k = 1; k < 12; k++) {
+        const e = db.compile(sql, { engine, cluster }).start();
+        for (let i = 0; i < k && !e.done; i++) await e.step();
+        if (e.done) break;
+        const gone = e.state().nodes.findIndex((n) => n.disk.used > 0);
+        if (gone < 0) continue;
+        const stopped = e.events.length; // the first step from the stop on
+        e.stopNode(gone);
+        assert.deepEqual(await e.run(), want, `stopped node ${gone} after ${k} steps: the same rows as without the stop`);
+        const t = e.events[stopped]?.ms;
+        assert.ok(t !== undefined, "a step after the stop");
+        const pre = e.state(stopped - 1).nodes[gone]?.metrics;
+        assert.ok(pre);
+        if (t > 0 && SERIES.some((s) => pre[s].some((v, i) => v > 0 && after(pre, i, t)))) ahead++;
+        for (let at = 0; at < e.events.length; at++) {
+          const st = e.state(at), n = st.nodes[gone];
+          assert.ok(n);
+          // the nodes that are up are not cut: their series stay exact
+          exact(st, `${engine}, stopped node ${gone} after ${k} steps`, true);
+          if (at < stopped) continue;
+          const where = `stopped after ${k} steps; step ${at}, node ${gone}`;
+          assert.equal(n.status, "gone", where);
+          assert.equal(n.memory.used, 0, `${where}: no memory used`);
+          assert.equal(n.disk.used, 0, `${where}: no disk used`);
+          for (const s of SERIES) n.metrics[s].forEach((v, i) => { if (after(n.metrics, i, t)) assert.equal(v, 0, `${where}: ${s}, span ${i}`); });
+        }
+      }
+      assert.ok(ahead > 0, "some stop came while its node had work booked past it");
     });
 
     test(`${engine}: a query on an empty table gives every node series of zeros`, async () => {

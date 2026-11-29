@@ -7,8 +7,9 @@
 //   `config.cores` cores, a network interface, a local disk, the accounts of its
 //   memory and disk space (account.ts), and a block store (blocks.ts).
 // - Data plane: reads a block from the node that holds it (blocks.ts).
-// - Failures: `stop(n)` marks node n gone, with everything on it. The event loop
-//   (loop.ts) calls it, so that what the node sent and was not delivered is lost too.
+// - Failures: `stop(n, at)` marks node n gone at time `at`, with everything on it.
+//   The event loop (loop.ts) calls it, so that what the node sent and was not
+//   delivered is lost too.
 //
 // Invariants: the nodes never change after the cluster is built; `nodes[i].id` is i;
 // a node that is gone never comes back.
@@ -53,12 +54,13 @@ export class Cluster {
     return this.node(node).thread();
   }
 
-  /** Node `n` fails now, with everything on it: its threads run nothing more, and its
-   * blocks are gone. Throws a RangeError if there is no node `n`, or it is gone
-   * already. */
-  stop(n: number): void {
+  /** Node `n` fails at `at` (ns, the loop's time), with everything on it: its threads
+   * run nothing more, its blocks are gone, its memory and disk are empty, and its
+   * metrics show nothing after `at` (node.ts). Throws a RangeError if there is no node
+   * `n`, or it is gone already. */
+  stop(n: number, at: number): void {
     const node = this.node(n);
     if (!node.up) throw new RangeError(`node ${n} is gone already`);
-    node.up = false;
+    node.stop(at);
   }
 }

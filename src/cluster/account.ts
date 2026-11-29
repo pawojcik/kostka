@@ -1,8 +1,9 @@
 // An account: a node's memory, or the space on its disk, as a capacity in bytes.
-// Infrastructure, shared by every engine. It reserves bytes, frees them, and refuses
-// a reservation that doesn't fit; it decides nothing else. What to keep in memory,
-// what to move to disk and when is the engine's decision (each engine has a memory
-// manager of its own, with a node's accounts underneath).
+// Infrastructure, shared by every engine. It reserves bytes, frees them, refuses a
+// reservation that doesn't fit, and is emptied when its node is stopped (everything
+// in it is gone); it decides nothing else. What to keep in memory, what to move to
+// disk and when is the engine's decision (each engine has a memory manager of its
+// own, with a node's accounts underneath).
 //
 // A refused reservation is an OutOfMemoryError (the memory) or an OutOfDiskError (the
 // disk). Its message names the node, what needed the bytes, how many it needed and
@@ -80,6 +81,13 @@ export class Account {
     if (!(bytes >= 0) || bytes > this.usedBytes) throw internal(`node ${this.node} was asked to free ${bytes} bytes of ${this.kind}, but only ${this.usedBytes} are reserved`);
     this.usedBytes -= bytes;
     this.onChange(this.usedBytes);
+  }
+
+  /** Everything reserved is gone (its node is): used drops to 0. The peak stays: it
+   * is the highest so far. */
+  clear(): void {
+    this.usedBytes = 0;
+    this.onChange(0);
   }
 
   frame(): AccountFrame {

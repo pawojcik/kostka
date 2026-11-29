@@ -140,7 +140,7 @@ export class EventLoop<E, R extends Runnable> {
   stop(n: number, idle: number): { at: number; lost: { at: number; event: E }[] } {
     const next = this.peek();
     const at = next ? next.at : idle;
-    this.cluster.stop(n);
+    this.cluster.stop(n, at);
     const lost: { at: number; event: E }[] = [];
     for (let i = this.queue.length - 1; i >= 0; i--) {
       const q = this.queue[i];
