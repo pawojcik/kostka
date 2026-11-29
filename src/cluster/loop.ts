@@ -18,11 +18,14 @@
 // The history is a list of steps: a scheduler's decision, or a unit run. Each step
 // keeps its messages and, for every node right after it, two frames: the machine's
 // (node.ts) and the engine's view of what runs on it. A node the step did not touch
-// shares its frames with the step before.
+// shares its frames with the step before. The history tells every node which step it
+// is recording, so that a node's metrics know the step of each thing they record;
+// `nodesAt(at)` adds them to the nodes' frames, the same for every engine.
 
 import { internal } from "../core/errors.ts";
 import type { Cluster } from "./cluster.ts";
-import type { Node, NodeFrame } from "./node.ts";
+import { METRIC_BUCKETS } from "./metrics.ts";
+import type { Node, NodeFrame, NodeStatusFrame } from "./node.ts";
 import type { Thread } from "./thread.ts";
 
 /** One message of a step: a command or an event, as the log shows it. */
@@ -162,7 +165,7 @@ export class EventLoop<E, R extends Runnable> {
 /** A node right after a step: the machine's frame, and the engine's own view of what
  * runs on it (`E`, whatever the engine keeps of its runners on the node). */
 export interface NodeSnapshot<E> {
-  readonly node: NodeFrame;
+  readonly node: NodeStatusFrame;
   readonly engine: E;
 }
 
@@ -177,6 +180,7 @@ export class History<E> {
   constructor(nodes: readonly Node[], engineOf: (node: Node) => E) {
     this.nodes = nodes;
     this.engineOf = engineOf;
+    for (const node of nodes) node.recording(0);
   }
 
   /** Records a step; the nodes it `touched`, and any node gone since the last step,
@@ -189,6 +193,8 @@ export class History<E> {
       const before = prev?.[i];
       return !before || touched.has(i) || (before.node.status === "up" && !node.up) ? { node: node.frame(), engine: this.engineOf(node) } : before;
     }));
+    // what happens from now on belongs to the next step
+    for (const node of this.nodes) node.recording(this.steps.length);
     return s;
   }
 
@@ -197,5 +203,24 @@ export class History<E> {
     const f = this.frames[at];
     if (!f) throw internal(`there is no step ${at}`);
     return f;
+  }
+
+  /** The simulated time right after step `at`, in ms: the step's own time, or the
+   * latest thread's clock then if that is later. */
+  elapsedAt(at: number): number {
+    const step = this.steps[at];
+    if (!step) throw internal(`there is no step ${at}`);
+    return Math.max(step.ms, ...this.framesAt(at).map((f) => f.node.clock_ms));
+  }
+
+  /** Every node's frame right after step `at`, with its metrics then: METRIC_BUCKETS
+   * spans from 0 to the elapsed time, the same spans for every node. */
+  nodesAt(at: number): readonly NodeFrame[] {
+    const until = this.elapsedAt(at) * 1e6;
+    return this.framesAt(at).map((f, i) => {
+      const node = this.nodes[i];
+      if (!node) throw internal(`the history has a frame of node ${i}, which it was not given`);
+      return { ...f.node, metrics: node.metrics(at, METRIC_BUCKETS, until) };
+    });
   }
 }

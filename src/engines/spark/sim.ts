@@ -457,7 +457,7 @@ export class SparkExecution implements Execution {
     if (!ev) throw internal("an execution always has its first step");
     const d = this.driver;
     const frames = this.history.framesAt(at);
-    const nodes = frames.map((f) => f.node);
+    const nodes = this.history.nodesAt(at);
     const done = this.events.slice(0, at + 1).some((e) => e.kind === "SQLExecutionEnd");
     const failed = d.failed && d.failed.seq <= at ? { unit: d.failed.unit, error: d.failed.error } : null;
     const units = this.units.filter((u) => u.seq <= at);
@@ -517,7 +517,7 @@ export class SparkExecution implements Execution {
       shuffle: x.shuffle, writer: this.stages.writer.get(x.shuffle) ?? null, partitions: x.n,
       outputs: d.tracker.at(x.shuffle, at).map((o, map) => (o ? { map, executor: o.status.executor, node: o.status.node, bytes: sum(o.status.bytes), state: o.state, tid: o.tid } : { map, executor: null, node: null, bytes: 0, state: "missing", tid: null })),
     }));
-    const elapsed = Math.max(ev.ms, ...nodes.map((w) => w.clock_ms));
+    const elapsed = this.history.elapsedAt(at);
     return {
       engine: "spark", at, events: this.events.length, event: ev, done, failed, elapsed_ms: elapsed, next: done || failed ? null : this.nextAfter(at),
       cluster: this.cluster.config,

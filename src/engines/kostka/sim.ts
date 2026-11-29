@@ -426,7 +426,7 @@ export class SimExecution implements Execution {
     const ev = this.events[at];
     if (!ev) throw internal("an execution always has its first step");
     const frames = this.history.framesAt(at);
-    const nodes = frames.map((f) => f.node);
+    const nodes = this.history.nodesAt(at);
     const workers = frames.flatMap((f) => f.engine).sort((a, b) => a.worker - b.worker);
     const done = this.events.slice(0, at + 1).some((e) => e.kind === "done");
     const failed = qs.failed && qs.failed.seq <= at ? { unit: qs.failed.unit, error: qs.failed.error } : null;
@@ -493,7 +493,7 @@ export class SimExecution implements Execution {
         outputs,
       };
     });
-    const elapsed = Math.max(ev.ms, ...nodes.map((w) => w.clock_ms));
+    const elapsed = this.history.elapsedAt(at);
     return {
       engine: "kostka", at, events: this.events.length, event: ev, done, failed,
       units_run: units.length, elapsed_ms: elapsed, next: done || failed ? null : this.nextAfter(at),

@@ -17,7 +17,9 @@
 // resource is free for as long as it takes. A unit is laid out as segments
 // [kind, start, end]: the work's category, or the time it waited, which names what
 // it waited for ("wait:cpu", "wait:network", "wait:disk"). While a unit waits for or
-// does IO it holds no core, so another thread's CPU work runs meanwhile.
+// does IO it holds no core, so another thread's CPU work runs meanwhile. Every piece
+// of work is also recorded in the metrics of the nodes it used (node.ts), with the
+// bytes it moved: a transfer in the metrics of both.
 //
 // Invariants: a thread's clock never goes back; it runs at most one unit at a time;
 // a unit's segments are in order, do not overlap, and end at the unit's end; a
@@ -26,6 +28,7 @@
 import { internal } from "../core/errors.ts";
 import { zeroTime, type Category, type SegmentKind, type WaitFor } from "../core/time.ts";
 import { ioCost, tableReadCost } from "./config.ts";
+import type { MetricResource } from "./metrics.ts";
 import type { Node } from "./node.ts";
 import type { Resource } from "./resource.ts";
 
@@ -59,6 +62,11 @@ export class Thread {
   /** When the thread is free for its next unit, in simulated ns. */
   get clock(): number {
     return this.at;
+  }
+
+  /** Now on the timeline of the unit it is running, or null if it runs none. */
+  get runningAt(): number | null {
+    return this.running?.cursor ?? null;
   }
 
   /** Where the time of the unit it ran last went, or null before its first. */
@@ -118,20 +126,26 @@ export class Unit {
   }
 
   /** `ns` of work of `kind` on `resource`, from the cursor on: waits until the
-   * resource is free. Returns `ns` (the wait is not counted). */
-  private work(resource: Resource, waits: WaitFor, kind: Category, ns: number): number {
-    if (ns <= 0) return 0;
+   * resource is free, and records it in the node's metrics as `metric`, with the
+   * `bytes` it moves (a piece that takes no time still moves its bytes then).
+   * Returns `ns` (the wait is not counted). */
+  private work(resource: Resource, waits: WaitFor, kind: Category, ns: number, metric: MetricResource, bytes: number): number {
+    if (ns <= 0) {
+      this.node.booked(metric, this.cursor, this.cursor, bytes);
+      return 0;
+    }
     const start = resource.book(this.cursor, ns);
     if (start > this.cursor) this.put(`wait:${waits}`, this.cursor, start - this.cursor);
     this.put(kind, start, ns);
     this.time[kind] += ns;
+    this.node.booked(metric, start, start + ns, bytes);
     return ns;
   }
 
   /** `ns` of CPU time, on one of the node's cores. */
   cpu(ns: number): number {
     this.live();
-    return this.work(this.node.cores, "cpu", "cpu", ns);
+    return this.work(this.node.cores, "cpu", "cpu", ns, "cpu", 0);
   }
 
   /** Reads `bytes` of table storage, over the node's network in. Returns the ns it
@@ -140,7 +154,7 @@ export class Unit {
     this.live();
     this.node.bytes.storage_read += bytes;
     this.node.bytes.network_in += bytes;
-    return this.work(this.node.networkIn, "network", "storage", tableReadCost(this.node.profile, bytes));
+    return this.work(this.node.networkIn, "network", "storage", tableReadCost(this.node.profile, bytes), "network_in", bytes);
   }
 
   /** Moves `bytes` over the node's network only: "in" from the scheduler, "out" to
@@ -149,7 +163,7 @@ export class Unit {
     this.live();
     this.node.bytes[dir === "in" ? "network_in" : "network_out"] += bytes;
     const resource = dir === "in" ? this.node.networkIn : this.node.networkOut;
-    return this.work(resource, "network", "network", ioCost(this.node.profile, "network", bytes));
+    return this.work(resource, "network", "network", ioCost(this.node.profile, "network", bytes), dir === "in" ? "network_in" : "network_out", bytes);
   }
 
   /** Moves `bytes` from node `from` (another node, which holds them) to this one:
@@ -164,7 +178,11 @@ export class Unit {
     this.node.bytes.network_in += bytes;
     from.bytes.network_out += bytes;
     this.peers.add(from.id);
-    if (ns <= 0) return 0;
+    if (ns <= 0) {
+      this.node.booked("network_in", this.cursor, this.cursor, bytes);
+      from.booked("network_out", this.cursor, this.cursor, bytes);
+      return 0;
+    }
     const into = this.node.networkIn, out = from.networkOut;
     // Ask each end in turn from the latest time the other could start; each answer
     // is the end of a booking or the time asked, never earlier, so the two meet at the
@@ -179,6 +197,8 @@ export class Unit {
     if (start > this.cursor) this.put("wait:network", this.cursor, start - this.cursor);
     this.put("network", start, ns);
     this.time.network += ns;
+    this.node.booked("network_in", start, start + ns, bytes);
+    from.booked("network_out", start, start + ns, bytes);
     return ns;
   }
 
@@ -186,7 +206,7 @@ export class Unit {
   disk(dir: "write" | "read", bytes: number): number {
     this.live();
     this.node.bytes[dir === "write" ? "disk_written" : "disk_read"] += bytes;
-    return this.work(this.node.disk, "disk", dir === "write" ? "spill_write" : "spill_read", ioCost(this.node.profile, "disk", bytes));
+    return this.work(this.node.disk, "disk", dir === "write" ? "spill_write" : "spill_read", ioCost(this.node.profile, "disk", bytes), dir === "write" ? "disk_write" : "disk_read", bytes);
   }
 
   /** Ends the unit: its thread is free from the unit's end. A unit that `finished`

@@ -146,12 +146,12 @@ class ToyExecution implements Execution {
     if (!event) throw new RangeError(`there is no step ${at}`);
     const steps = this.history.steps.slice(0, at + 1);
     const units = this.units.filter((_, i) => i < steps.filter((s) => s.kind === "work").length);
-    const nodes = this.history.framesAt(at).map((f) => f.node);
+    const nodes = this.history.nodesAt(at);
     return {
       engine: this.engine, at, events: this.history.steps.length, event,
       done: steps.some((s) => s.kind === "done"),
       failed: steps.some((s) => s.kind === "failed") && this.failure ? { unit: "scheduler", error: this.failure } : null,
-      elapsed_ms: Math.max(event.ms, ...nodes.map((x) => x.clock_ms)),
+      elapsed_ms: this.history.elapsedAt(at),
       next: null, cluster: this.cluster, nodes, units,
       result_rows: steps.filter((s) => s.kind === "collect").length,
     };

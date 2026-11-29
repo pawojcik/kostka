@@ -56,8 +56,8 @@ src/
   cluster/      the simulated cluster every engine runs on (infrastructure): settings
                 and IO profiles, the Cluster that builds the machines, nodes
                 (cores, network, disk) and the threads that run on them, the
-                accounts of memory and disk space, blocks and the data plane, the
-                event loop and its history
+                accounts of memory and disk space, each node's metrics, blocks and
+                the data plane, the event loop and its history
   execution/    the seam: what an engine is, an Execution, the state every engine
                 shows (ExecState), and the registry of engines
   api/          Database (tables + loaders + queries) and CompiledQuery
@@ -708,10 +708,40 @@ and the workers to it.
   resource of every node forgets the bookings that ended before it. That is the
   loop's time, not the node's own clocks: a reader on another node may book a node's
   network out at a time before them.
+- **Metrics** (`metrics.ts`): every node records every piece of work it books (the
+  resource, when it started and ended, the bytes it moved, and the step it was
+  booked in) and every change of its memory and disk accounts (when, and the bytes
+  used after it). `Node.metrics(at, buckets, until)` cuts the time from 0 to `until`
+  into `buckets` equal spans and gives, counting only what was recorded up to step
+  `at`, seven series:
+
+  | series | each span's value |
+  |---|---|
+  | `cpu` | the busy core time in it, divided by `cores` times its length: 0 to 1 |
+  | `network_in`, `network_out` | the bytes the node received or sent in it, per second |
+  | `disk_read`, `disk_write` | the bytes the node read from or wrote to its disk in it, per second |
+  | `memory`, `disk` | the highest bytes used in it, of its memory and of its disk space |
+
+  A piece of work spreads its bytes evenly over its time; one that took no time
+  (the `none` IO profile) puts them all in the span its instant falls in. So the
+  series are exact: a CPU span times `cores` times the span's length sums to the CPU
+  time booked, a byte rate times the span's length to the bytes moved, and the
+  highest memory value is the account's peak. An account change made by a unit
+  happens at that unit's time on its thread, one made outside a unit (a command the
+  engine handles) at the loop's time; a change is never stamped before the one
+  before it, because a unit runs ahead of the loop on its thread's own clock, and
+  so the series follow the account and never go over its capacity. A query with no
+  work (an empty table) gives series of zeros.
 - **History** (`loop.ts`): every step with its messages, and for every node right
   after it two frames: the machine's (`Node.frame`), and the engine's view of what
   runs on it (kostka: its workers; Spark: its executors). A node the step did not
-  touch shares both with the step before.
+  touch shares both with the step before. The history tells every node which step
+  it is recording, for its metrics. `History.nodesAt(at)` gives every node's frame
+  right after step `at` with its metrics: 120 spans (`METRIC_BUCKETS`) from 0 to the
+  elapsed time then (`History.elapsedAt(at)`: the step's time, or the latest
+  thread's clock if later), the same spans for every node. Every engine's
+  `state(at)` takes its `nodes` and `elapsed_ms` from there, so no engine computes
+  metrics itself.
 - **Data plane** (`blocks.ts`): a node reads a block from the node holding it, and
   the data plane names that node: a transfer that books both nodes' networks if it
   is another node, disk time if it was spilled; no network on the same node; `BlockLostError`
@@ -763,7 +793,7 @@ interface Execution {
 `ExecState` has what every engine shows: `engine`, `at`, `events`, `event`, `done`,
 `failed`, `elapsed_ms`, `next`, `cluster` (its settings), `nodes` (each node's frame,
 the machine only: status, its cores, each thread's clock, time by category, bytes,
-memory and disk), `units` (each unit on its node and thread: start, end, label,
+memory and disk, and its `metrics`: 120 spans of the 7 series above), `units` (each unit on its node and thread: start, end, label,
 group, failure, segments) and `result_rows`; then the engine's own objects (kostka:
 `workers`, each with the node it is on, its queues, cache and what its memory
 manager holds; pipelines, splits, buffers, filters, the log; Spark: `executors`, each

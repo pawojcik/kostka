@@ -14,7 +14,7 @@ const MB = 1024 * 1024;
 
 describe("Account", () => {
   test("reserves and frees bytes, and keeps its peak", () => {
-    const a = new Account(0, "memory", 100);
+    const a = new Account(0, "memory", 100, () => {});
     a.reserve(60, "a hash table", "");
     a.reserve(30, "a sort buffer", "");
     assert.equal(a.used, 90);
@@ -26,7 +26,7 @@ describe("Account", () => {
   });
 
   test("memory that doesn't fit: OutOfMemoryError naming the node, the bytes needed and free, ending with the advice; nothing is reserved", () => {
-    const a = new Account(3, "memory", 2 * MB);
+    const a = new Account(3, "memory", 2 * MB, () => {});
     a.reserve(1.5 * MB, "a hash table", "");
     assert.throws(() => a.reserve(MB, "a sort buffer", "Give the nodes more memory."),
       (e: Error) => e instanceof OutOfMemoryError
@@ -36,7 +36,7 @@ describe("Account", () => {
   });
 
   test("disk that doesn't fit: OutOfDiskError naming the node, the bytes needed and free, ending with the advice", () => {
-    const a = new Account(1, "disk", MB);
+    const a = new Account(1, "disk", MB, () => {});
     assert.throws(() => a.reserve(2 * MB, "a file", "Give the nodes more disk."),
       (e: Error) => e instanceof OutOfDiskError && !(e instanceof OutOfMemoryError)
         && e.message === "node 1 ran out of disk: a file needs 2.0 MB, but only 1.0 MB of its 1.0 MB are free. Give the nodes more disk.");
@@ -44,7 +44,7 @@ describe("Account", () => {
   });
 
   test("exactly the capacity fits; freeing more than is reserved is an internal error", () => {
-    const a = new Account(0, "disk", 10);
+    const a = new Account(0, "disk", 10, () => {});
     a.reserve(10, "a file", "");
     assert.equal(a.free, 0);
     assert.throws(() => a.release(11), /internal error: node 0 was asked to free 11 bytes of disk, but only 10 are reserved/);

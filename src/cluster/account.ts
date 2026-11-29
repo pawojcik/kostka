@@ -9,6 +9,9 @@
 // how many were free, and ends with the advice the caller gave: the engine knows what
 // to change, the node does not.
 //
+// It tells its node of every change (`onChange`, with the bytes used after it), so
+// that the node's metrics show how it filled up over time (metrics.ts).
+//
 // Invariants: 0 <= used <= capacity; peak is the highest `used` so far.
 
 import { OutOfDiskError, OutOfMemoryError, internal } from "../core/errors.ts";
@@ -33,12 +36,15 @@ export class Account {
   readonly capacity: number;
   private usedBytes = 0;
   private peakBytes = 0;
+  private readonly onChange: (used: number) => void;
 
-  constructor(node: number, kind: AccountKind, capacity: number) {
+  /** `onChange` is told the bytes used after each reservation and each free. */
+  constructor(node: number, kind: AccountKind, capacity: number, onChange: (used: number) => void) {
     if (!(capacity >= 0)) throw internal(`a node's ${kind} needs a capacity of 0 bytes or more, got ${capacity}`);
     this.node = node;
     this.kind = kind;
     this.capacity = capacity;
+    this.onChange = onChange;
   }
 
   get used(): number {
@@ -65,6 +71,7 @@ export class Account {
     }
     this.usedBytes += bytes;
     this.peakBytes = Math.max(this.peakBytes, this.usedBytes);
+    this.onChange(this.usedBytes);
   }
 
   /** Frees `bytes` reserved before. Freeing more than is reserved is a bug in the
@@ -72,6 +79,7 @@ export class Account {
   release(bytes: number): void {
     if (!(bytes >= 0) || bytes > this.usedBytes) throw internal(`node ${this.node} was asked to free ${bytes} bytes of ${this.kind}, but only ${this.usedBytes} are reserved`);
     this.usedBytes -= bytes;
+    this.onChange(this.usedBytes);
   }
 
   frame(): AccountFrame {

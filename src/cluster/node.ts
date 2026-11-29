@@ -15,6 +15,11 @@
 // has its local block store. It runs any number of threads; their units wait for
 // whichever resource is busy, and only for it.
 //
+// It records its metrics (metrics.ts): every piece of work booked on it, and every
+// change of its accounts, with the step the history was recording then. A change
+// made by a unit happens at that unit's time on its thread; one made outside a unit
+// (a command the engine handles) at the loop's current time.
+//
 // Invariants: no more than `cores` pieces of CPU work run at once, and no more than
 // one transfer at once on each of the network in, the network out and the disk.
 
@@ -23,6 +28,7 @@ import { CATEGORIES, zeroTime, type Category } from "../core/time.ts";
 import type { IOProfile } from "./config.ts";
 import type { BlockStore } from "./blocks.ts";
 import { Account, type AccountFrame } from "./account.ts";
+import { MetricsLog, type MetricResource, type NodeMetrics } from "./metrics.ts";
 import { Resource } from "./resource.ts";
 import { Thread } from "./thread.ts";
 
@@ -40,8 +46,16 @@ function msOf(time: Readonly<Record<Category, number>>): Record<Category, number
   return out;
 }
 
-/** A node as the workbench shows it, right after a step. */
-export interface NodeFrame {
+/** A node as the workbench shows it, right after a step: what it is then, and its
+ * metrics up to then. */
+export interface NodeFrame extends NodeStatusFrame {
+  readonly metrics: NodeMetrics;
+}
+
+/** What a node is right after a step, without its metrics: the history keeps one of
+ * these per step, and adds the metrics when a step is shown (they are cut to the
+ * elapsed time then). */
+export interface NodeStatusFrame {
   readonly node: number;
   readonly status: "up" | "gone";
   readonly cores: number;
@@ -78,6 +92,9 @@ export class Node {
   readonly time: Record<Category, number> = zeroTime();
   readonly bytes: Record<ByteCounter, number> = { storage_read: 0, network_in: 0, network_out: 0, disk_written: 0, disk_read: 0 };
   private readonly started: Thread[] = [];
+  private readonly log = new MetricsLog();
+  /** The loop's current time: an account change outside a unit happens then. */
+  private loopTime = 0;
 
   /** `capacity`: the bytes of its memory and of its disk. */
   constructor(id: number, cores: number, profile: IOProfile, capacity: { readonly memory: number; readonly disk: number }, blocks: BlockStore) {
@@ -85,8 +102,8 @@ export class Node {
     this.id = id;
     this.profile = profile;
     this.cores = new Resource(cores);
-    this.memory = new Account(id, "memory", capacity.memory);
-    this.diskSpace = new Account(id, "disk", capacity.disk);
+    this.memory = new Account(id, "memory", capacity.memory, (used) => this.log.changed("memory", this.now, used));
+    this.diskSpace = new Account(id, "disk", capacity.disk, (used) => this.log.changed("disk", this.now, used));
     this.blocks = blocks;
   }
 
@@ -113,9 +130,39 @@ export class Node {
   /** Nothing will be booked on the node before `time` any more: each resource
    * forgets what ended by then. The loop passes its current time, the same for every
    * node, not the node's own clocks: a reader on another node may book this node's
-   * network out before them. */
+   * network out before them. It is also the time of an account change made outside a
+   * unit. */
   forget(time: number): void {
     for (const r of [this.cores, this.networkIn, this.networkOut, this.disk]) r.forget(time);
+    this.loopTime = Math.max(this.loopTime, time);
+  }
+
+  /** Now, for the node's accounts: the time of the unit running on one of its
+   * threads, or else the loop's current time. */
+  private get now(): number {
+    for (const t of this.started) {
+      const at = t.runningAt;
+      if (at !== null) return at;
+    }
+    return this.loopTime;
+  }
+
+  /** What is booked and changed on the node from now on belongs to step `step` (the
+   * history calls it as it records each step). */
+  recording(step: number): void {
+    this.log.recording(step);
+  }
+
+  /** Called by a thread for each piece of work on the node: `resource` from `start`
+   * to `end` (ns), moving `bytes`. */
+  booked(resource: MetricResource, start: number, end: number, bytes: number): void {
+    this.log.book(resource, start, end, bytes);
+  }
+
+  /** The node's series right after step `at`: `buckets` equal spans from 0 to
+   * `until` (ns), counting only what was booked up to that step. */
+  metrics(at: number, buckets: number, until: number): NodeMetrics {
+    return this.log.series(at, buckets, until, this.cores.capacity);
   }
 
   /** Called by a thread when its unit ends, with the unit's time. A unit that failed
@@ -126,7 +173,7 @@ export class Node {
     for (const c of CATEGORIES) this.time[c] += time[c];
   }
 
-  frame(): NodeFrame {
+  frame(): NodeStatusFrame {
     return {
       node: this.id, status: this.up ? "up" : "gone", cores: this.cores.capacity,
       threads: this.started.map((t) => ({ clock_ms: t.clock / 1e6 })), clock_ms: this.clock / 1e6,

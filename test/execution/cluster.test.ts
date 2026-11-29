@@ -22,8 +22,9 @@ describe("a node's frame is only the machine", async () => {
   await db.loadSample();
   const sql = SAMPLE.find((q) => q.id === "s1")?.sql ?? "";
   const config = clusterConfig({ nodes: 2, cpu: "model" });
-  // the fields of a node's own frame, from a node of a cluster no engine touched
-  const fields = Object.keys(new Cluster(config).node(0).frame()).sort();
+  // the fields of a node's own frame, from a node of a cluster no engine touched,
+  // and its metrics (the history adds them when a step is shown)
+  const fields = [...Object.keys(new Cluster(config).node(0).frame()), "metrics"].sort();
 
   for (const engine of db.engines.names()) {
     test(`${engine}: every frame in state().nodes has exactly the node frame's fields, at every step`, async () => {
@@ -47,6 +48,6 @@ describe("an engine runs on the cluster it is given", () => {
     const e = toy.start({ optimized: db.compile("select x from t").optimized, reader: db.reader, cluster, settings: {} });
     assert.deepEqual(await e.run(), [[0], [1], [2]]);
     assert.deepEqual(cluster.nodes.map((n) => n.runs), [1, 1, 1], "each of its nodes ran a unit");
-    assert.deepEqual(e.state().nodes, cluster.nodes.map((n) => n.frame()), "the state's nodes are that cluster's");
+    assert.deepEqual(e.state().nodes.map(({ metrics: _, ...f }) => f), cluster.nodes.map((n) => n.frame()), "the state's nodes are that cluster's");
   });
 });
