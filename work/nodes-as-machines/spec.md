@@ -442,3 +442,6 @@ None.
 - **06:** exit criterion 5 said "default shuffle partitions are 12"; "auto" makes 2
   per slot, so it now says 24. 06 also fixed Spark's sim.ts sending an executor's
   events from the node with the executor's number, not from its own node.
+- **09 (ad hoc):** 08's review found that a stopped node still showed disk used, and
+  that its charts went on past its stop (units are booked ahead of the loop). Task 09
+  makes a stopped node show nothing after its stop, as **Failures and limits** says.

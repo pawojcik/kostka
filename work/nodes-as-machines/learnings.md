@@ -3,8 +3,8 @@
 ### Node and npx are not on PATH on this machine
 
 - **Kind:** gotcha
-- **Seen:** 2026-11-28 (01, 02), 2026-11-29 (03, 04, 06, 07)
-- **Evidence:** 07 round 1 too. 06 round 1 too. implementor reports of 01 to 04, round 1.
+- **Seen:** 2026-11-28 (01, 02), 2026-11-29 (03, 04, 06, 07, 08)
+- **Evidence:** 08 round 1 too. 07 round 1 too. 06 round 1 too. implementor reports of 01 to 04, round 1.
 - **Do:** run the type check, tests and build with `PATH=/home/pwojcik/.local/node/bin:$PATH`.
 
 ### The full test suite takes 5 to 10 minutes
@@ -24,15 +24,15 @@
 ### A worktree agent can't write files in the main checkout
 
 - **Kind:** planning
-- **Seen:** 2026-11-28 (01), 2026-11-29 (03, 04, 06, 07)
-- **Evidence:** 07 round 1: the same. 06 round 1: the same. 03 and 04 round 1: the same; the orchestrator pasted it. 01 round 1: the sandbox refused the implementor's edit of its task file in the main checkout; its Log entry came back in the report, and the orchestrator pasted it.
+- **Seen:** 2026-11-28 (01), 2026-11-29 (03, 04, 06, 07, 08)
+- **Evidence:** 08 round 1: the same. 07 round 1: the same. 06 round 1: the same. 03 and 04 round 1: the same; the orchestrator pasted it. 01 round 1: the sandbox refused the implementor's edit of its task file in the main checkout; its Log entry came back in the report, and the orchestrator pasted it.
 - **Do:** an implementor in a worktree returns its Log entry in its report, and the orchestrator writes it to the task file. (`implement-task` and `run-project` should say so.)
 
 ### A worktree starts from the pushed main, not the local one
 
 - **Kind:** planning
-- **Seen:** 2026-11-28 (01), 2026-11-29 (06, 07)
-- **Evidence:** 07: again from `1b72c9f`; reset to `main` (`19cb0d8`). 06's worktree was made from `1b72c9f` again; the implementor reset it to local `main` (`b4b0dab`) before starting. 01's worktree was based on `1b72c9f` (origin/main), while local `main` had the plan commit `5f1411b` on top, so the branch can't be merged with `--ff-only`.
+- **Seen:** 2026-11-28 (01), 2026-11-29 (06, 07, 08)
+- **Evidence:** 08: again from `1b72c9f`; fast-forwarded to `main` (`5be094c`). 07: again from `1b72c9f`; reset to `main` (`19cb0d8`). 06's worktree was made from `1b72c9f` again; the implementor reset it to local `main` (`b4b0dab`) before starting. 01's worktree was based on `1b72c9f` (origin/main), while local `main` had the plan commit `5f1411b` on top, so the branch can't be merged with `--ff-only`.
 - **Do:** before merging, rebase the task's branch onto local `main`; or push `main` before starting a task. (`run-project` should say so.)
 
 ### A task's design leaked into the next task's scope
@@ -118,3 +118,31 @@
 - **Seen:** 2026-11-29 (05)
 - **Evidence:** 05 review round 1, finding 2: the recovery test chose the node as `at % 2` with `at += 4`, always 0, so node 1 was never stopped.
 - **Do:** when a test loops over cases, assert (or print once) that every case you meant is reached.
+
+### No browser tool for agents; headless Chromium over CDP works
+
+- **Kind:** gotcha
+- **Seen:** 2026-11-29 (06, 08)
+- **Evidence:** implementor reports of 06 and 08: the Chrome extension was missing; both drove `/usr/bin/chromium --remote-debugging-port` with a small CDP script over Node's global WebSocket. 08 also found that `npm run dev` copies `style.css` only when the worker bundle rebuilds.
+- **Do:** check the workbench with headless Chromium over CDP; restart `npm run dev` after a change to the CSS alone.
+
+### A failure's effect on what the node shows was planned in no task
+
+- **Kind:** planning
+- **Seen:** 2026-11-29 (08)
+- **Evidence:** 08 review round 1, note 3: a stopped node still showed disk used, and its charts ran past the stop, against the spec's "every block … is gone". Neither 04 (accounts) nor 07 (metrics) had a criterion for a stopped node; ad hoc task 09 was added.
+- **Do:** when a spec states what a failure does, give each task that builds a part of the state (accounts, metrics, frames) a criterion for that state after the failure.
+
+### Two tabs copy the same derivation of a runner's numbers
+
+- **Kind:** review
+- **Seen:** 2026-11-29 (08)
+- **Evidence:** 08 review round 1, finding 1: kostka's Workers tab copied Spark's Executors tab's `timeOf`, untested in both.
+- **Do:** when a second view needs a computation another view has, move it into one function with no DOM and test it in `test/ui/`.
+
+### `node --test` on a directory fails; a stopped dev server can keep its port
+
+- **Kind:** gotcha
+- **Seen:** 2026-11-29 (08)
+- **Evidence:** implementor report of 08 round 2: `node --test test/ui/` failed with "test failed"; a TaskStop on `npm run dev` left `node tools/build.mjs --serve` holding port 8765.
+- **Do:** pass test files, not a directory, to `node --test`; after stopping `npm run dev`, check `ss -ltnp` for port 8765.

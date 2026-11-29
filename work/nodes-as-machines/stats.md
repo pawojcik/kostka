@@ -9,7 +9,8 @@
 | 05-kostka-workers-per-node | planned | approved | 2 | 175k | 143k | 71 | 477 |
 | 06-spark-executors-and-slots | planned | approved | 2 | 265k | 179k | 53 | 55 |
 | 07-node-metrics | planned | approved | 2 | 175k | 131k | 35 | 34 |
-| **total** | 0 ad hoc | 7 approved | 14 | 1511k+ | 1202k | 376 | 837 |
+| 08-nodes-tab | planned | approved | 2 | 246k | 209k | 100 | 94 |
+| **total** | 0 ad hoc | 8 approved | 16 | 1757k+ | 1411k | 476 | 931 |
 
 - **Project:** started 2026-11-28 21:15.
 - **Criteria changed:** 2 tasks (05, 06). **Blocked:** 0.
