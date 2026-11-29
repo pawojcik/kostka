@@ -3,8 +3,8 @@
 ### Node and npx are not on PATH on this machine
 
 - **Kind:** gotcha
-- **Seen:** 2026-11-28 (01, 02), 2026-11-29 (03, 04, 06, 07, 08)
-- **Evidence:** 08 round 1 too. 07 round 1 too. 06 round 1 too. implementor reports of 01 to 04, round 1.
+- **Seen:** 2026-11-28 (01, 02), 2026-11-29 (03, 04, 06, 07, 08, 09)
+- **Evidence:** 09 round 1 too. 08 round 1 too. 07 round 1 too. 06 round 1 too. implementor reports of 01 to 04, round 1.
 - **Do:** run the type check, tests and build with `PATH=/home/pwojcik/.local/node/bin:$PATH`.
 
 ### The full test suite takes 5 to 10 minutes
@@ -24,15 +24,15 @@
 ### A worktree agent can't write files in the main checkout
 
 - **Kind:** planning
-- **Seen:** 2026-11-28 (01), 2026-11-29 (03, 04, 06, 07, 08)
-- **Evidence:** 08 round 1: the same. 07 round 1: the same. 06 round 1: the same. 03 and 04 round 1: the same; the orchestrator pasted it. 01 round 1: the sandbox refused the implementor's edit of its task file in the main checkout; its Log entry came back in the report, and the orchestrator pasted it.
+- **Seen:** 2026-11-28 (01), 2026-11-29 (03, 04, 06, 07, 08, 09)
+- **Evidence:** 09 round 1: the same. 08 round 1: the same. 07 round 1: the same. 06 round 1: the same. 03 and 04 round 1: the same; the orchestrator pasted it. 01 round 1: the sandbox refused the implementor's edit of its task file in the main checkout; its Log entry came back in the report, and the orchestrator pasted it.
 - **Do:** an implementor in a worktree returns its Log entry in its report, and the orchestrator writes it to the task file. (`implement-task` and `run-project` should say so.)
 
 ### A worktree starts from the pushed main, not the local one
 
 - **Kind:** planning
-- **Seen:** 2026-11-28 (01), 2026-11-29 (06, 07, 08)
-- **Evidence:** 08: again from `1b72c9f`; fast-forwarded to `main` (`5be094c`). 07: again from `1b72c9f`; reset to `main` (`19cb0d8`). 06's worktree was made from `1b72c9f` again; the implementor reset it to local `main` (`b4b0dab`) before starting. 01's worktree was based on `1b72c9f` (origin/main), while local `main` had the plan commit `5f1411b` on top, so the branch can't be merged with `--ff-only`.
+- **Seen:** 2026-11-28 (01), 2026-11-29 (06, 07, 08, 09)
+- **Evidence:** 09: again from `1b72c9f`; fast-forwarded to `main` (`5f09e10`). 08: again from `1b72c9f`; fast-forwarded to `main` (`5be094c`). 07: again from `1b72c9f`; reset to `main` (`19cb0d8`). 06's worktree was made from `1b72c9f` again; the implementor reset it to local `main` (`b4b0dab`) before starting. 01's worktree was based on `1b72c9f` (origin/main), while local `main` had the plan commit `5f1411b` on top, so the branch can't be merged with `--ff-only`.
 - **Do:** before merging, rebase the task's branch onto local `main`; or push `main` before starting a task. (`run-project` should say so.)
 
 ### A task's design leaked into the next task's scope
@@ -52,8 +52,8 @@
 ### A safety rule with no test that breaks when it is removed
 
 - **Kind:** review
-- **Seen:** 2026-11-28 (01, 02), 2026-11-29 (04, 05, 06, 07)
-- **Evidence:** 07 review round 1, finding 1: `Node.now` changed to always return the loop's time left all 17 metrics tests green. 06 review round 1, finding 1: `MapOutputTracker.lostWith` comparing by node instead of executor left every test green (the helper set node = executor). 05 review round 1, finding 1: putting back the old `drain()` line (events sent from the worker id, not its node) left every test green. 04 review round 1, finding 2: `ExecutorMemory.grow` replaced by a bare return left every test green. 02 review round 1, finding 1: adding a unit's peers to the step's touched nodes had no test; removing it left every test green while 1 in 3 steps showed stale holder frames. 01 review round 1, finding 1: forgetting old bookings (`Node.forget`, called by the loop) had no test; removing the call left every test green.
+- **Seen:** 2026-11-28 (01, 02), 2026-11-29 (04, 05, 06, 07, 09)
+- **Evidence:** 09 review round 1, finding 1: the unit test checked only the series' maximum, so a clear stamped before the stop (levels 0 from 6 to 10 ms instead of 2 MB) went unseen. 07 review round 1, finding 1: `Node.now` changed to always return the loop's time left all 17 metrics tests green. 06 review round 1, finding 1: `MapOutputTracker.lostWith` comparing by node instead of executor left every test green (the helper set node = executor). 05 review round 1, finding 1: putting back the old `drain()` line (events sent from the worker id, not its node) left every test green. 04 review round 1, finding 2: `ExecutorMemory.grow` replaced by a bare return left every test green. 02 review round 1, finding 1: adding a unit's peers to the step's touched nodes had no test; removing it left every test green while 1 in 3 steps showed stale holder frames. 01 review round 1, finding 1: forgetting old bookings (`Node.forget`, called by the loop) had no test; removing the call left every test green.
 - **Do:** for each rule the code enforces (an invariant, a call that must happen), write the test that fails when the rule is removed, and try removing it. For the simulation's history, check the rule at every step (`e.state(i)`), not only in the final state.
 
 ### An interrupted task leaves partial work that may be wrong
@@ -115,8 +115,8 @@
 ### A test loop that never reaches the case it is for
 
 - **Kind:** review
-- **Seen:** 2026-11-29 (05)
-- **Evidence:** 05 review round 1, finding 2: the recovery test chose the node as `at % 2` with `at += 4`, always 0, so node 1 was never stopped.
+- **Seen:** 2026-11-29 (09, 05)
+- **Evidence:** 09: a stop after the first step comes at t = 0 (the loop is still at 0), so a test that stops at the first chance only checks that everything is cut; the engine test stops at many steps and asserts one of them had work booked past t. 05 review round 1, finding 2: the recovery test chose the node as `at % 2` with `at += 4`, always 0, so node 1 was never stopped.
 - **Do:** when a test loops over cases, assert (or print once) that every case you meant is reached.
 
 ### No browser tool for agents; headless Chromium over CDP works
@@ -146,3 +146,10 @@
 - **Seen:** 2026-11-29 (08)
 - **Evidence:** implementor report of 08 round 2: `node --test test/ui/` failed with "test failed"; a TaskStop on `npm run dev` left `node tools/build.mjs --serve` holding port 8765.
 - **Do:** pass test files, not a directory, to `node --test`; after stopping `npm run dev`, check `ss -ltnp` for port 8765.
+
+### An agent waiting on a background job that is gone stalls with no sign
+
+- **Kind:** gotcha
+- **Seen:** 2026-11-29 (09)
+- **Evidence:** 09's round 1 reviewer started a background job at 13:15, then waited for a notice that never came; no process was running, and it did nothing until the orchestrator woke it at 21:45 (8.5 hours lost). The orchestrator had told the user it was still running without checking.
+- **Do:** agents run `npm test` in the foreground with a 600000 ms timeout (the harness may still move it to the background after 180 s: then wait with a blocking `until grep …` loop on its output, as 09's implementor did in round 2). The orchestrator, when an agent has been quiet for long, checks its transcript's last change and the running processes before saying it is working.

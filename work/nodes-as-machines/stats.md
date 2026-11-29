@@ -10,9 +10,10 @@
 | 06-spark-executors-and-slots | planned | approved | 2 | 265k | 179k | 53 | 55 |
 | 07-node-metrics | planned | approved | 2 | 175k | 131k | 35 | 34 |
 | 08-nodes-tab | planned | approved | 2 | 246k | 209k | 100 | 94 |
-| **total** | 0 ad hoc | 8 approved | 16 | 1757k+ | 1411k | 476 | 931 |
+| 09-stopped-node-metrics | adhoc | approved | 2 | 218k | 127k | 59 | 569 |
+| **total** | 1 ad hoc | 9 approved | 18 | 1975k+ | 1538k | 535 | 1500 |
 
-- **Project:** started 2026-11-28 21:15.
+- **Project:** started 2026-11-28 21:15, finished 2026-11-29 FINISH.
 - **Criteria changed:** 2 tasks (05, 06). **Blocked:** 0.
 - Tokens are as the agents' completion notices report them; a resumed implementor's
   round is the growth of its count since its last round.
@@ -22,3 +23,5 @@
   limit between its rounds.
 - 05's wall minutes include a pause of about 6.5 hours: the orchestrator's session
   ended between the implementor's round 2 and its review.
+- 09's wall minutes include 8.5 hours in which its round 1 reviewer waited on a
+  background test run whose notice never came.
