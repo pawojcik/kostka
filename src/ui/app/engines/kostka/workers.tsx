@@ -1,8 +1,8 @@
 // kostka's Workers tab: the timeline (a lane per worker, on its node), then each
-// worker (state.workers) with its queues and the hash tables it caches, and, from
-// the node it is on (state.nodes), its time by category, what the node holds in
-// memory and on disk, and a button that stops the node (a failure). Then the
-// coordinator's log.
+// worker (state.workers) with its queues, the hash tables it caches and what its
+// memory manager holds in memory (against its share) and on disk, and, from the node
+// it is on (state.nodes), its time by category, the node's disk, and a button that
+// stops the node (a failure). Then the coordinator's log.
 
 import type { Json, Query } from "../../store.ts";
 import { bytes, ms, n, pc } from "../../format.ts";
@@ -47,11 +47,11 @@ export function WorkersView({ q, state }: { q: Query; state: Json }) {
               {w.queued.length > 0 && <div class="wl">queued: {w.queued.map((x: Json) => `P${x.pipeline} ${x.splits.map((s: Json) => `${s.id}${s.attempt > 1 ? ` (attempt ${s.attempt})` : ""}`).join(", ")}`).join(" · ")}</div>}
               {w.cache.length > 0 && <div class="wl">cached hash tables: {w.cache.map((c: Json) => `B${c.buffer}${/:p(\d+)/.exec(c.key) ? ` #${/:p(\d+)/.exec(c.key)![1]}` : ""}`).join(", ")}</div>}
               <TimeBar tm={tm} scale={Math.max(elapsed, busiest)} legend={false} />
-              <div class="wl">memory {bytes(nd.memory.used)} of {bytes(nd.memory.capacity)} · peak {bytes(nd.memory.peak)}</div>
-              <Strip items={nd.memory.items} cap={nd.memory.capacity} />
-              {(nd.disk.peak > 0 || nd.spills > 0) && <>
-                <div class="wl">disk {bytes(nd.disk.used)} of {bytes(nd.disk.capacity)} · peak {bytes(nd.disk.peak)} · {n(nd.spills)} spills</div>
-                <Strip items={nd.disk.items} cap={nd.disk.capacity} />
+              <div class="wl">memory {bytes(w.memory.memory.used)} of {bytes(w.memory.memory.share)} · peak {bytes(w.memory.memory.peak)}</div>
+              <Strip items={w.memory.memory.items} cap={w.memory.memory.share} />
+              {(w.memory.disk.peak > 0 || w.memory.spills > 0) && <>
+                <div class="wl">disk {bytes(w.memory.disk.used)} of the node's {bytes(nd.disk.capacity)} · peak {bytes(w.memory.disk.peak)} · {n(w.memory.spills)} spills</div>
+                <Strip items={w.memory.disk.items} cap={nd.disk.capacity} />
               </>}
               <KV pairs={[["storage read", bytes(nd.bytes.storage_read)], ["network in / out", `${bytes(nd.bytes.network_in)} / ${bytes(nd.bytes.network_out)}`]]} />
             </div>
@@ -60,7 +60,7 @@ export function WorkersView({ q, state }: { q: Query; state: Json }) {
       </div>
       <div class="tlegend">
         {Object.entries(KINDS).map(([k, l]) => <span><i class={`sw pc-x k-${k}`} />{l}</span>)}
-        <span class="note">Memory strips: each item as wide as its bytes, colored by the pipeline holding it. Pieces spill to disk, oldest first, when something new doesn't fit. The Stop button is a failure: the worker's node is gone, and the worker with its queues, its pieces and its hash tables; it is not replaced.</span>
+        <span class="note">Memory strips: each item as wide as its bytes, colored by the pipeline holding it. The worker's memory manager spills pieces to the node's disk, oldest first, when something new doesn't fit in its share of the node's memory. The Stop button is a failure: the worker's node is gone, and the worker with its queues, its pieces and its hash tables; it is not replaced.</span>
       </div>
       <section class="panel stack">
         <h4>Events so far</h4>

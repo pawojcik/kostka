@@ -165,21 +165,24 @@ export class SparkExecution implements Execution {
     this.plane = cluster.plane;
     const measured = config.cpu === "measured";
     const slots = config.cores;
-    const share = Math.floor(Math.round(config.memoryMB * 1024 * 1024) / slots);
-    this.memoryShare = share;
+
     // one executor per node: executor e on node e, with a thread per slot
     this.placement = cluster.nodes.map((n) => n.id);
     this.threads = this.placement.map((n) => Array.from({ length: slots }, () => cluster.thread(n)));
     this.executors = this.placement.map((n, e) => {
       const node = cluster.node(n);
-      return new Executor(e, stages, slots, share, config.batchRows, {
+      // one executor per node: its share is all of the node's memory
+      return new Executor(e, stages, slots, node.memory.capacity, config.batchRows, {
         begin: (slot, start) => new SimTaskClock(this.threadOf(e, slot).begin(start), measured, this.plane),
         readBlock: (holder, block) => this.readBlock(holder, block),
         fetchBroadcast: (b) => this.driver.broadcast(b),
         memory: node.memory,
+        disk: node.diskSpace,
         blocks: node.blocks,
       });
     });
+    // every executor has the same share: a cluster has at least one node
+    this.memoryShare = this.executorOf(0).memoryShare;
     this.loop = new EventLoop(cluster, {
       deliver: (event, at) => {
         this.handling = { event, at, extra: [] };

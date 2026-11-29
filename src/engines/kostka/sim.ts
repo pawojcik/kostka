@@ -130,7 +130,8 @@ export class SimExecution implements Execution {
     };
     this.workers = this.placement.map((n, w) => {
       const node = cluster.node(n);
-      return new WorkerNode(w, plan, ports, { memory: node.memory, blocks: node.blocks });
+      // one worker per node: its share is all of the node's memory
+      return new WorkerNode(w, plan, ports, { memory: node.memory, disk: node.diskSpace, blocks: node.blocks }, node.memory.capacity);
     });
     this.loop = new EventLoop(cluster, {
       deliver: (event, at) => {

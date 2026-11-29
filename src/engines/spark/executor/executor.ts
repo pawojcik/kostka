@@ -24,6 +24,7 @@ import type { StagePlan } from "../physical/stages.ts";
 import { FetchFailedError, type Command, type ExecutorEvent, type MapStatus, type TaskMetrics } from "../protocol.ts";
 import { BlockManager, type ShuffleFile } from "./block-manager.ts";
 import type { ExecutorPorts, RowBlock, TaskClock } from "./ports.ts";
+import { ExecutorMemory } from "./memory.ts";
 import { TaskMemory } from "./task-memory.ts";
 
 export type LaunchTask = Extract<Command, { type: "LaunchTask" }>;
@@ -42,7 +43,9 @@ export class Executor {
   readonly plan: StagePlan;
   readonly slots: (SlotTask | null)[];
   readonly blocks = new BlockManager();
-  /** The bytes a task may hold: memoryMB / cores. */
+  /** What it holds in memory and on disk, within its share of the node's memory. */
+  readonly memory: ExecutorMemory;
+  /** The bytes a task may hold: the executor's memory divided by its slots. */
   readonly memoryShare: number;
   /** Tasks that failed here, for the workbench. */
   private failedTasks = 0;
@@ -53,11 +56,13 @@ export class Executor {
   private readonly ports: ExecutorPorts;
   private readonly batchRows: number;
 
-  constructor(id: number, plan: StagePlan, slots: number, memoryShare: number, batchRows: number, ports: ExecutorPorts) {
+  /** `memory`: the bytes of the node's memory it may hold. */
+  constructor(id: number, plan: StagePlan, slots: number, memory: number, batchRows: number, ports: ExecutorPorts) {
     this.id = id;
     this.plan = plan;
     this.slots = Array.from({ length: slots }, () => null);
-    this.memoryShare = memoryShare;
+    this.memory = new ExecutorMemory(`executor ${id}`, memory, ports.memory, ports.disk);
+    this.memoryShare = Math.floor(memory / slots);
     this.batchRows = batchRows;
     this.ports = ports;
   }
@@ -80,7 +85,7 @@ export class Executor {
         return;
       }
       case "RemoveBroadcast": {
-        for (const v of this.blocks.removeBroadcast(cmd.broadcast)) this.ports.memory.release(v.holdKey);
+        for (const v of this.blocks.removeBroadcast(cmd.broadcast)) this.memory.release(v.holdKey);
         return;
       }
       default: {
@@ -91,7 +96,7 @@ export class Executor {
   }
 
   private dropFile(f: ShuffleFile): void {
-    this.ports.memory.release(f.holdKey);
+    this.memory.release(f.holdKey);
     this.ports.blocks.drop(f.block);
   }
 
@@ -145,6 +150,7 @@ export class Executor {
       executor: this.id,
       slots: this.slots.map((t) => (t ? { tid: t.cmd.tid, stage: t.cmd.stage, partition: t.cmd.partition, attempt: t.cmd.attempt, stage_attempt: t.cmd.stageAttempt } : null)),
       memory_share: this.memoryShare,
+      memory: this.memory.state(),
       failed_tasks: this.failedTasks,
       ...(this.gone ? { shuffle_files: [], broadcasts: [] } : this.blocks.state()),
     };
@@ -189,7 +195,7 @@ class TaskRun implements TaskContext {
     this.memoryShare = ex.memoryShare;
     const c = task.cmd;
     this.label = `S${c.stage} task ${c.partition}.${c.attempt}`;
-    this.memory = new TaskMemory(ex.memoryShare, ports.memory, this, `task:${c.tid}`, this.label);
+    this.memory = new TaskMemory(ex.memoryShare, ex.memory, `task:${c.tid}`, this.label);
   }
 
   spillWrite(bytes: number): void {
@@ -245,7 +251,7 @@ class TaskRun implements TaskContext {
     const block = this.ports.blocks.put(rows);
     const c = this.task.cmd;
     const holdKey = `shuffle:${shuffle}:${c.partition}:${c.tid}`;
-    this.ports.memory.holdOnDisk(this, holdKey, "shuffle", `S${c.stage} shuffle ${shuffle} file`, block);
+    this.ex.memory.holdOnDisk(this, holdKey, "shuffle", `S${c.stage} shuffle ${shuffle} file`, block);
     const f: ShuffleFile = { shuffle, map: c.partition, tid: c.tid, block: block.id, bytes: block.bytes, holdKey };
     this.ex.blocks.addFile(f);
     this.written.push(f);
@@ -265,7 +271,7 @@ class TaskRun implements TaskContext {
     this.clock.network(rowsBytes(rows), "in");
     const built = build(rows);
     const holdKey = `broadcast:${broadcast}:op${op.id}`;
-    this.ports.memory.hold(this, holdKey, "broadcast", `broadcast ${broadcast}`, built.bytes, null,
+    this.ex.memory.hold(holdKey, "broadcast", `broadcast ${broadcast}`, built.bytes,
       "A broadcast's hash table is held whole on every executor: give each node more memory, or lower broadcastThreshold so that this join shuffles instead.");
     this.ex.blocks.addValue({ broadcast, op: op.id, value: built.value, bytes: built.bytes, holdKey, hits: 0 });
     this.fetched.push(broadcast);
@@ -289,7 +295,7 @@ class TaskRun implements TaskContext {
     const block = this.ports.blocks.put(rows);
     const c = this.task.cmd;
     const key = `spill:${c.tid}:${this.spills.length}`;
-    this.ports.memory.holdOnDisk(this, key, "spill", `${this.label} spilled run`, block);
+    this.ex.memory.holdOnDisk(this, key, "spill", `${this.label} spilled run`, block);
     this.spills.push({ key, block });
     this.spillBytes += block.bytes;
     return { id: this.spills.length - 1, rows: rows.length, bytes: block.bytes };
@@ -317,7 +323,7 @@ class TaskRun implements TaskContext {
   close(): void {
     this.memory.close();
     for (const s of this.spills) {
-      this.ports.memory.release(s.key);
+      this.ex.memory.release(s.key);
       this.ports.blocks.drop(s.block.id);
     }
   }
@@ -327,7 +333,7 @@ class TaskRun implements TaskContext {
     this.close();
     for (const f of this.written) {
       this.ex.blocks.dropFile(f);
-      this.ports.memory.release(f.holdKey);
+      this.ex.memory.release(f.holdKey);
       this.ports.blocks.drop(f.block);
     }
     this.mapStatus = null;

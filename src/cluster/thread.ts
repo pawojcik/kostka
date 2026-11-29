@@ -1,6 +1,6 @@
 // A thread: a sequence of units of work on one node, run one at a time on the
 // thread's own clock. Infrastructure: an engine starts the threads it needs on a
-// node (kostka one per worker, Spark one per task slot) and runs its units on them.
+// node (as many as it runs units side by side there) and runs its units on them.
 //
 // A thread is not a core. Its unit asks the node for each piece of work in turn, and
 // waits only for the resource that piece needs (resource.ts):
@@ -185,7 +185,7 @@ export class Unit {
   /** Writes or reads `bytes` on the node's local disk. */
   disk(dir: "write" | "read", bytes: number): number {
     this.live();
-    this.node.bytes[dir === "write" ? "spill_written" : "spill_read"] += bytes;
+    this.node.bytes[dir === "write" ? "disk_written" : "disk_read"] += bytes;
     return this.work(this.node.disk, "disk", dir === "write" ? "spill_write" : "spill_read", ioCost(this.node.profile, "disk", bytes));
   }
 

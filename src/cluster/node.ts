@@ -10,8 +10,10 @@
 // - its local disk: spilling, and reading spilled data back.
 //
 // The network in, the network out and the disk each do one transfer at a time. A
-// node also has its memory and its local block store. It runs any number of
-// threads; their units wait for whichever resource is busy, and only for it.
+// node also has two accounts (account.ts): its memory, and the space on its disk;
+// they only reserve and free bytes, and what spills is the engine's decision. And it
+// has its local block store. It runs any number of threads; their units wait for
+// whichever resource is busy, and only for it.
 //
 // Invariants: no more than `cores` pieces of CPU work run at once, and no more than
 // one transfer at once on each of the network in, the network out and the disk.
@@ -20,7 +22,7 @@ import { internal } from "../core/errors.ts";
 import { CATEGORIES, zeroTime, type Category } from "../core/time.ts";
 import type { IOProfile } from "./config.ts";
 import type { BlockStore } from "./blocks.ts";
-import type { MemoryPool, MemoryState } from "./memory.ts";
+import { Account, type AccountFrame } from "./account.ts";
 import { Resource } from "./resource.ts";
 import { Thread } from "./thread.ts";
 
@@ -28,7 +30,7 @@ export { CATEGORIES, type Category };
 
 /** Bytes a node moved, by where they went. A table read counts as both
  * storage_read and network_in: it comes over the network. */
-export const BYTE_COUNTERS = ["storage_read", "network_in", "network_out", "spill_written", "spill_read"] as const;
+export const BYTE_COUNTERS = ["storage_read", "network_in", "network_out", "disk_written", "disk_read"] as const;
 export type ByteCounter = (typeof BYTE_COUNTERS)[number];
 
 /** Simulated ns by category, in ms. */
@@ -52,9 +54,9 @@ export interface NodeFrame {
   readonly runs: number;
   readonly time_ms: Readonly<Record<Category, number>>;
   readonly bytes: Readonly<Record<ByteCounter, number>>;
-  readonly memory: MemoryState["memory"];
-  readonly disk: MemoryState["disk"];
-  readonly spills: number;
+  readonly memory: AccountFrame;
+  /** The space on its disk. */
+  readonly disk: AccountFrame;
 }
 
 export class Node {
@@ -63,22 +65,28 @@ export class Node {
   readonly cores: Resource;
   readonly networkIn = new Resource(1);
   readonly networkOut = new Resource(1);
+  /** The disk's IO: one transfer at a time. */
   readonly disk = new Resource(1);
-  readonly memory: MemoryPool;
+  /** The node's memory, as an account of bytes. */
+  readonly memory: Account;
+  /** The space on the node's disk, as an account of bytes. */
+  readonly diskSpace: Account;
   readonly blocks: BlockStore;
   /** False once the node is gone (stopped), with everything it held. */
   up = true;
   runs = 0;
   readonly time: Record<Category, number> = zeroTime();
-  readonly bytes: Record<ByteCounter, number> = { storage_read: 0, network_in: 0, network_out: 0, spill_written: 0, spill_read: 0 };
+  readonly bytes: Record<ByteCounter, number> = { storage_read: 0, network_in: 0, network_out: 0, disk_written: 0, disk_read: 0 };
   private readonly started: Thread[] = [];
 
-  constructor(id: number, cores: number, profile: IOProfile, memory: MemoryPool, blocks: BlockStore) {
+  /** `capacity`: the bytes of its memory and of its disk. */
+  constructor(id: number, cores: number, profile: IOProfile, capacity: { readonly memory: number; readonly disk: number }, blocks: BlockStore) {
     if (!Number.isInteger(cores) || cores < 1) throw internal(`a node needs at least one core, got ${cores}`);
     this.id = id;
     this.profile = profile;
     this.cores = new Resource(cores);
-    this.memory = memory;
+    this.memory = new Account(id, "memory", capacity.memory);
+    this.diskSpace = new Account(id, "disk", capacity.disk);
     this.blocks = blocks;
   }
 
@@ -119,14 +127,13 @@ export class Node {
   }
 
   frame(): NodeFrame {
-    const m = this.memory.state();
     return {
       node: this.id, status: this.up ? "up" : "gone", cores: this.cores.capacity,
       threads: this.started.map((t) => ({ clock_ms: t.clock / 1e6 })), clock_ms: this.clock / 1e6,
       busy_ms: this.busy / 1e6, runs: this.runs,
       time_ms: msOf(this.time),
-      bytes: { ...this.bytes, spill_written: this.memory.bytesSpilled },
-      memory: m.memory, disk: m.disk, spills: m.spills,
+      bytes: { ...this.bytes },
+      memory: this.memory.frame(), disk: this.diskSpace.frame(),
     };
   }
 }

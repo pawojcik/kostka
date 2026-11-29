@@ -7,11 +7,10 @@ import { describe, test } from "node:test";
 import { IO_PROFILES, ioCost, tableReadCost, type IOProfile } from "../../src/cluster/config.ts";
 import { Node } from "../../src/cluster/node.ts";
 import type { Segment } from "../../src/cluster/thread.ts";
-import { MemoryPool } from "../../src/cluster/memory.ts";
 import { BlockStore } from "../../src/cluster/blocks.ts";
 
 const cloud = IO_PROFILES.cloud!;
-const node = (cores: number, profile: IOProfile = cloud, id = 0) => new Node(id, cores, profile, new MemoryPool(`N${id}`, 1 << 20), new BlockStore(id));
+const node = (cores: number, profile: IOProfile = cloud, id = 0) => new Node(id, cores, profile, { memory: 1 << 20, disk: Infinity }, new BlockStore(id));
 const MB = 1024 * 1024;
 const kinds = (segments: readonly Segment[]) => segments.map(([k]) => k);
 
@@ -124,7 +123,7 @@ describe("a node's network and disk", () => {
     b.disk("read", MB);
     a.end(true);
     assert.deepEqual(b.end(true).segments, [["wait:disk", 0, disk], ["spill_read", disk, 2 * disk]]);
-    assert.equal(n.bytes.spill_read, 2 * MB);
+    assert.equal(n.bytes.disk_read, 2 * MB);
   });
 });
 

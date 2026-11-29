@@ -241,7 +241,7 @@ describe("execution: a coordinator and workers", () => {
     const roomy = await run(joinSql, { cluster: { nodes: 2 }, planner: { joinStrategy: "shuffle" } });
     assert.ok(roomy.state.nodes.every((w: any) => w.memory.used === 0 && w.disk.used === 0), "everything released");
     const short = await run(joinSql, { cluster: { nodes: 2, memoryMB: 0.03, batchRows: 64 }, planner: { joinStrategy: "shuffle", shufflePartitions: 8 } });
-    assert.ok(short.state.nodes.some((w: any) => w.spills > 0), "spilled");
+    assert.ok(short.state.workers.some((w: any) => w.memory.spills > 0), "spilled");
     assert.deepEqual([...short.rows].sort(), [...roomy.rows].sort());
     await assert.rejects(run(joinSql, { cluster: { nodes: 2, memoryMB: 0.01, batchRows: 64 }, planner: { joinStrategy: "shuffle", shufflePartitions: 8 } }), OutOfMemoryError);
   });

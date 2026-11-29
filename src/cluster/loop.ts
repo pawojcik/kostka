@@ -5,7 +5,7 @@
 // - Transport: events (from a node's unit, or from the infrastructure) go through a
 //   queue ordered by simulated time; the engine's scheduler gets them in the order
 //   they happened. Commands reach their node at once (the engine delivers them).
-// - Executor: each thread of each node runs one unit at a time (cluster/thread.ts). A
+// - Running units: each thread of each node runs one unit at a time (cluster/thread.ts). A
 //   unit can start at the later of its thread's clock and the time it arrived. The
 //   loop always does the earliest thing that can happen: delivering an event or
 //   starting a unit, an event first on a tie, and on a tie between units the first
@@ -30,7 +30,7 @@ export interface LoggedMessage {
   /** "lost": an event a node sent that was never delivered (it was gone). */
   readonly dir: "command" | "event" | "lost";
   readonly type: string;
-  /** "coordinator", "simulation" or a worker ("W0"), in the engine's words. */
+  /** Who sent it ("simulation", or a name in the engine's words). */
   readonly from: string;
   readonly to: string;
   readonly ms: number;
@@ -47,7 +47,7 @@ export interface Step {
   readonly text: string;
   /** The node it happened on, or null for the scheduler. */
   readonly node: number | null;
-  /** What it is about, in the engine's terms: { pipeline: 2, split: 14 }. */
+  /** What it is about, as numbers named in the engine's terms. */
   readonly refs: Readonly<Record<string, number>>;
   readonly messages: readonly LoggedMessage[];
 }
@@ -160,7 +160,7 @@ export class EventLoop<E, R extends Runnable> {
 }
 
 /** A node right after a step: the machine's frame, and the engine's own view of what
- * runs on it (`E`: kostka's workers on the node, Spark's executors). */
+ * runs on it (`E`, whatever the engine keeps of its runners on the node). */
 export interface NodeSnapshot<E> {
   readonly node: NodeFrame;
   readonly engine: E;

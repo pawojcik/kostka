@@ -14,9 +14,10 @@
 // tables). It runs one split at a time, the one that arrived first. Time, IO cost and
 // how a split is timed are infrastructure: its context comes from the WorkerPorts.
 //
-// The worker lives on a node, whose memory and block store it uses (NodeResources).
-// The node's memory decides what spills; the worker says what it holds, and keeps
-// the rows of its pieces as the node's blocks.
+// The worker lives on a node, whose accounts and block store it uses (NodeResources).
+// Its memory manager (memory.ts) decides what spills, within its share of the node's
+// memory; the worker says what it holds, and keeps the rows of its pieces as the
+// node's blocks.
 
 import type { Row, Value } from "../../../core/types.ts";
 import type { OutputBuffer, PieceRef } from "../physical/buffer.ts";
@@ -27,6 +28,7 @@ import { summarize, type FilterKeys } from "../physical/operators/runtime-filter
 import type { PhysicalPlan, Pipeline } from "../physical/pipeline.ts";
 import { PieceLostError, type Assigned, type Command, type OpReport, type UnitReport, type WorkerEvent } from "../protocol.ts";
 import { LocalBuffers, holdKeyOf, type LocalPiece } from "./buffers.ts";
+import { WorkerMemory, type NodeAccount, type SpillSink, type WorkerMemoryState } from "./memory.ts";
 
 /** The rows of a piece, kept on the worker's node. */
 export interface PieceBlock {
@@ -34,26 +36,8 @@ export interface PieceBlock {
   readonly node: number;
   readonly rows: readonly Row[];
   readonly bytes: number;
-  /** Set by the node's memory when it moves the block to disk. */
+  /** Set by the worker's memory manager when it moves the block to disk. */
   spilled: boolean;
-}
-
-/** The unit running when memory is reserved: it pays for what is spilled. (The
- * worker's own port; the cluster's memory has one of the same shape, which the
- * node's memory is written against.) */
-export interface SpillSink {
-  /** `bytes` were written to the local disk to make room (or a block went there). */
-  spillWrite(bytes: number): void;
-}
-
-/** The node's memory, as a worker uses it. */
-export interface NodeMemory {
-  /** Reserves memory for a block (which can spill) or for state (no block), spilling
-   * blocks to make room; throws OutOfMemoryError, ending with `advice`, if state does
-   * not fit. */
-  hold(sink: SpillSink, key: string, kind: HoldKind, label: string, bytes: number, block: PieceBlock | null, advice: string): void;
-  grow(sink: SpillSink, key: string, bytes: number): void;
-  release(key: string): void;
 }
 
 /** The node's block store, as a worker uses it. */
@@ -62,9 +46,11 @@ export interface NodeBlocks {
   drop(id: number): void;
 }
 
-/** What a worker uses of the node it is on. */
+/** What a worker uses of the node it is on: its memory and disk space, and its
+ * blocks. */
 export interface NodeResources {
-  readonly memory: NodeMemory;
+  readonly memory: NodeAccount;
+  readonly disk: NodeAccount;
   readonly blocks: NodeBlocks;
 }
 
@@ -140,6 +126,8 @@ export class WorkerNode {
   readonly id: number;
   readonly plan: PhysicalPlan;
   readonly node: NodeResources;
+  /** What it holds in memory and on disk, within its share of the node's memory. */
+  readonly memory: WorkerMemory;
   readonly buffers: LocalBuffers;
   /** Pipeline -> its queued splits, in the order they arrived. */
   readonly queues = new Map<number, Work[]>();
@@ -152,10 +140,12 @@ export class WorkerNode {
   readonly outbox: { at: number; event: WorkerEvent }[] = [];
   private readonly ports: WorkerPorts;
 
-  constructor(id: number, plan: PhysicalPlan, ports: WorkerPorts, node: NodeResources) {
+  /** `memoryShare`: the bytes of the node's memory it may hold. */
+  constructor(id: number, plan: PhysicalPlan, ports: WorkerPorts, node: NodeResources, memoryShare: number) {
     this.id = id;
     this.plan = plan;
     this.node = node;
+    this.memory = new WorkerMemory(`W${id}`, memoryShare, node.memory, node.disk);
     this.buffers = new LocalBuffers(id);
     this.ports = ports;
   }
@@ -183,12 +173,12 @@ export class WorkerNode {
       }
       case "ReleaseBuffer": {
         for (const piece of this.buffers.release(cmd.buffer)) {
-          this.node.memory.release(holdKeyOf(piece.ref));
+          this.memory.release(holdKeyOf(piece.ref));
           this.node.blocks.drop(piece.block.id);
         }
         for (const [k, c] of this.cache) {
           if (c.buffer !== cmd.buffer) continue;
-          this.node.memory.release(c.holdKey);
+          this.memory.release(c.holdKey);
           this.cache.delete(k);
         }
         return;
@@ -277,11 +267,11 @@ export class WorkerNode {
     return { start: r.start, end: r.end, time: r.time, segments: r.segments, ops, tables };
   }
 
-  /** What the worker holds, for the workbench: queues, cache and pieces. */
-  state(): { worker: number; queued: { pipeline: number; splits: { id: number; attempt: number }[] }[]; cache: { key: string; buffer: number; hits: number }[]; pieces: ReturnType<LocalBuffers["counts"]> } {
-    if (this.gone) return { worker: this.id, queued: [], cache: [], pieces: this.buffers.counts() };
+  /** What the worker holds, for the workbench: queues, cache, pieces and memory. */
+  state(): { worker: number; queued: { pipeline: number; splits: { id: number; attempt: number }[] }[]; cache: { key: string; buffer: number; hits: number }[]; pieces: ReturnType<LocalBuffers["counts"]>; memory: WorkerMemoryState } {
+    if (this.gone) return { worker: this.id, queued: [], cache: [], pieces: this.buffers.counts(), memory: this.memory.state() };
     return {
-      worker: this.id,
+      worker: this.id, memory: this.memory.state(),
       queued: [...this.queues].filter(([, q]) => q.length).map(([pipeline, q]) => ({ pipeline, splits: q.map((w) => ({ id: w.assigned.split.id, attempt: w.assigned.attempt })) })),
       cache: [...this.cache.values()].map((c) => ({ key: c.key, buffer: c.buffer, hits: c.hits })),
       pieces: this.buffers.counts(),
@@ -311,7 +301,7 @@ class SplitRun {
       store(buffer, partition, rows, run) {
         const piece = w.buffers.add(buffer.index, partition, a.split.id, w.node.blocks.put(rows));
         u.written.push(piece);
-        w.node.memory.hold(run, holdKeyOf(piece.ref), "output", `P${buffer.producer} output ${buffer.name}`, piece.ref.bytes, piece.block, advice());
+        w.memory.hold(run, holdKeyOf(piece.ref), "output", `P${buffer.producer} output ${buffer.name}`, piece.ref.bytes, piece.block, advice());
         return piece.ref;
       },
       send(rows) {
@@ -342,14 +332,14 @@ class SplitRun {
         u.tables.push(text);
       },
       hold(run, key, kind, label, bytes, hint) {
-        w.node.memory.hold(run, key, kind, label, bytes, null, advice(hint));
+        w.memory.hold(run, key, kind, label, bytes, null, advice(hint));
         u.holds.add(key);
       },
       grow(run, key, bytes) {
-        w.node.memory.grow(run, key, bytes);
+        w.memory.grow(run, key, bytes);
       },
       release(key) {
-        w.node.memory.release(key);
+        w.memory.release(key);
         u.holds.delete(key);
       },
     };
@@ -357,7 +347,7 @@ class SplitRun {
 
   /** The split is done: what it still holds (a sink stopped early) is freed. */
   close(): void {
-    for (const k of this.holds) this.w.node.memory.release(k);
+    for (const k of this.holds) this.w.memory.release(k);
     this.holds.clear();
   }
 
@@ -365,7 +355,7 @@ class SplitRun {
   abort(): void {
     this.close();
     for (const piece of this.written) {
-      this.w.node.memory.release(holdKeyOf(piece.ref));
+      this.w.memory.release(holdKeyOf(piece.ref));
       this.w.node.blocks.drop(piece.block.id);
     }
     this.w.buffers.drop(this.written);

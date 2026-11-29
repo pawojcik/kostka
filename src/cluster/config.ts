@@ -7,7 +7,7 @@
 //   performance.now()) or, with cpu: "model", computed from the cost model (core/cost.ts),
 //   which makes every run take the same simulated time.
 // - IO time is computed from bytes and an IOProfile: each node's local disk
-//   (spilling, shuffle files), the network (between nodes, and to the scheduler),
+//   (what engines spill or write there), the network (between nodes, and to the scheduler),
 //   and shared table storage, which scans read over the network: a table read is
 //   priced by the slower of the two.
 // - Memory and disk: each node has a capacity of each (memory.ts decides what
@@ -65,7 +65,8 @@ export interface ClusterConfig {
   readonly diskMB: number;
   readonly io: string;
   readonly batchRows: number;
-  /** A partition with more rows is cut into several splits (where allowed). */
+  /** A partition with more rows is cut into several units of work (where the engine
+   * allows it). */
   readonly splitRows: number;
   /** Where CPU time comes from: measured as the operators run, or the cost model. */
   readonly cpu: CpuMode;
@@ -108,7 +109,7 @@ export function checkCluster(c: ClusterConfig): ClusterConfig {
   if (!(c.diskMB > 0)) fail(`disk must be positive, got ${c.diskMB}`);
   if (!IO_PROFILES[c.io]) fail(`io must be one of ${Object.keys(IO_PROFILES).join(", ")}, got ${c.io}`);
   if (!Number.isInteger(c.batchRows) || c.batchRows < 1) fail(`batch rows must be a positive int, got ${c.batchRows}`);
-  if (!Number.isInteger(c.splitRows) || c.splitRows < 1) fail(`split rows must be a positive int, got ${c.splitRows}`);
+  if (!Number.isInteger(c.splitRows) || c.splitRows < 1) fail(`splitRows must be a positive int, got ${c.splitRows}`);
   if (!CPU_MODES.some((m) => m.name === c.cpu)) fail(`cpu must be one of ${CPU_MODES.map((m) => m.name).join(", ")}, got ${c.cpu}`);
   return c;
 }

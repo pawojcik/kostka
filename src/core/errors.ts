@@ -10,7 +10,7 @@
 //     ExecutionError        runtime errors: division by zero, bad casts, int overflow
 //       CommitConflictError an append or replace kept losing races with other writers
 //       OutOfMemoryError    a simulated node could not fit a hash table or groups
-//       OutOfDiskError      a simulated node's disk could not take a spilled block
+//       OutOfDiskError      a simulated node's disk could not take a block or file
 
 export class KostkaError extends Error {
   override name = "KostkaError";
@@ -63,7 +63,7 @@ export class OutOfMemoryError extends ExecutionError {
   override name = "OutOfMemoryError";
 }
 
-/** A simulated worker's local disk could not take a spilled piece. */
+/** A simulated node's disk could not take what an engine put there (a spill, a file). */
 export class OutOfDiskError extends ExecutionError {
   override name = "OutOfDiskError";
 }

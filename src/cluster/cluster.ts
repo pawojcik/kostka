@@ -4,8 +4,8 @@
 // nodes (thread.ts); it never builds a node itself.
 //
 // - Nodes: `config.nodes` machines (node.ts), numbered from 0, each with
-//   `config.cores` cores, a network interface, a local disk, its memory and disk
-//   (memory.ts), and a block store (blocks.ts).
+//   `config.cores` cores, a network interface, a local disk, the accounts of its
+//   memory and disk space (account.ts), and a block store (blocks.ts).
 // - Data plane: reads a block from the node that holds it (blocks.ts).
 // - Failures: `stop(n)` marks node n gone, with everything on it. The event loop
 //   (loop.ts) calls it, so that what the node sent and was not delivered is lost too.
@@ -16,7 +16,6 @@
 import { internal } from "../core/errors.ts";
 import { IO_PROFILES, checkCluster, type ClusterConfig, type IOProfile } from "./config.ts";
 import { BlockStore, DataPlane } from "./blocks.ts";
-import { MemoryPool } from "./memory.ts";
 import { Node } from "./node.ts";
 import type { Thread } from "./thread.ts";
 
@@ -35,7 +34,7 @@ export class Cluster {
     this.profile = profile;
     const memory = Math.round(config.memoryMB * 1024 * 1024), disk = Math.round(config.diskMB * 1024 * 1024);
     this.nodes = Array.from({ length: config.nodes }, (_, i) =>
-      new Node(i, config.cores, profile, new MemoryPool(`node ${i}`, memory, disk), new BlockStore(i)));
+      new Node(i, config.cores, profile, { memory, disk }, new BlockStore(i)));
     this.plane = new DataPlane(this.nodes);
   }
 

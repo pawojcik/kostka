@@ -104,3 +104,27 @@ test("both engines get their kernels from core", () => {
   const copies = files(join(src, "engines")).flatMap((f) => [...readFileSync(f, "utf8").matchAll(/\bclass\s+(HashTable|AggLayout|TopK|Batch|History)\b/g)].map((m) => `${relative(root, f)} declares ${m[1]}`));
   assert.deepEqual(copies, []);
 });
+
+/** The engine words the cluster must not use (nodes-as-machines, task 04): kostka's
+ * and Spark's runners and units of work. Whole words, any case. */
+const ENGINE_WORDS = /\b(workers?|executors?|slots?|coordinators?|drivers?|pipelines?|stages?|splits?)\b/gi;
+
+/** Each engine word in `text`, with its line number. */
+function engineWords(text: string): string[] {
+  return text.split("\n").flatMap((line, i) => [...line.matchAll(ENGINE_WORDS)].map((m) => `${i + 1}: ${m[0]}`));
+}
+
+test("the cluster names no engine concept: no engine word in its code, comments or messages", () => {
+  // nodes-as-machines, task 04: a node is a machine; what runs on it is the engine's.
+  // (Its imports of src/engines are refused by "the shared layers do not import an
+  // engine", above.)
+  const cluster = files(join(src, "cluster"));
+  assert.ok(cluster.length >= 7, `checked ${cluster.length} files`);
+  const bad = cluster.flatMap((f) => engineWords(readFileSync(f, "utf8")).map((w) => `${relative(root, f)}:${w}`));
+  assert.deepEqual(bad, []);
+});
+
+test("the check sees an engine word", () => {
+  assert.deepEqual(engineWords("// a thread per Worker\nconst slot = 1; // Splits\nsplitRows"), ["1: Worker", "2: slot", "2: Splits"]);
+  assert.ok(engineWords(readFileSync(join(src, "engines", "kostka", "worker", "worker.ts"), "utf8")).length > 0, "kostka's worker is full of them");
+});

@@ -1,7 +1,7 @@
 // Blocks: rows a node keeps for others to read, and the data plane that reads them.
-// Infrastructure. A block is what an engine's output becomes on a node (kostka's
-// pieces of output buffers; Spark's shuffle files): an id, its rows, their size, and
-// whether it was spilled to the node's disk (its memory decides that; memory.ts).
+// Infrastructure. A block is rows an engine keeps on a node for others to read (its
+// output, waiting for the units that read it): an id, its rows, their size, and
+// whether it is on the node's disk (the engine decides that, and sets it).
 //
 // The data plane reads a block from the node holding it, and names that node: a
 // reader on another node books the transfer on both nodes' networks. If that node

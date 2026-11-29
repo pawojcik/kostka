@@ -1,6 +1,7 @@
 // What an executor needs of the infrastructure, as interfaces the domain defines: a
-// clock for each task (where its CPU and IO go in time), the node's memory and block
-// store, reading a block another node holds, and fetching a broadcast from the driver.
+// clock for each task (where its CPU and IO go in time), the node's memory and disk
+// space (as accounts: what goes where is the executor's memory manager's decision,
+// memory.ts), its block store, reading a block another node holds, and fetching a broadcast from the driver.
 // The simulation (sim.ts) implements them on the cluster; real IO could instead.
 
 import type { Category, SegmentKind } from "../../../core/time.ts";
@@ -16,19 +17,20 @@ export interface RowBlock {
   readonly id: number;
   readonly rows: readonly Row[];
   readonly bytes: number;
-  /** Set by the node's memory when the block is on disk. */
+  /** Set by the executor's memory manager when it writes the block to disk. */
   spilled: boolean;
 }
 
-/** The node's memory and disk, as an executor uses them. */
-export interface NodeMemory {
-  /** Reserves memory for state; throws OutOfMemoryError (ending in `advice`) if the
-   * node cannot fit it. */
-  hold(sink: SpillSink, key: string, kind: string, label: string, bytes: number, block: RowBlock | null, advice: string): void;
-  grow(sink: SpillSink, key: string, bytes: number): void;
-  /** Puts a block straight on the node's disk; throws OutOfDiskError if it is full. */
-  holdOnDisk(sink: SpillSink, key: string, kind: string, label: string, block: RowBlock): void;
-  release(key: string): void;
+/** One of the node's accounts (its memory, or its disk space), as an executor uses it. */
+export interface NodeAccount {
+  /** The node it belongs to, for errors. */
+  readonly node: number;
+  /** The bytes that can still be reserved. */
+  readonly free: number;
+  /** Reserves `bytes` for `what`; throws OutOfMemoryError or OutOfDiskError (ending
+   * in `advice`) if they don't fit. */
+  reserve(bytes: number, what: string, advice: string): void;
+  release(bytes: number): void;
 }
 
 export interface NodeBlocks {
@@ -72,6 +74,9 @@ export interface ExecutorPorts {
   readBlock(node: number, block: number): BlockRead;
   /** A broadcast's rows, from the driver. */
   fetchBroadcast(broadcast: number): readonly Row[];
-  readonly memory: NodeMemory;
+  /** The node's memory. */
+  readonly memory: NodeAccount;
+  /** The space on the node's disk. */
+  readonly disk: NodeAccount;
   readonly blocks: NodeBlocks;
 }

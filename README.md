@@ -55,9 +55,9 @@ src/
     optimizer/  rules, cardinality estimates
   cluster/      the simulated cluster every engine runs on (infrastructure): settings
                 and IO profiles, the Cluster that builds the machines, nodes
-                (cores, network, disk) and the threads that run on them, memory
-                and disk space, blocks and the data plane, the event loop and its
-                history
+                (cores, network, disk) and the threads that run on them, the
+                accounts of memory and disk space, blocks and the data plane, the
+                event loop and its history
   execution/    the seam: what an engine is, an Execution, the state every engine
                 shows (ExecState), and the registry of engines
   api/          Database (tables + loaders + queries) and CompiledQuery
@@ -562,12 +562,17 @@ of P1 that W0 runs.
     from the split reports; the result rows, by split.
 - **Workers** (`engines/kostka/worker/`), one per node: each has the plan, a queue
   of splits per pipeline, its pieces of every output buffer and its cache of hash
-  tables. A piece's rows are a block of its node, and the worker holds pieces and
-  state in its node's memory through interfaces it defines (`NodeMemory`,
-  `NodeBlocks`); the node's memory decides spilling (blocks first, oldest first;
-  state that cannot fit fails the split with `OutOfMemoryError`, and a block that
-  doesn't fit on its disk with `OutOfDiskError`). It runs one split at a time, the
+  tables. A piece's rows are a block of its node. It runs one split at a time, the
   one that arrived first, on a thread of its node.
+- **The worker's memory manager** (`worker/memory.ts`) decides what spills. The
+  worker holds its pieces and its state (hash tables, groups, sort buffers) there,
+  within its share of the node's memory (with one worker per node, all of it), on
+  the node's memory and disk accounts, through an interface it defines
+  (`NodeAccount`). When something new doesn't fit, pieces spill to the node's disk,
+  oldest first; a piece that still doesn't fit goes straight to disk; state that
+  cannot fit fails the split with `OutOfMemoryError` ("W0 (on node 0) ran out of
+  memory: … Give the workers more memory …"), and a piece that doesn't fit on the
+  disk with the disk's `OutOfDiskError`.
 
 Commands (coordinator → worker) and events (→ coordinator), `engines/kostka/protocol.ts`:
 
@@ -643,8 +648,8 @@ node, with a thread of its own, and connects the coordinator and the workers to 
   does not exist is a `RangeError` that names the nodes there are ("there is no node
   5; the cluster has nodes 0 to 1").
 - **Nodes** (`node.ts`): `nodes` simulated machines. Each has its memory and disk
-  space (`memory.ts`), its blocks (`blocks.ts`), and four **resources** that are
-  booked separately (`resource.ts`):
+  space as **accounts** (`account.ts`), its blocks (`blocks.ts`), and four
+  **resources** that are booked separately (`resource.ts`):
 
   | resource | what it is | priced by |
   |---|---|---|
@@ -655,6 +660,14 @@ node, with a thread of its own, and connects the coordinator and the workers to 
 
   The network in, the network out and the disk each do one transfer at a time; the
   interface is full duplex, so sending and receiving don't wait for each other.
+
+  **The node accounts for memory and disk; each engine decides what spills.** An
+  account (`memory`, and `diskSpace` for the disk's capacity) reserves bytes, frees
+  them, and refuses a reservation that doesn't fit with `OutOfMemoryError` or
+  `OutOfDiskError`: "node 0 ran out of disk: spilling … needs 2.0 MB, but only 512 KB
+  of its 16.0 MB are free", then the engine's advice. It decides nothing else: what
+  to keep in memory, what to move to disk and when is the memory manager's of each
+  engine (kostka's worker, Spark's executor), in that engine's domain.
 
   **A transfer between two nodes books both ends.** When a unit on node A reads a
   block that node B holds, the transfer needs A's network in and B's network out at
@@ -743,9 +756,9 @@ interface Execution {
 the machine only: status, its cores, each thread's clock, time by category, bytes,
 memory and disk), `units` (each unit on its node and thread: start, end, label,
 group, failure, segments) and `result_rows`; then the engine's own objects (kostka:
-`workers`, each with the node it is on, its queues and cache; pipelines, splits,
-buffers, filters, the log; Spark: `executors`, each with the node it is on and its
-slots; operators, joins, jobs, stages, tasks, shuffles, the log).
+`workers`, each with the node it is on, its queues, cache and what its memory
+manager holds; pipelines, splits, buffers, filters, the log; Spark: `executors`, each
+with the node it is on, its slots and what its memory manager holds; operators, joins, jobs, stages, tasks, shuffles, the log).
 `Engines` (`registry.ts`) holds the engines a Database was given, by name.
 
 kostka's `SimExecution` is its coordinator, its workers and the simulation above;
@@ -861,9 +874,16 @@ An **executor** (`executor/`, domain), one per node:
 - **block manager**: the node's shuffle files (on its disk) and the broadcasts it has
   fetched (in its memory). A broadcast is fetched from the driver once per executor and
   built into one hash table, which every task there shares.
-- **memory**: each running task may hold a fixed share, memoryMB / cores. A Sort that
-  outgrows it spills sorted runs to the local disk and merges them; a HashAggregate
-  that does not fit fails the task with OutOfMemoryError.
+- **memory**: the executor's memory manager (`executor/memory.ts`) holds its tasks'
+  state and its broadcasts within its share of the node's memory (with one executor
+  per node, all of it), and writes shuffle files and spilled runs straight to the
+  node's disk, on the node's memory and disk accounts (`NodeAccount`, an interface it
+  defines). Nothing it holds in memory can spill, so state that doesn't fit fails the
+  task with OutOfMemoryError, and a file that doesn't fit on the disk with the disk's
+  OutOfDiskError. Each running task may hold a fixed share, the executor's memory
+  divided by its slots. A Sort that outgrows it spills sorted runs to the local disk
+  and merges them; a HashAggregate that does not fit fails the task with
+  OutOfMemoryError.
 
 Commands (driver → executor) and events (→ driver), `protocol.ts`:
 
@@ -1020,8 +1040,8 @@ not available (another tab holds it, a private window) everything is in memory.
   write, spill and time; the tasks of the stage chosen with partition, attempt,
   executor, slot, status, time, spill and error) and **Executors** (in place of Workers:
   the timeline, each executor's slots, busy or free and with which task, the memory per
-  running task, what its node holds, its shuffle files and broadcasts, failed tasks, and
-  Stop).
+  running task, what its memory manager holds in memory and on disk, its shuffle files
+  and broadcasts, failed tasks, and Stop).
 
 `npm run dev` rebuilds on every change and serves `docs/` on http://127.0.0.1:8765
 (unminified, with source maps). `npm run build` bundles `src/ui/main.tsx` → `docs/app.js` and `src/ui/worker.ts` →

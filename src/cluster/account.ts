@@ -1,0 +1,80 @@
+// An account: a node's memory, or the space on its disk, as a capacity in bytes.
+// Infrastructure, shared by every engine. It reserves bytes, frees them, and refuses
+// a reservation that doesn't fit; it decides nothing else. What to keep in memory,
+// what to move to disk and when is the engine's decision (each engine has a memory
+// manager of its own, with a node's accounts underneath).
+//
+// A refused reservation is an OutOfMemoryError (the memory) or an OutOfDiskError (the
+// disk). Its message names the node, what needed the bytes, how many it needed and
+// how many were free, and ends with the advice the caller gave: the engine knows what
+// to change, the node does not.
+//
+// Invariants: 0 <= used <= capacity; peak is the highest `used` so far.
+
+import { OutOfDiskError, OutOfMemoryError, internal } from "../core/errors.ts";
+import { mb } from "../core/rows.ts";
+
+export { mb };
+
+/** Which of a node's capacities an account is. */
+export type AccountKind = "memory" | "disk";
+
+/** An account as the workbench shows it, right after a step. */
+export interface AccountFrame {
+  readonly capacity: number;
+  readonly used: number;
+  readonly peak: number;
+}
+
+export class Account {
+  /** The node it belongs to, for errors. */
+  readonly node: number;
+  readonly kind: AccountKind;
+  readonly capacity: number;
+  private usedBytes = 0;
+  private peakBytes = 0;
+
+  constructor(node: number, kind: AccountKind, capacity: number) {
+    if (!(capacity >= 0)) throw internal(`a node's ${kind} needs a capacity of 0 bytes or more, got ${capacity}`);
+    this.node = node;
+    this.kind = kind;
+    this.capacity = capacity;
+  }
+
+  get used(): number {
+    return this.usedBytes;
+  }
+
+  get peak(): number {
+    return this.peakBytes;
+  }
+
+  /** The bytes that can still be reserved. */
+  get free(): number {
+    return Math.max(0, this.capacity - this.usedBytes);
+  }
+
+  /** Reserves `bytes` for `what` ("a hash table", in the caller's words). If they
+   * don't fit, nothing is reserved and it throws OutOfMemoryError or OutOfDiskError,
+   * whose message ends with `advice`. */
+  reserve(bytes: number, what: string, advice: string): void {
+    if (!(bytes >= 0)) throw internal(`node ${this.node} was asked to reserve ${bytes} bytes of ${this.kind}`);
+    if (this.usedBytes + bytes > this.capacity) {
+      const message = `node ${this.node} ran out of ${this.kind}: ${what} needs ${mb(bytes)}, but only ${mb(this.free)} of its ${mb(this.capacity)} are free. ${advice}`;
+      throw this.kind === "memory" ? new OutOfMemoryError(message) : new OutOfDiskError(message);
+    }
+    this.usedBytes += bytes;
+    this.peakBytes = Math.max(this.peakBytes, this.usedBytes);
+  }
+
+  /** Frees `bytes` reserved before. Freeing more than is reserved is a bug in the
+   * caller: an internal error. */
+  release(bytes: number): void {
+    if (!(bytes >= 0) || bytes > this.usedBytes) throw internal(`node ${this.node} was asked to free ${bytes} bytes of ${this.kind}, but only ${this.usedBytes} are reserved`);
+    this.usedBytes -= bytes;
+  }
+
+  frame(): AccountFrame {
+    return { capacity: this.capacity, used: this.usedBytes, peak: this.peakBytes };
+  }
+}

@@ -1,10 +1,11 @@
 // The Spark-style engine's Executors tab: the timeline (a row per node, a lane per
 // task slot: each slot is a thread of the node), then a card per executor: its task
 // slots, busy (with which task) or free; the memory each running task may hold; the
-// shuffle files and broadcasts it holds, and its failed tasks (state.executors). And,
-// from the node it is on (state.nodes): what the node holds in memory and on disk
-// (shuffle files, broadcast tables, task memory, spilled runs), and a button that
-// stops the node (a failure). Then the driver's log.
+// shuffle files and broadcasts it holds, its failed tasks, and what its memory
+// manager holds in memory and on disk (shuffle files, broadcast tables, task memory,
+// spilled runs) (state.executors). And, from the node it is on (state.nodes): its
+// time, its disk, and a button that stops the node (a failure). Then the driver's
+// log.
 
 import type { Json, Query } from "../../store.ts";
 import { bytes, ms, n, pc } from "../../format.ts";
@@ -61,10 +62,10 @@ export function ExecutorsView({ q, state }: { q: Query; state: Json }) {
               </div>
               <TimeBar tm={tm} scale={Math.max(elapsed * slots, busiest)} legend={false} />
               <div class="wl">memory per running task: {bytes(state.settings.memory_share)} (memory / {slots} slot{slots === 1 ? "" : "s"})</div>
-              <div class="wl">memory {bytes(nd.memory.used)} of {bytes(nd.memory.capacity)} · peak {bytes(nd.memory.peak)}</div>
-              <Strip items={nd.memory.items} cap={nd.memory.capacity} />
-              <div class="wl">disk {bytes(nd.disk.used)} of {bytes(nd.disk.capacity)} · peak {bytes(nd.disk.peak)}</div>
-              <Strip items={nd.disk.items} cap={nd.disk.capacity} />
+              <div class="wl">memory {bytes(w.memory.memory.used)} of {bytes(w.memory.memory.share)} · peak {bytes(w.memory.memory.peak)}</div>
+              <Strip items={w.memory.memory.items} cap={w.memory.memory.share} />
+              <div class="wl">disk {bytes(w.memory.disk.used)} of the node's {bytes(nd.disk.capacity)} · peak {bytes(w.memory.disk.peak)}</div>
+              <Strip items={w.memory.disk.items} cap={nd.disk.capacity} />
               {byShuffle.size > 0 && <div class="wl">shuffle files: {[...byShuffle].map(([s, x]) => `shuffle ${s}: ${n(x.count)} (${bytes(x.bytes)})`).join(" · ")}</div>}
               {(w.broadcasts ?? []).length > 0 && <div class="wl">broadcasts: {w.broadcasts.map((b: Json) => `${b.broadcast} (${bytes(b.bytes)}, used by ${n(b.hits + 1)} task${b.hits ? "s" : ""})`).join(" · ")}</div>}
               <KV pairs={[["storage read", bytes(nd.bytes.storage_read)], ["network in / out", `${bytes(nd.bytes.network_in)} / ${bytes(nd.bytes.network_out)}`]]} />
