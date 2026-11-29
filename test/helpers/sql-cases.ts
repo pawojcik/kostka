@@ -65,9 +65,16 @@ export const CONFIGS = [
 
 /** The configurations every query runs on with the Spark-style engine (ADR 0002,
  * criterion 1): 1, 3 and 4 nodes; 1 and 2 cores; no broadcasts (-1) and every join
- * that can be broadcast (1 GB). Small batches on the larger clusters. */
-export const SPARK_CONFIGS = [1, 3, 4].flatMap((nodes) => [1, 2].flatMap((cores) => [-1, 1 << 30].map((broadcastThreshold) => ({
-  engine: "spark",
-  cluster: { nodes, cores, ...(nodes > 1 ? { batchRows: 16 } : {}) },
-  settings: { broadcastThreshold, ...(nodes === 4 ? { shufflePartitions: 5 } : {}) },
-}))));
+ * that can be broadcast (1 GB). Small batches on the larger clusters. And two
+ * placements: 2 executors of 3 slots on each of 2 nodes of 2 cores (4 executors,
+ * more slots than cores), and the defaults on 2 nodes of 4 cores (2 executors of 4
+ * slots). */
+export const SPARK_CONFIGS = [
+  ...[1, 3, 4].flatMap((nodes) => [1, 2].flatMap((cores) => [-1, 1 << 30].map((broadcastThreshold) => ({
+    engine: "spark",
+    cluster: { nodes, cores, ...(nodes > 1 ? { batchRows: 16 } : {}) },
+    settings: { broadcastThreshold, ...(nodes === 4 ? { shufflePartitions: 5 } : {}) },
+  })))),
+  ...[-1, 1 << 30].map((broadcastThreshold) => ({ engine: "spark", cluster: { nodes: 2, cores: 2, batchRows: 16 }, settings: { broadcastThreshold, executorsPerNode: 2, slotsPerExecutor: 3 } })),
+  { engine: "spark", cluster: { nodes: 2, cores: 4 }, settings: {} },
+];

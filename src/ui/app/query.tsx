@@ -91,7 +91,7 @@ function open(): void {
 function compileOptions(q: Query) {
   const o = q.options;
   const settings = o.engine === "spark"
-    ? { broadcastThreshold: o.spark.broadcastThreshold, shufflePartitions: o.spark.shufflePartitions, maxTaskFailures: o.spark.maxTaskFailures }
+    ? { broadcastThreshold: o.spark.broadcastThreshold, shufflePartitions: o.spark.shufflePartitions, maxTaskFailures: o.spark.maxTaskFailures, executorsPerNode: o.spark.executorsPerNode, slotsPerExecutor: o.spark.slotsPerExecutor }
     : { shufflePartitions: o.planner.shufflePartitions, joinStrategy: o.planner.joinStrategy, runtimeFilters: o.planner.runtimeFilters, workersPerNode: o.planner.workersPerNode };
   return { engine: o.engine, rules: o.rules, cluster: o.cluster, settings };
 }
@@ -190,15 +190,18 @@ function Controls({ q }: { q: Query }) {
   const v = viewsOf(st?.engine ?? o.engine);
   const unit = v.unitNoun;
   // What "auto" will be with the options as they are now, before they are compiled.
-  // The engines decide it: keep this the same as Spark's sparkPartitions
-  // (engines/spark/engine.ts) and kostka's planner. The workbench does not import the
-  // engines, which run in its web worker.
+  // The engines decide it: keep this the same as Spark's sparkPlacement and
+  // sparkPartitions (engines/spark/engine.ts) and kostka's planner. The workbench does
+  // not import the engines, which run in its web worker.
   const workers = o.cluster.nodes * o.planner.workersPerNode;
-  const auto = isSpark ? 2 * o.cluster.nodes * o.cluster.cores : 2 * workers;
+  const executors = o.cluster.nodes * o.spark.executorsPerNode;
+  const slotsPerExecutor = o.spark.slotsPerExecutor === "auto" ? o.cluster.cores : o.spark.slotsPerExecutor;
+  const slots = executors * slotsPerExecutor;
+  const auto = isSpark ? 2 * slots : 2 * workers;
   const parts = (isSpark ? o.spark.shufflePartitions : o.planner.shufflePartitions) === "auto" ? auto : (isSpark ? o.spark.shufflePartitions : o.planner.shufflePartitions);
   const kb = (b: number) => (b < 0 ? "off" : b >= 1 << 30 ? `${b / (1 << 30)} GB` : b >= 1 << 20 ? `${b / (1 << 20)} MB` : `${b / 1024} KB`);
   const engineSummary = isSpark
-    ? `Spark-style · broadcast ≤ ${kb(o.spark.broadcastThreshold)}, ${parts} shuffle partitions`
+    ? `Spark-style · ${executors} executor${executors === 1 ? "" : "s"} × ${slotsPerExecutor} slot${slotsPerExecutor === 1 ? "" : "s"}, broadcast ≤ ${kb(o.spark.broadcastThreshold)}, ${parts} shuffle partitions`
     : `kostka · ${workers} worker${workers === 1 ? "" : "s"}, ${o.planner.joinStrategy} joins, ${parts} partitions${o.planner.runtimeFilters ? ", runtime filters" : ""}`;
   const size = (mb: number) => (mb < 1 ? `${mb * 1024} KB` : mb >= 1024 ? `${mb / 1024} GB` : `${mb} MB`);
   const sel = (label: string, value: string | number, options: [string | number, string][], onChange: (v: string) => void) => (
@@ -217,7 +220,7 @@ function Controls({ q }: { q: Query }) {
               {info.engines.map((e: Json) => (
                 <label class={`rule eng-pick ${o.engine === e.name ? "on" : ""}`} data-tour={`engine-${e.name}`}><input type="radio" name={`engine-${q.key}`} checked={o.engine === e.name} onChange={() => set(() => (o.engine = e.name))} /><span><b>{e.label}</b></span></label>
               ))}
-              <span class="note grow">{isSpark ? "Spark's model: the plan is cut into stages at every shuffle; each stage runs as tasks, one per partition, in the task slots of executors (one per core). A stage starts when its parents are done." : "kostka's model: the plan is cut into pipelines joined by output buffers; every worker can run a split of any pipeline, one at a time."} The choice applies when you compile.</span>
+              <span class="note grow">{isSpark ? "Spark's model: the plan is cut into stages at every shuffle; each stage runs as tasks, one per partition, in the task slots of executors (by default one executor per node, with a slot per core). A stage starts when its parents are done." : "kostka's model: the plan is cut into pipelines joined by output buffers; every worker can run a split of any pipeline, one at a time."} The choice applies when you compile.</span>
             </div>
           </section>
           <section class="ogroup" data-tour="rules">
@@ -240,10 +243,14 @@ function Controls({ q }: { q: Query }) {
             <h4>2 · Spark-style planner <span class="faint">the plan → stages and tasks</span></h4>
             <p class="note">Spark's settings. The plan, and so its stages, depends on them and on the cluster.</p>
             <div class="rules">
+              <div class="rule" data-tour="executors-per-node"><span><b>executors per node</b><span class="doc">How many executors each node runs: executor e is on node e % nodes. Each may hold the node's memory / executors per node; they share the node's cores, network and disk.</span>
+                {sel("", o.spark.executorsPerNode, [1, 2, 3, 4, 6, 8].map((m) => [m, String(m)] as [number, string]), (x) => set(() => (o.spark.executorsPerNode = Number(x))))}</span></div>
+              <div class="rule" data-tour="slots-per-executor"><span><b>slots per executor</b><span class="doc">How many tasks each executor runs at once (spark.executor.cores). Each slot is a thread of the node, not a core: with more slots than cores, tasks wait for a core for their CPU work. Each running task may hold its executor's memory / slots per executor.</span>
+                {sel("", o.spark.slotsPerExecutor, [["auto", `auto (the node's cores = ${o.cluster.cores})`], ...[1, 2, 3, 4, 6, 8, 16].map((m) => [m, String(m)] as [number, string])], (x) => set(() => (o.spark.slotsPerExecutor = x === "auto" ? "auto" : Number(x))))}</span></div>
               <div class="rule" data-tour="broadcast-threshold"><span><b>broadcast threshold</b><span class="doc">A join whose build side is estimated at most this big (rows × row width) is a BroadcastHashJoin: every executor gets the whole build side. Bigger ones are SortMergeJoins: both sides are shuffled by the join keys and sorted. Like Spark's autoBroadcastJoinThreshold (10 MB in Spark, scaled down to these small nodes).</span>
                 {sel("", o.spark.broadcastThreshold, [[-1, "off (never broadcast)"], [8 * 1024, "8 KB"], [32 * 1024, "32 KB (default)"], [128 * 1024, "128 KB"], [1 << 20, "1 MB"], [1 << 30, "1 GB (always)"]], (x) => set(() => (o.spark.broadcastThreshold = Number(x))))}</span></div>
-              <div class="rule"><span><b>shuffle partitions</b><span class="doc">The tasks of a stage that reads a shuffle (spark.sql.shuffle.partitions). Auto is 2 per core in the cluster.</span>
-                {sel("", o.spark.shufflePartitions, [["auto", `auto (nodes × cores × 2 = ${2 * o.cluster.nodes * o.cluster.cores})`], ...[1, 2, 4, 8, 16, 32].map((m) => [m, String(m)] as [number, string])], (x) => set(() => (o.spark.shufflePartitions = x === "auto" ? "auto" : Number(x))))}</span></div>
+              <div class="rule"><span><b>shuffle partitions</b><span class="doc">The tasks of a stage that reads a shuffle (spark.sql.shuffle.partitions). Auto is 2 per task slot in the cluster.</span>
+                {sel("", o.spark.shufflePartitions, [["auto", `auto (2 × ${slots} slots = ${2 * slots})`], ...[1, 2, 4, 8, 16, 32].map((m) => [m, String(m)] as [number, string])], (x) => set(() => (o.spark.shufflePartitions = x === "auto" ? "auto" : Number(x))))}</span></div>
               <div class="rule"><span><b>max task failures</b><span class="doc">How many attempts a task gets before the query fails (spark.task.maxFailures). A task lost with its node does not count.</span>
                 {sel("", o.spark.maxTaskFailures, [1, 2, 4, 8].map((m) => [m, String(m)] as [number, string]), (x) => set(() => (o.spark.maxTaskFailures = Number(x))))}</span></div>
             </div>
@@ -267,7 +274,7 @@ function Controls({ q }: { q: Query }) {
           <section class="ogroup" data-tour="cluster">
             <h4>3 · Cluster <span class="faint">the machines</span></h4>
             <p class="note">{isSpark
-              ? "One executor per node, with a task slot per core. Each running task gets memory / cores: a Sort that outgrows it spills to disk, a hash aggregate fails the task. Shuffle files go to the node's disk; a full disk fails the task."
+              ? "Each executor may hold its share of its node's memory (memory / executors per node), and each of its running tasks that share / slots per executor: a Sort that outgrows it spills to disk, a hash aggregate fails the task. Shuffle files go to the node's disk; a full disk fails the task."
               : "Each worker may hold its share of its node's memory (memory / workers per node). Output waiting for the next pipeline spills to disk when that share runs short; a full disk fails the query, and so does a hash table or aggregate that doesn't fit in the share. kostka runs one split at a time per worker, on a thread of its node: the split uses a core only for its CPU work."}</p>
             <div class="row">
               {sel("Nodes", o.cluster.nodes, info.cluster.nodes.map((w: number) => [w, String(w)]), (v) => set(() => (o.cluster.nodes = Number(v))))}

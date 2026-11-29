@@ -7,9 +7,9 @@
 //   out each group's key and results. A global aggregate (no keys) reads one
 //   partition, and over no rows still gives its one row.
 //
-// The groups must fit in the task's memory share (memoryMB / cores): a hash
-// aggregate does not spill here, so one that outgrows it fails the task with
-// OutOfMemoryError.
+// The groups must fit in the task's memory share (memoryMB / executors per node /
+// slots per executor): a hash aggregate does not spill here, so one that outgrows it
+// fails the task with OutOfMemoryError.
 
 import { AggLayout, type Group } from "../../../../core/accumulators.ts";
 import { checkColumns } from "../../../../core/batch.ts";
@@ -93,7 +93,7 @@ export class HashAggregateExec extends SparkOp {
       }
       const need = Math.round(groups.size * (perGroup + ENTRY_OVERHEAD));
       if (!ctx.reserve(this, `${this.mode} aggregate groups`, need)) {
-        throw new OutOfMemoryError(`HashAggregate (${this.mode}) needs ${mb(need)} for ${groups.size.toLocaleString("en")} groups, but a task may hold ${mb(ctx.memoryShare)} (memory per node / cores). Give each node more memory, use fewer cores, or use more shuffle partitions.`);
+        throw new OutOfMemoryError(`HashAggregate (${this.mode}) needs ${mb(need)} for ${groups.size.toLocaleString("en")} groups, but a task may hold ${mb(ctx.memoryShare)} (node memory / executors per node / slots per executor). Give each node more memory, use fewer executors per node or fewer slots per executor, or use more shuffle partitions.`);
       }
     }
     if (this.mode === "final" && !k && !groups.size) groups.set(0, { key: [], states: this.layout.init() });

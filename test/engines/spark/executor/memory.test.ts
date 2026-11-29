@@ -9,7 +9,7 @@ import { describe, test } from "node:test";
 import { OutOfDiskError, OutOfMemoryError } from "../../../../src/core/errors.ts";
 import { ExecutorMemory } from "../../../../src/engines/spark/executor/memory.ts";
 import type { NodeAccount, RowBlock, SpillSink } from "../../../../src/engines/spark/executor/ports.ts";
-import { TaskMemory } from "../../../../src/engines/spark/executor/task-memory.ts";
+import { TASK_MEMORY_ADVICE, TaskMemory } from "../../../../src/engines/spark/executor/task-memory.ts";
 
 /** An account that records what is reserved, and refuses what doesn't fit. */
 function account(capacity: number, kind: "memory" | "disk" = "memory") {
@@ -59,7 +59,7 @@ describe("the Spark-style executor's memory manager", () => {
     assert.throws(() => t.reserve(1, "groups", 30),
       (e: Error) => e instanceof OutOfMemoryError
         && e.message.startsWith("executor 0 (on node 2) ran out of memory: S1 task 0.0 groups needs")
-        && e.message.endsWith("Give each node more memory, or use fewer cores (each task gets memory / cores)."));
+        && e.message.endsWith(TASK_MEMORY_ADVICE) && /executors per node/.test(e.message) && /slots per executor/.test(e.message) && !/cores/.test(e.message));
     assert.equal(memory.used, 80, "nothing was spilled to make room: an executor's memory holds nothing that can spill");
   });
 

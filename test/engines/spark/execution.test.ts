@@ -9,6 +9,9 @@
 // - criterion 8: a sort bigger than a task's memory spills and is still right;
 // - a broadcast hash table bigger than a node's memory, and shuffle files bigger
 //   than its disk, fail the query with OutOfMemoryError and OutOfDiskError.
+// - executors per node and slots per executor (nodes-as-machines, task 06): where the
+//   executors are, their slots and the default shuffle partitions; a node stopped
+//   with 2 executors on it; each task's memory share; more slots than cores.
 import assert from "node:assert/strict";
 import { before, describe, test } from "node:test";
 import type { DatabaseSync } from "node:sqlite";
@@ -31,6 +34,14 @@ function spark(db: Database, sql: string, o: QueryOptions = {}): SparkExecution 
 }
 
 const key = (rows: readonly unknown[][]) => rows.map((r) => JSON.stringify(r)).sort().join("\n");
+
+/** The most spans that overlap in time. */
+function overlapOf(spans: readonly { start_ms: number; end_ms: number }[]): number {
+  const ev = spans.flatMap((u) => [[u.start_ms, 1], [u.end_ms, -1]] as const).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  let now = 0, most = 0;
+  for (const [, d] of ev) most = Math.max(most, (now += d));
+  return most;
+}
 type Unit = { stage: number; start_ms: number; end_ms: number; node: number; thread: number; failed: string | null; seq: number };
 
 describe("Spark-style: stages are barriers", () => {
@@ -68,13 +79,7 @@ describe("Spark-style: slots and cores", () => {
     db = await tables({ t: { columns: [["k", "int"], ["v", "float"]], rows: Array.from({ length: 4000 }, (_, i) => [i % 50, i * 0.5]) } }, 1000);
   });
 
-  /** The most units that overlap in time. */
-  const overlap = (units: readonly Unit[]) => {
-    const ev = units.flatMap((u) => [[u.start_ms, 1], [u.end_ms, -1]] as const).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-    let now = 0, most = 0;
-    for (const [, d] of ev) most = Math.max(most, (now += d));
-    return most;
-  };
+  const overlap = overlapOf;
 
   test("1 node, 2 cores: at most 2 tasks at once, one per slot; the scan stage takes at most 60% of its time with 1 core", async () => {
     const sql = "select k, count(*), sum(v) from t group by k";
@@ -204,6 +209,112 @@ describe("Spark-style: executors on nodes", () => {
   });
 });
 
+describe("Spark-style: executors per node and slots per executor", () => {
+  let db: Database;
+  let sqlite: DatabaseSync;
+  const sql = "select k, count(*), sum(v) from t join d on t.k = d.id group by k";
+  before(async () => {
+    db = await tables({
+      t: { columns: [["k", "int"], ["v", "float"]], rows: Array.from({ length: 3000 }, (_, i) => [i % 40, (i * 37) % 101]) },
+      d: { columns: [["id", "int"], ["name", "string"]], rows: Array.from({ length: 40 }, (_, i) => [i, `d-${i}`]) },
+    }, 500);
+    sqlite = await sqliteCopy(db);
+  });
+  const want = () => sqlite.prepare(sql).all().map((r) => Object.values(r as object)) as Value[][];
+  const o = (cluster: QueryOptions["cluster"], settings: Record<string, unknown> = {}): QueryOptions =>
+    ({ cluster: { cpu: "model", ...cluster }, settings: { broadcastThreshold: -1, ...settings } });
+
+  test("executorsPerNode 2 and slotsPerExecutor 3 on 2 nodes of 2 cores: 4 executors of 3 slots, on nodes 0, 1, 0, 1; 24 shuffle partitions", async () => {
+    const e = spark(db, sql, o({ nodes: 2, cores: 2 }, { executorsPerNode: 2, slotsPerExecutor: 3 }));
+    const rows = await e.run();
+    const st = e.state() as any;
+    assert.deepEqual(st.executors.map((x: any) => [x.executor, x.node, x.slots.length]), [[0, 0, 3], [1, 1, 3], [2, 0, 3], [3, 1, 3]]);
+    // each slot is a thread of its executor's node: 6 on each node
+    assert.deepEqual(st.executors.map((x: any) => x.threads), [[0, 1, 2], [0, 1, 2], [3, 4, 5], [3, 4, 5]]);
+    assert.deepEqual(st.nodes.map((n: any) => n.threads.length), [6, 6]);
+    assert.equal(st.settings.executors, 4);
+    assert.equal(st.settings.slots_per_executor, 3);
+    // "auto": 2 per slot, and there are 4 × 3 = 12 slots
+    assert.equal(e.plan.settings.shufflePartitions, 24);
+    assert.ok(e.stages.stages.some((s) => s.reads.length && s.partitions === 24), "a stage of 24 tasks reads a shuffle");
+    assert.deepEqual(new Set(st.units.map((u: any) => u.executor)), new Set([0, 1, 2, 3]), "every executor ran tasks");
+    assert.ok(st.units.every((u: any) => u.node === u.executor % 2), "a task runs on its executor's node");
+    const lane = (u: any) => st.executors[u.executor].threads[u.slot];
+    assert.ok(st.units.every((u: any) => u.thread === lane(u)), "a task runs on its slot's thread");
+    assert.equal(key(rows), key(want()), "4 executors of 3 slots: SQLite's rows");
+  });
+
+  test("the defaults on 2 nodes of 4 cores: 2 executors of 4 slots, 16 shuffle partitions", async () => {
+    const e = spark(db, sql, o({ nodes: 2, cores: 4 }));
+    const rows = await e.run();
+    const st = e.state() as any;
+    assert.deepEqual(st.executors.map((x: any) => [x.executor, x.node, x.slots.length]), [[0, 0, 4], [1, 1, 4]]);
+    assert.deepEqual([st.settings.executorsPerNode, st.settings.slotsPerExecutor, st.settings.slots_per_executor], [1, "auto", 4]);
+    assert.equal(e.plan.settings.shufflePartitions, 16);
+    assert.equal(key(rows), key(want()), "the defaults: SQLite's rows");
+  });
+
+  test("a node stopped with 2 executors on it, at any of many steps: an ExecutorLost for each, and the same rows", async () => {
+    const opts = o({ nodes: 2, cores: 1 }, { executorsPerNode: 2, slotsPerExecutor: 2 });
+    const clean = spark(db, sql, opts);
+    const rows = key(await clean.run());
+    assert.equal(rows, key(want()));
+    const steps = clean.events.length;
+    let tried = 0, resubmitted = 0;
+    for (let at = 0; at < steps; at += Math.max(1, Math.floor(steps / 24))) {
+      const e = spark(db, sql, opts);
+      for (let k = 0; k < at && !e.done; k++) await e.step();
+      if (e.done) break;
+      const n = tried % 2;
+      e.stopNode(n);
+      const lost = e.events.flatMap((x) => x.messages).filter((m) => m.type === "ExecutorLost").map((m) => m.text);
+      assert.deepEqual(lost, [`ExecutorLost: executor ${n}`, `ExecutorLost: executor ${n + 2}`], `stopped node ${n} after ${at} steps: an ExecutorLost for each of its executors`);
+      assert.equal(e.events.filter((x) => x.kind === "ExecutorLost").length, 2);
+      assert.equal(key(await e.run()), rows, `stopped node ${n} after ${at} steps`);
+      const st = e.state() as any;
+      assert.deepEqual(st.executors.map((x: any) => x.status), [0, 1, 2, 3].map((x) => (x % 2 === n ? "gone" : "up")));
+      const first = e.events.find((x) => x.kind === "ExecutorLost")!.seq;
+      assert.ok(!st.units.some((u: any) => u.node === n && u.seq > first), "nothing ran on the node once it was gone");
+      if (e.events.some((x) => x.kind === "StageResubmitted")) resubmitted++;
+      tried++;
+    }
+    assert.ok(tried >= 10, `stopped at ${tried} steps`);
+    assert.ok(resubmitted > 0, "some stop lost shuffle files a later stage needed");
+  });
+
+  test("a node of 4 MB with 2 executors of 4 slots: an executor may hold 2 MB, a task 0.5 MB; more fails, naming executors and slots", async () => {
+    const big = await tables({ t: { columns: [["id", "int"], ["v", "float"]], rows: Array.from({ length: 20000 }, (_, i) => [i, i % 7]) } }, 20000);
+    const e = spark(big, "select id, count(*) from t group by id", { cluster: { nodes: 1, cores: 2, memoryMB: 4, cpu: "model" }, settings: { executorsPerNode: 2, slotsPerExecutor: 4 } });
+    assert.deepEqual(e.executors.map((x) => x.memory.share), [2 * 1024 * 1024, 2 * 1024 * 1024], "node memory / executors on it");
+    assert.deepEqual(e.executors.map((x) => x.memoryShare), [512 * 1024, 512 * 1024], "an executor's share / its slots");
+    const st = e.state() as any;
+    assert.deepEqual([st.settings.executor_memory, st.settings.memory_share], [2 * 1024 * 1024, 512 * 1024]);
+    await assert.rejects(e.run(), (err: Error) => {
+      assert.ok(err instanceof OutOfMemoryError, `${err.name}: ${err.message}`);
+      assert.match(err.message, /a task may hold 512 KB \(node memory \/ executors per node \/ slots per executor\)/);
+      assert.match(err.message, /use fewer executors per node or fewer slots per executor/);
+      assert.doesNotMatch(err.message, /cores/);
+      return true;
+    });
+    // the same query with one executor of 4 slots: a task may hold 1 MB, and it fits
+    const one = spark(big, "select id, count(*) from t group by id", { cluster: { nodes: 1, cores: 2, memoryMB: 4, cpu: "model" }, settings: { executorsPerNode: 1, slotsPerExecutor: 4 } });
+    assert.equal(one.executors[0]!.memoryShare, 1024 * 1024);
+    assert.equal((await one.run()).length, 20000);
+  });
+
+  test("6 slots on a node of 2 cores: tasks wait for a core, at most 2 do CPU work at once, and the result is the same", async () => {
+    const e = spark(db, sql, o({ nodes: 1, cores: 2, io: "none" }, { slotsPerExecutor: 6 }));
+    const rows = await e.run();
+    const units = e.state().units as unknown as { segments: [string, number, number][]; start_ms: number; end_ms: number }[];
+    assert.ok(units.some((u) => u.segments.some(([k]) => k === "wait:cpu")), "a wait:cpu segment");
+    const cpu = units.flatMap((u) => u.segments.filter(([k]) => k === "cpu").map(([, a, b]) => ({ start_ms: a, end_ms: b })));
+    assert.ok(overlapOf(cpu) <= 2, `at most 2 tasks' CPU work at once, saw ${overlapOf(cpu)}`);
+    assert.ok(overlapOf(units) > 2, "more than 2 tasks ran at once");
+    assert.equal(key(rows), key(want()), "6 slots on 2 cores: SQLite's rows");
+    assert.equal(key(rows), key(await spark(db, sql, o({ nodes: 1, cores: 2, io: "none" })).run()));
+  });
+});
+
 describe("Spark-style: memory", () => {
   let db: Database;
   let sqlite: DatabaseSync;
@@ -212,12 +323,12 @@ describe("Spark-style: memory", () => {
     sqlite = await sqliteCopy(db);
   });
 
-  test("a hash aggregate bigger than memory / cores fails after 4 attempts of the same task", async () => {
+  test("a hash aggregate bigger than a task's memory (memory / slots) fails after 4 attempts of the same task", async () => {
     const e = spark(db, "select id, count(*) from t group by id", { cluster: { nodes: 1, cores: 2, memoryMB: 0.25, cpu: "model" } });
     await assert.rejects(e.run(), (err: Error) => {
       assert.ok(err instanceof OutOfMemoryError, `${err.name}: ${err.message}`);
       assert.match(err.message, /Task (\d+) in stage (\d+)\.0 failed 4 times; most recent failure: lost task \1\.3 in stage \2\.0 \(TID \d+\)/);
-      assert.match(err.message, /more memory, use fewer cores, or use more shuffle partitions/);
+      assert.match(err.message, /more memory, use fewer executors per node or fewer slots per executor, or use more shuffle partitions/);
       return true;
     });
     const failed = e.state().tasks as unknown as { stage: number; partition: number; attempt: number; status: string }[];

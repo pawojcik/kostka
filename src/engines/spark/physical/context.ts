@@ -49,7 +49,8 @@ export interface TaskContext {
   send(rows: readonly Row[], op: Charged): void;
 
   /** Grows the memory `op` holds in this task to `bytes`. False if that would pass the
-   * task's share (memoryMB / cores): the operator spills, or fails. */
+   * task's share (memoryMB / executors per node / slots per executor): the operator
+   * spills, or fails. */
   reserve(op: Charged, label: string, bytes: number): boolean;
   /** Frees what `op` holds. */
   free(op: Charged): void;

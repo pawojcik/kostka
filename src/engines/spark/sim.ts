@@ -3,21 +3,27 @@
 // between them; it decides nothing about the query.
 //
 // - Nodes: the cluster (cluster/cluster.ts) is built before the engine starts, and
-//   given to it. Executor i is placed on node i, with as many task slots as the node
-//   has cores.
-//   Each slot is a thread of the node (cluster/thread.ts): tasks in different slots
-//   run side by side, and wait for the node's cores, network and disk only when
-//   another task is using them. It uses the node's memory, disk and block store.
+//   given to it. Each node runs `executorsPerNode` executors, placed in turn:
+//   executor e is on node `e % nodes`. Each executor has `slotsPerExecutor` task
+//   slots (by default as many as the node has cores), and each slot is a thread of
+//   the node (cluster/thread.ts): tasks in different slots run side by side, and wait
+//   for the node's cores, network and disk only when another task is using them, so
+//   more slots than cores is allowed (their tasks wait for a core). An executor may
+//   hold `node memory / executorsPerNode` of the node's memory, and each of its
+//   running tasks that divided by its slots; the executors on a node share its disk
+//   and its block store.
 // - Transport and executor: the shared event loop (cluster/loop.ts). Commands reach
 //   their executor at once; an executor's events go through the loop's queue, so the
 //   driver handles them in the order they happened. A task runs atomically, laid out
 //   on its slot's thread by its clock (SimTaskClock).
 // - Data plane: a task reads a shuffle file (a block) from the node holding it: from
 //   another node, the transfer books that node's network out and this node's network
-//   in together (Unit.transfer). The driver's broadcasts are fetched over the network.
+//   in together (Unit.transfer); a file another executor on the same node wrote is
+//   read from the disk, with no network. The driver's broadcasts are fetched over the network.
 // - Failures: `stopNode(n)` stops node n just before the next thing happens. The
 //   events its executors sent that were not delivered yet are lost with it, their
-//   shuffle files are gone, and the driver gets ExecutorLost for each.
+//   shuffle files are gone, and the driver gets an ExecutorLost for each executor on
+//   it.
 //
 // It also keeps the history: every message, grouped into steps (a driver decision
 // with the event it handled and the commands it sent; a task an executor ran with the
@@ -36,7 +42,7 @@ import type { Node } from "../../cluster/node.ts";
 import type { Thread, Unit } from "../../cluster/thread.ts";
 import type { ExecEvent, ExecState, Execution } from "../../execution/engine.ts";
 import { DAGScheduler, MAX_STAGE_ATTEMPTS, type Decision } from "./driver/dag-scheduler.ts";
-import type { SparkSettings } from "./engine.ts";
+import type { SparkPlacement, SparkSettings } from "./engine.ts";
 import { Executor, taskFailure, type SlotTask } from "./executor/executor.ts";
 import type { BlockRead, TaskClock } from "./executor/ports.ts";
 import { partitionCount } from "./physical/plan.ts";
@@ -112,8 +118,11 @@ export interface UnitRecord {
   readonly stageAttempt: number;
   readonly partition: number;
   readonly attempt: number;
+  readonly executor: number;
   readonly node: number;
   readonly slot: number;
+  /** Its slot's thread, by its number on the node: its lane on the timeline. */
+  readonly thread: number;
   readonly start: number;
   readonly end: number;
   readonly failed: string | null;
@@ -123,8 +132,8 @@ export interface UnitRecord {
 }
 
 /** An executor as the views show it, right after a step: its slots, what it holds,
- * and the node it is on. */
-export type ExecutorFrame = ReturnType<Executor["state"]> & { readonly node: number };
+ * the node it is on, and its slots' threads on that node (`threads[s]` runs slot s). */
+export type ExecutorFrame = ReturnType<Executor["state"]> & { readonly node: number; readonly threads: readonly number[] };
 
 const sum = (xs: readonly number[]) => xs.reduce((a, b) => a + b, 0);
 
@@ -135,12 +144,16 @@ export class SparkExecution implements Execution {
   /** The machines it runs on, given to it. */
   readonly cluster: Cluster;
   readonly settings: SparkSettings;
+  /** How many executors there are, and the slots of each. */
+  readonly placement: SparkPlacement;
   readonly driver: DAGScheduler;
   readonly executors: Executor[];
-  /** Bytes a running task may hold: its node's memory divided by its executor's slots. */
+  /** Bytes a running task may hold: its executor's share divided by its slots. */
   private readonly memoryShare: number;
-  /** The node each executor is on: executor e on `placement[e]`. */
-  private readonly placement: readonly number[];
+  /** Bytes an executor may hold: its node's memory divided by the executors on it. */
+  private readonly executorMemory: number;
+  /** The node each executor is on: executor e on `nodeOfExecutor[e]`. */
+  private readonly nodeOfExecutor: readonly number[];
   /** Each executor's threads, one per slot: `threads[e][s]` runs slot s of executor e. */
   private readonly threads: readonly (readonly Thread[])[];
   readonly units: UnitRecord[] = [];
@@ -155,24 +168,28 @@ export class SparkExecution implements Execution {
   private lastError: Error | null = null;
   private thrown = false;
 
-  constructor(plan: SparkPlan, stages: StagePlan, cluster: Cluster, settings: SparkSettings, planIds: ReadonlyMap<PlanNode, number>) {
+  constructor(plan: SparkPlan, stages: StagePlan, cluster: Cluster, settings: SparkSettings, placement: SparkPlacement, planIds: ReadonlyMap<PlanNode, number>) {
     this.plan = plan;
     this.stages = stages;
     this.cluster = cluster;
     this.settings = settings;
+    this.placement = placement;
     this.planIds = planIds;
     const config = cluster.config;
     this.plane = cluster.plane;
     const measured = config.cpu === "measured";
-    const slots = config.cores;
+    const slots = placement.slotsPerExecutor;
+    if (placement.executors % config.nodes !== 0) throw internal(`${placement.executors} executors do not fill ${config.nodes} nodes evenly`);
+    const perNode = placement.executors / config.nodes;
 
-    // one executor per node: executor e on node e, with a thread per slot
-    this.placement = cluster.nodes.map((n) => n.id);
-    this.threads = this.placement.map((n) => Array.from({ length: slots }, () => cluster.thread(n)));
-    this.executors = this.placement.map((n, e) => {
+    // executor e on node e % nodes, with a thread of that node per slot
+    this.nodeOfExecutor = Array.from({ length: placement.executors }, (_, e) => e % config.nodes);
+    this.threads = this.nodeOfExecutor.map((n) => Array.from({ length: slots }, () => cluster.thread(n)));
+    // every node has the same memory, split evenly between the executors on it
+    this.executorMemory = Math.floor(cluster.node(0).memory.capacity / perNode);
+    this.executors = this.nodeOfExecutor.map((n, e) => {
       const node = cluster.node(n);
-      // one executor per node: its share is all of the node's memory
-      return new Executor(e, stages, slots, node.memory.capacity, config.batchRows, {
+      return new Executor(e, n, stages, slots, this.executorMemory, config.batchRows, {
         begin: (slot, start) => new SimTaskClock(this.threadOf(e, slot).begin(start), measured, this.plane),
         readBlock: (holder, block) => this.readBlock(holder, block),
         fetchBroadcast: (b) => this.driver.broadcast(b),
@@ -192,7 +209,7 @@ export class SparkExecution implements Execution {
       runnable: () => this.executors.flatMap((e) => e.waiting().map(({ slot, task }) => ({ thread: this.threadOf(e.id, slot), arrived: task.at, executor: e, slot, task }))),
       run: (u, start) => this.runTask(u, start),
     });
-    this.history = new History(cluster.nodes, (n) => this.executorsOn(n.id).map((e) => ({ ...e.state(), node: n.id })));
+    this.history = new History(cluster.nodes, (n) => this.executorsOn(n.id).map((e) => ({ ...e.state(), node: n.id, threads: this.threads[e.id]?.map((t) => t.id) ?? [] })));
     this.driver = new DAGScheduler(stages, { executors: this.executors.length, slots, maxTaskFailures: settings.maxTaskFailures, maxStageAttempts: MAX_STAGE_ATTEMPTS }, {
       decide: (d, now) => this.decided(d, now),
       seq: () => this.events.length,
@@ -218,14 +235,14 @@ export class SparkExecution implements Execution {
 
   /** The node executor `e` is on. */
   private nodeOf(e: number): number {
-    const n = this.placement[e];
+    const n = this.nodeOfExecutor[e];
     if (n === undefined) throw internal(`there is no executor ${e}`);
     return n;
   }
 
   /** The executors on node `n`. */
   private executorsOn(n: number): Executor[] {
-    return this.executors.filter((e) => this.placement[e.id] === n);
+    return this.executors.filter((e) => e.node === n);
   }
 
   private readBlock(node: number, block: number): BlockRead {
@@ -259,7 +276,8 @@ export class SparkExecution implements Execution {
     const out: ExecutorEvent[] = [];
     for (const { at, event } of e.outbox.splice(0)) {
       into.push(this.log(event, "event", at));
-      this.loop.send(at, e.id, event);
+      // sent from its node: lost with it if the node stops before it is delivered
+      this.loop.send(at, e.node, event);
       out.push(event);
     }
     return out;
@@ -302,7 +320,7 @@ export class SparkExecution implements Execution {
     const failed = ev.type === "TaskFailed" ? (ev.fetchFailed ? `FetchFailed: ${ev.error}` : ev.error) : null;
     this.units.push({
       id: this.units.length, tid: c.tid, stage: c.stage, stageAttempt: c.stageAttempt, partition: c.partition, attempt: c.attempt,
-      node: this.nodeOf(e.id), slot: u.slot, start: m.start, end: m.end, failed, segments: m.segments, time: m.time, seq: this.events.length,
+      executor: e.id, node: this.nodeOf(e.id), slot: u.slot, thread: this.threadOf(e.id, u.slot).id, start: m.start, end: m.end, failed, segments: m.segments, time: m.time, seq: this.events.length,
     });
     const io = (m.time.storage + m.time.network + m.time.spill_read + m.time.spill_write) / 1e6;
     const cost = `${(m.time.cpu / 1e6).toFixed(2)} ms CPU, ${io.toFixed(2)} ms IO`;
@@ -498,19 +516,20 @@ export class SparkExecution implements Execution {
     }));
     const shuffles = this.plan.shuffles.map((x) => ({
       shuffle: x.shuffle, writer: this.stages.writer.get(x.shuffle) ?? null, partitions: x.n,
-      outputs: d.tracker.at(x.shuffle, at).map((o, map) => (o ? { map, node: o.status.node, bytes: sum(o.status.bytes), state: o.state, tid: o.tid } : { map, node: null, bytes: 0, state: "missing", tid: null })),
+      outputs: d.tracker.at(x.shuffle, at).map((o, map) => (o ? { map, executor: o.status.executor, node: o.status.node, bytes: sum(o.status.bytes), state: o.state, tid: o.tid } : { map, executor: null, node: null, bytes: 0, state: "missing", tid: null })),
     }));
     const elapsed = Math.max(ev.ms, ...nodes.map((w) => w.clock_ms));
     return {
       engine: "spark", at, events: this.events.length, event: ev, done, failed, elapsed_ms: elapsed, next: done || failed ? null : this.nextAfter(at),
-      cluster: this.cluster.config, settings: { ...this.settings, shuffle_partitions: this.plan.settings.shufflePartitions, memory_share: this.memoryShare },
+      cluster: this.cluster.config,
+      settings: { ...this.settings, executors: this.placement.executors, slots_per_executor: this.placement.slotsPerExecutor, shuffle_partitions: this.plan.settings.shufflePartitions, executor_memory: this.executorMemory, memory_share: this.memoryShare },
       nodes,
       executors: frames.flatMap((f) => f.engine).sort((a, b) => a.executor - b.executor).map((x) => ({
         ...x, status: d.executors[x.executor]?.after(at) ?? "up",
         running: tasks.filter((t) => t.executor === x.executor && t.status === "running").map((t) => ({ tid: t.tid, slot: t.slot, stage: t.stage, partition: t.partition, attempt: t.attempt, ran: t.ran })),
       })),
       units: units.map((u) => ({
-        id: u.id, node: u.node, thread: u.slot, start_ms: u.start / 1e6, end_ms: u.end / 1e6, label: `stage ${u.stage}.${u.stageAttempt}, task ${u.partition}.${u.attempt}`, group: `S${u.stage}`, failed: u.failed,
+        id: u.id, executor: u.executor, node: u.node, thread: u.thread, slot: u.slot, start_ms: u.start / 1e6, end_ms: u.end / 1e6, label: `stage ${u.stage}.${u.stageAttempt}, task ${u.partition}.${u.attempt}`, group: `S${u.stage}`, failed: u.failed,
         segments: u.segments.map(([k, a, b]) => [k, a / 1e6, b / 1e6] as const), tid: u.tid, stage: u.stage, stage_attempt: u.stageAttempt, partition: u.partition, attempt: u.attempt,
         time_ms: Object.fromEntries(CATEGORIES.map((c) => [c, (u.time[c] ?? 0) / 1e6])), seq: u.seq,
       })),

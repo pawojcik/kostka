@@ -358,7 +358,7 @@ export class DAGScheduler {
     if (w) {
       if (!e.mapStatus) throw internal(`map ${taskName(e)} sent no MapStatus`);
       this.tracker.register(w.shuffle, e.partition, e.mapStatus, e.tid, this.seq);
-      what = `its MapStatus is registered: a shuffle file on node ${e.mapStatus.node}, ${e.mapStatus.bytes.reduce((a, b) => a + b, 0).toLocaleString("en")} bytes`;
+      what = `its MapStatus is registered: a shuffle file on executor ${e.mapStatus.executor} (node ${e.mapStatus.node}), ${e.mapStatus.bytes.reduce((a, b) => a + b, 0).toLocaleString("en")} bytes`;
     } else if (s.results.has(e.partition)) what = "partition already done: its rows are dropped";
     else {
       s.results.set(e.partition, e.rows ?? []);
@@ -449,7 +449,7 @@ export class DAGScheduler {
       }
       this.scheduler.makeZombie(set);
       this.scheduler.failed(e.tid, false);
-      if (ff.node !== null && this.executors[ff.node]?.now === "gone") this.tracker.lostWith(ff.node, this.seq);
+      if (ff.at !== null && this.executors[ff.at.executor]?.now === "gone") this.tracker.lostWith(ff.at.executor, this.seq);
       const parent = this.plan.writer.get(ff.shuffle);
       if (parent === undefined) throw internal(`no stage writes shuffle ${ff.shuffle}`);
       const ps = this.stage(parent);

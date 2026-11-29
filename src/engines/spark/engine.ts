@@ -1,8 +1,11 @@
 // The Spark-style engine, as the shared layers see it (execution/engine.ts): it plans
 // the optimized plan into a Spark plan (physical/planner.ts), cuts it into jobs and
-// stages (physical/stages.ts), and runs them with a driver and one executor per node
-// (sim.ts). Its settings are Spark's: when to broadcast a join, how many partitions a
-// shuffle has, and how often a task may fail.
+// stages (physical/stages.ts), and runs them with a driver and its executors, placed
+// on the cluster's nodes (sim.ts). Its settings are Spark's: when to broadcast a join,
+// how many partitions a shuffle has, how often a task may fail, and the placement:
+// `executorsPerNode` (1 to 8, default 1), how many executors each node runs, and
+// `slotsPerExecutor` (1 to 64, default "auto": the node's cores), how many tasks each
+// executor runs at once. The default shuffle partitions are 2 per slot in the cluster.
 
 import { KostkaError } from "../../core/errors.ts";
 import { planIds } from "../../sql/plan.ts";
@@ -14,17 +17,37 @@ import { SparkExecution } from "./sim.ts";
 export interface SparkSettings {
   /** Bytes: a join's build side estimated at most this big is broadcast; -1: never. */
   readonly broadcastThreshold: number;
-  /** Partitions of a hash Exchange; "auto" is 2 per core in the cluster. */
+  /** Partitions of a hash Exchange; "auto" is 2 per task slot in the cluster. */
   readonly shufflePartitions: number | "auto";
   /** Attempts of one task before the query fails. */
   readonly maxTaskFailures: number;
+  /** Executors on each node: executor e is on node e % nodes. */
+  readonly executorsPerNode: number;
+  /** Task slots of each executor; "auto" is the node's cores. */
+  readonly slotsPerExecutor: number | "auto";
 }
 
-export const SPARK_DEFAULTS: SparkSettings = { broadcastThreshold: 32 * 1024, shufflePartitions: "auto", maxTaskFailures: 4 };
+export const SPARK_DEFAULTS: SparkSettings = { broadcastThreshold: 32 * 1024, shufflePartitions: "auto", maxTaskFailures: 4, executorsPerNode: 1, slotsPerExecutor: "auto" };
 
-/** The partitions of a hash Exchange: "auto" is nodes × cores × 2. */
-export function sparkPartitions(s: Pick<SparkSettings, "shufflePartitions">, nodes: number, cores: number): number {
-  return s.shufflePartitions === "auto" ? nodes * cores * 2 : s.shufflePartitions;
+/** The most executors a node may run, and the most slots an executor may have. */
+export const MAX_EXECUTORS_PER_NODE = 8;
+export const MAX_SLOTS_PER_EXECUTOR = 64;
+
+/** Where the executors are: how many there are in the cluster, and the slots of each. */
+export interface SparkPlacement {
+  readonly executors: number;
+  readonly slotsPerExecutor: number;
+}
+
+/** The executors and slots of these settings on `nodes` nodes of `cores` cores. */
+export function sparkPlacement(s: Pick<SparkSettings, "executorsPerNode" | "slotsPerExecutor">, nodes: number, cores: number): SparkPlacement {
+  return { executors: nodes * s.executorsPerNode, slotsPerExecutor: s.slotsPerExecutor === "auto" ? cores : s.slotsPerExecutor };
+}
+
+/** The partitions of a hash Exchange: "auto" is 2 per task slot in the cluster
+ * (executors × slots per executor × 2). */
+export function sparkPartitions(s: Pick<SparkSettings, "shufflePartitions">, p: SparkPlacement): number {
+  return s.shufflePartitions === "auto" ? p.executors * p.slotsPerExecutor * 2 : s.shufflePartitions;
 }
 
 /** Checks settings given as plain values (a query's options, or the workbench). */
@@ -45,8 +68,16 @@ export function sparkSettings(given: Readonly<Record<string, unknown>>): SparkSe
         if (typeof v === "number" && Number.isInteger(v) && v >= 1) out.maxTaskFailures = v;
         else throw new KostkaError(`maxTaskFailures must be a whole number of at least 1, got ${JSON.stringify(v)}`);
         break;
+      case "executorsPerNode":
+        if (typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= MAX_EXECUTORS_PER_NODE) out.executorsPerNode = v;
+        else throw new KostkaError(`executorsPerNode must be a whole number from 1 to ${MAX_EXECUTORS_PER_NODE}, got ${JSON.stringify(v)}`);
+        break;
+      case "slotsPerExecutor":
+        if (v === "auto" || (typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= MAX_SLOTS_PER_EXECUTOR)) out.slotsPerExecutor = v;
+        else throw new KostkaError(`slotsPerExecutor must be "auto" (the node's cores) or a whole number from 1 to ${MAX_SLOTS_PER_EXECUTOR}, got ${JSON.stringify(v)}`);
+        break;
       default:
-        throw new KostkaError(`the Spark-style engine has no setting ${JSON.stringify(key)}: its settings are broadcastThreshold, shufflePartitions and maxTaskFailures`);
+        throw new KostkaError(`the Spark-style engine has no setting ${JSON.stringify(key)}: its settings are broadcastThreshold, shufflePartitions, maxTaskFailures, executorsPerNode and slotsPerExecutor`);
     }
   }
   return out;
@@ -62,7 +93,7 @@ export const SPARK_STEPS: readonly StepKindInfo[] = [
   { kind: "TaskEnd", by: "scheduler", label: "TaskEnd", bad: false, doc: "the driver handles TaskFinished (a map task's MapStatus is registered, or a result task's rows kept) or TaskFailed (the partition runs again, up to maxTaskFailures)" },
   { kind: "StageCompleted", by: "scheduler", label: "StageCompleted", bad: false, doc: "every partition of a stage has its output: waiting stages may be submitted, and shuffles and broadcasts nobody reads any more are removed" },
   { kind: "JobEnd", by: "scheduler", label: "JobEnd", bad: false, doc: "a job's result stage is done: a broadcast is made (executors fetch it from the driver), or the query's result is in" },
-  { kind: "ExecutorLost", by: "failure", label: "ExecutorLost", bad: true, doc: "a node is gone with its executor: its running tasks run again elsewhere, and its shuffle files are lost" },
+  { kind: "ExecutorLost", by: "failure", label: "ExecutorLost", bad: true, doc: "a node is gone with its executors: one ExecutorLost for each; its running tasks run again elsewhere, and its shuffle files are lost" },
   { kind: "FetchFailed", by: "failure", label: "FetchFailed", bad: true, doc: "a task could not read a shuffle file (its node is gone): its stage attempt fails, and the parent stage is resubmitted for the missing partitions" },
   { kind: "StageResubmitted", by: "scheduler", label: "StageResubmitted", bad: true, doc: "a stage runs again as a new attempt, for the partitions whose output is missing" },
   { kind: "SQLExecutionEnd", by: "scheduler", label: "SQLExecutionEnd", bad: false, doc: "the query is done" },
@@ -76,10 +107,11 @@ export const spark: Engine = {
   unitSteps: ["TaskRan"],
   start(q: EngineStart): SparkExecution {
     const settings = sparkSettings(q.settings);
+    const placement = sparkPlacement(settings, q.cluster.config.nodes, q.cluster.config.cores);
     const plan = planSpark(q.optimized, q.reader, {
       broadcastThreshold: settings.broadcastThreshold,
-      shufflePartitions: sparkPartitions(settings, q.cluster.config.nodes, q.cluster.config.cores),
+      shufflePartitions: sparkPartitions(settings, placement),
     });
-    return new SparkExecution(plan, cutStages(plan), q.cluster, settings, planIds(q.optimized));
+    return new SparkExecution(plan, cutStages(plan), q.cluster, settings, placement, planIds(q.optimized));
   },
 };

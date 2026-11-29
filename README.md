@@ -723,7 +723,7 @@ and the workers to it.
   network in (storage time, counted in the node's `network_in` bytes too).
 - **Settings** (`config.ts`): they describe only the machines. Nodes (1 to 64, the
   workbench offers 1, 2, 4 and 8), cores per node (1 to 64, default 1; kostka runs
-  one thread per node, the Spark-style engine one per core), memory per node
+  one thread per worker, the Spark-style engine one per task slot), memory per node
   (default 2 MB), disk per node (default 16 MB), an IO profile (cloud, fast, slow,
   none: bandwidth and latency of shared storage, local disk and network), batch rows
   (the size of a batch, and of the pieces a sink writes; default 4,096), split rows,
@@ -805,7 +805,7 @@ frame before.
 Most people who learn about distributed query engines meet Spark first. This engine
 runs the same optimized plan the way Spark does: a plan cut into **stages** at every
 shuffle, each stage run as **tasks**, one per partition, in the **task slots** of
-executors that use every core of their node. It shares nothing with kostka's engine
+executors placed on the nodes. It shares nothing with kostka's engine
 but the shared layers: the two never import each other. Comparing them on the same
 query and cluster shows what each design costs: stage barriers against pipelines,
 shuffle files on disk against output buffers in memory, a broadcast threshold in
@@ -845,9 +845,12 @@ Nothing is generated; the name says what Spark would do.
 
 Settings (a query's `settings`): `broadcastThreshold` (bytes, default 32768, like
 Spark's autoBroadcastJoinThreshold of 10 MB scaled to kostka's small nodes; -1: never
-broadcast), `shufflePartitions` (`"auto"`, 2 per core in the cluster: nodes × cores ×
-2, or a number), `maxTaskFailures` (default 4). The engine checks them when the query
-starts. The cluster settings are shared (`ClusterConfig`).
+broadcast), `shufflePartitions` (`"auto"`, 2 per task slot in the cluster: executors ×
+slots per executor × 2, or a number), `maxTaskFailures` (default 4), and where the
+executors are: `executorsPerNode` (1 to 8, default 1) and `slotsPerExecutor` (1 to 64,
+default `"auto"`: the node's cores), below. The engine checks them when the query
+starts, and a value out of range fails with an error that gives the range. The
+cluster settings are shared (`ClusterConfig`).
 
 ### Jobs, stages and tasks (`physical/stages.ts`)
 
@@ -873,24 +876,46 @@ The **driver** (`driver/`, domain) reads no rows but the result's and the broadc
 - **TaskScheduler**: each stage attempt is a task set. It gives tasks to free slots,
   first in first out by job and stage, each to the executor with the most free slots
   (no data locality), and runs a failed task again, up to `maxTaskFailures` attempts.
-- **MapOutputTracker**: where each map task's shuffle file is (node, block, bytes per
-  reduce partition). Reduce tasks are launched with these locations.
+- **MapOutputTracker**: where each map task's shuffle file is (the executor that
+  wrote it and that executor's node, block, bytes per reduce partition). Reduce tasks
+  are launched with these locations. When an executor is gone, the files it wrote
+  are lost.
 
-An **executor** (`executor/`, domain), one per node:
-- **task slots**: one per core (Spark's spark.task.cpus = 1). Each slot is a thread
-  of the node, so a node's tasks run side by side; a task waits for one of the
-  node's cores, its network or its disk only while another task uses it.
-- **block manager**: the node's shuffle files (on its disk) and the broadcasts it has
+**Placement.** Each node runs `executorsPerNode` executors, numbered in turn across
+the nodes: executor *e* is on node `e % nodes` (on 2 nodes with 2 per node, executors
+0 and 2 on node 0, 1 and 3 on node 1). Each executor has `slotsPerExecutor` task
+slots, by default as many as the node has cores (Spark's spark.executor.cores, with
+spark.task.cpus = 1). So 2 nodes of 2 cores with `executorsPerNode: 2` and
+`slotsPerExecutor: 3` have 4 executors of 3 slots: 12 slots, and 24 shuffle
+partitions by default. The executors on a node share its cores, network, disk and
+memory:
+
+- **memory shares**: an executor may hold the node's memory divided by the executors
+  on it (`node memory / executorsPerNode`), and each of its running tasks that share
+  divided by its slots. A node of 4 MB with 2 executors of 4 slots gives each
+  executor 2 MB and each task 0.5 MB.
+- **more slots than cores** is allowed: a task waits for a core only for its CPU work,
+  so with 6 slots on 2 cores at most 2 tasks compute at once, and the others wait for
+  a core (`wait:cpu`) or read meanwhile.
+- **a node stopped** takes every executor on it: the driver gets one `ExecutorLost`
+  for each.
+
+An **executor** (`executor/`, domain), on one node:
+- **task slots**: `slotsPerExecutor` of them. Each slot is a thread of the node, so a
+  node's tasks run side by side; a task waits for one of the node's cores, its
+  network or its disk only while another task uses it.
+- **block manager**: its shuffle files (on its node's disk) and the broadcasts it has
   fetched (in its memory). A broadcast is fetched from the driver once per executor and
   built into one hash table, which every task there shares.
 - **memory**: the executor's memory manager (`executor/memory.ts`) holds its tasks'
-  state and its broadcasts within its share of the node's memory (with one executor
-  per node, all of it), and writes shuffle files and spilled runs straight to the
+  state and its broadcasts within its share of the node's memory (`node memory /
+  executorsPerNode`), and writes shuffle files and spilled runs straight to the
   node's disk, on the node's memory and disk accounts (`NodeAccount`, an interface it
   defines). Nothing it holds in memory can spill, so state that doesn't fit fails the
   task with OutOfMemoryError, and a file that doesn't fit on the disk with the disk's
   OutOfDiskError. Each running task may hold a fixed share, the executor's memory
-  divided by its slots. A Sort that outgrows it spills sorted runs to the local disk
+  divided by its slots; the error's advice says to use fewer executors per node or
+  fewer slots per executor, or to give the nodes more memory. A Sort that outgrows it spills sorted runs to the local disk
   and merges them; a HashAggregate that does not fit fails the task with
   OutOfMemoryError.
 
@@ -902,12 +927,13 @@ Commands (driver → executor) and events (→ driver), `protocol.ts`:
 | `RemoveShuffle`, `RemoveBroadcast` | free the files or the copy: no stage left reads them |
 | `TaskFinished` | a map task's **MapStatus** (its shuffle file), or a result task's rows; metrics |
 | `TaskFailed` | an error, or **FetchFailed**: a shuffle file it read is gone |
-| `ExecutorLost` | from the infrastructure: a node is gone, with its executor, its running tasks and its shuffle files |
+| `ExecutorLost` | from the infrastructure: an executor is gone with its node, with its running tasks and its shuffle files; one for each executor on the node |
 
 ### Recovery
 
-- **A node is gone**: its running tasks run again on other executors; this does not
-  count toward `maxTaskFailures`. Its shuffle files are lost, and the driver
+- **A node is gone**, and every executor on it: their running tasks run again on
+  other executors; this does not count toward `maxTaskFailures`. Their shuffle files
+  are lost, and the driver
   unregisters them. A stage submitted later sees its parent's missing outputs and
   resubmits the parent first; a task of a stage already running fails with
   **FetchFailed**, that stage attempt fails, the parent is resubmitted
@@ -921,12 +947,14 @@ Commands (driver → executor) and events (→ driver), `protocol.ts`:
 
 ### Time and the cluster (`sim.ts`)
 
-Executor *i* is on node *i*; `sim.ts` turns the driver's commands into tasks on its
-slots' threads, and a stopped node into ExecutorLost. A task is a unit on its slot's
+`sim.ts` places the executors on the nodes, starts a thread of the node for each
+slot, turns the driver's commands into tasks on its slots' threads, and a stopped
+node into an ExecutorLost for each executor on it. A task is a unit on its slot's
 thread: CPU from the shared cost model (or measured), reading Parquet from storage,
 writing and reading shuffle files and spilled runs on the node's disk (the spill write
 and spill read segments), and fetching a shuffle file from another node, or a
-broadcast from the driver, over the network.
+broadcast from the driver, over the network. A shuffle file another executor on the
+same node wrote is read from the disk, with no network.
 
 Its kinds of step: `SQLExecutionStart`, `JobStart`, `StageSubmitted`, `TaskStart` (a
 LaunchTask), `TaskRan` (an executor ran a task: `Session.next` stops at these),
@@ -934,8 +962,10 @@ LaunchTask), `TaskRan` (an executor ran a task: `Session.next` stops at these),
 `JobEnd`, `ExecutorLost`, `FetchFailed`, `StageResubmitted`, `SQLExecutionEnd` and
 `SQLExecutionFailed`. Its state has the Spark plan's operators (with the stage each
 belongs to and the rows it gave out), the join choices, jobs, stages (attempts, tasks,
-bytes), tasks, the shuffles' map outputs, and each executor's slots, shuffle files and
-broadcasts.
+bytes), tasks (each with its executor, slot and node), the shuffles' map outputs,
+each executor's node, slots (and their threads), memory share, shuffle files and
+broadcasts, and in `settings` the placement: `executors`, `slots_per_executor`,
+`executor_memory` (an executor's share) and `memory_share` (a task's).
 
 ## API (`api/`)
 
@@ -985,8 +1015,9 @@ not available (another tab holds it, a private window) everything is in memory.
   rules turned off: refused cross joins, then the cost of reading every column),
   Spark-style: stages, shuffles and slots (the sample on the Spark-style engine:
   "revenue per city" shuffles and "orders from one city" broadcasts, a higher threshold
-  broadcasts the first too, 2 cores run tasks side by side and wait for IO, and a node
-  stopped in the last stage gives FetchFailed and a resubmitted stage), and skew (the
+  broadcasts the first too, 2 slots per executor on 1 core run tasks side by side,
+  one computing while the other reads, and a node stopped in the last stage gives
+  FetchFailed and a resubmitted stage), and skew (the
   taxi trips joined on their skewed payment type, on 4 nodes with the cost model:
   broadcast spreads the work, a shuffle join puts 94% of the trips in one partition,
   one kostka worker or one Spark task does most of the work, and why more partitions
@@ -1004,8 +1035,9 @@ not available (another tab holds it, a private window) everything is in memory.
   statistics, a generator) and a tab per query: the SQL, the options to compile
   with: the **engine** ("kostka (pipelines)" or "Spark-style (stages and tasks)"), then
   five groups (optimizer rules; the engine's own settings: for kostka, workers per
-  node, join distribution, shuffle partitions, runtime filters; for Spark, the broadcast threshold,
-  shuffle partitions and max task failures; cluster: nodes, cores per node, memory,
+  node, join distribution, shuffle partitions, runtime filters; for Spark, executors per node,
+  slots per executor, the broadcast threshold, shuffle partitions and max task
+  failures; cluster: nodes, cores per node, memory,
   disk, IO speeds; data flow: batch and split size; simulation: CPU time), Compile /
   Step / Next split (Next task) / Wave / Finish / Run, a
   history slider over every step, a banner saying what the step shown did, and
@@ -1049,9 +1081,10 @@ not available (another tab holds it, a private window) everything is in memory.
   stages with their attempt, tasks done, running and failed, input, shuffle read and
   write, spill and time; the tasks of the stage chosen with partition, attempt,
   executor, slot, status, time, spill and error) and **Executors** (in place of Workers:
-  the timeline, each executor's slots, busy or free and with which task, the memory per
-  running task, what its memory manager holds in memory and on disk, its shuffle files
-  and broadcasts, failed tasks, and Stop).
+  the timeline, each executor with its node, its slots, busy or free and with which
+  task, its memory share and the memory per running task, what its memory manager
+  holds in memory and on disk, its shuffle files and broadcasts, failed tasks, and
+  Stop, which stops its node).
 
 `npm run dev` rebuilds on every change and serves `docs/` on http://127.0.0.1:8765
 (unminified, with source maps). `npm run build` bundles `src/ui/main.tsx` → `docs/app.js` and `src/ui/worker.ts` →
@@ -1063,11 +1096,13 @@ and copies `sqlite3.wasm`, the stylesheet and `index.html`.
 `node --test`, mirroring `src/`. Query results are checked against SQLite
 (`node:sqlite`) on the same rows: hand-written queries over small tables (on kostka,
 and on the Spark-style engine with 1, 3 and 4 nodes, 1 and 2 cores, and broadcasts off
-or always), and every NYC taxi, SSB and TPC-DS example on 1, 4 and 8 workers, ignoring
+or always, 2 executors of 3 slots per node, and the defaults on 4 cores), and every NYC taxi, SSB and TPC-DS example on 1, 4 and 8 workers, ignoring
 row order unless the query sorts. The Spark-style engine's tests (`test/engines/spark/`)
 cover the planner (broadcast or shuffle, jobs, stages and task counts), the driver and
-the executor with no simulation, stages as barriers, slots and cores, recovery from a
-node stopped at 20 steps, out of memory after 4 attempts, and a sort that spills; the
+the executor with no simulation, stages as barriers, slots and cores, executors per
+node and slots per executor (placement, memory shares, a node with 2 executors
+stopped at many steps, more slots than cores), recovery from a node stopped at 20
+steps, out of memory after 4 attempts, and a sort that spills; the
 shared kernels have their own (`test/core/kernels.test.ts`).
 kostka's steps and rows are checked against a fixture
 (`test/fixtures/golden-kostka.json`), on 1 and 2 cores, recorded before the engine

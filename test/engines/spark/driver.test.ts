@@ -14,7 +14,8 @@ import { cutStages, type StagePlan } from "../../../src/engines/spark/physical/s
 import type { Command, MapStatus, TaskMetrics } from "../../../src/engines/spark/protocol.ts";
 import { tables } from "../../helpers/db.ts";
 
-const status = (node: number, n: number): MapStatus => ({ node, block: 0, bytes: Array.from({ length: n }, () => 10), offsets: Array.from({ length: n + 1 }, (_, i) => i) });
+/** A MapStatus of executor `executor`, on the node of the same number. */
+const status = (executor: number, n: number): MapStatus => ({ executor, node: executor, block: 0, bytes: Array.from({ length: n }, () => 10), offsets: Array.from({ length: n + 1 }, (_, i) => i) });
 const metrics: TaskMetrics = {
   start: 0, end: 0, time: { cpu: 0, storage: 0, network: 0, spill_write: 0, spill_read: 0 }, segments: [], inputBytes: 0, inputRows: 0, shuffleReadBytes: 0,
   shuffleReadRows: 0, shuffleWriteBytes: 0, shuffleWriteRows: 0, spillBytes: 0, peakMemory: 0, ops: [], fetched: [],
@@ -75,7 +76,7 @@ describe("TaskRecord", () => {
 });
 
 describe("MapOutputTracker", () => {
-  test("outputs: registered, lost with their node, removed; readers get null for a missing one", () => {
+  test("outputs: registered, lost with the executor that wrote them, removed; readers get null for a missing one", () => {
     const t = new MapOutputTracker([3]);
     assert.deepEqual(t.missing(0), [0, 1, 2]);
     t.register(0, 0, status(0, 2), 0, 1);
@@ -142,7 +143,7 @@ describe("DAGScheduler", () => {
     d.on({ type: "ExecutorLost", executor: 1 }, 2);
     assert.equal(d.stage(0).status.now, "waiting");
     const r0 = reduce.find((l) => l.executor === 0)!;
-    d.on({ type: "TaskFailed", executor: 0, tid: r0.tid, stage: 1, stageAttempt: 0, partition: r0.partition, attempt: 0, error: "FetchFailed: gone", name: "FetchFailed", fetchFailed: { shuffle: 0, map: 1, node: 1 }, metrics: null }, 3);
+    d.on({ type: "TaskFailed", executor: 0, tid: r0.tid, stage: 1, stageAttempt: 0, partition: r0.partition, attempt: 0, error: "FetchFailed: gone", name: "FetchFailed", fetchFailed: { shuffle: 0, map: 1, at: { executor: 1, node: 1 } }, metrics: null }, 3);
     assert.ok(steps.some((s) => s.kind === "FetchFailed"));
     const re = steps.filter((s) => s.kind === "StageResubmitted");
     assert.equal(re.length, 1);
@@ -152,7 +153,7 @@ describe("DAGScheduler", () => {
     // FetchFailed: it fails too, and its stage attempt has failed already.
     const stale = launches().find((l) => l.stage === 1 && l.attempt === 1)!;
     assert.deepEqual(launches().filter((l) => l.stage === 0 && l.stageAttempt === 1).map((l) => [l.partition, l.executor]), [[1, 0]]);
-    d.on({ type: "TaskFailed", executor: 0, tid: stale.tid, stage: 1, stageAttempt: 0, partition: stale.partition, attempt: 1, error: "FetchFailed: gone", name: "FetchFailed", fetchFailed: { shuffle: 0, map: 1, node: 1 }, metrics: null }, 3);
+    d.on({ type: "TaskFailed", executor: 0, tid: stale.tid, stage: 1, stageAttempt: 0, partition: stale.partition, attempt: 1, error: "FetchFailed: gone", name: "FetchFailed", fetchFailed: { shuffle: 0, map: 1, at: { executor: 1, node: 1 } }, metrics: null }, 3);
     assert.match(steps.at(-2)!.text, /has failed already/);
     const again = launches().filter((l) => l.stage === 0 && l.stageAttempt === 1);
     assert.deepEqual(again.map((l) => [l.partition, l.executor]), [[1, 0], [3, 0]]);
@@ -195,7 +196,7 @@ describe("DAGScheduler", () => {
       gone.add(holder.executor);
       d.on({ type: "ExecutorLost", executor: holder.executor }, 2);
       ended.add(reduce.tid);
-      d.on({ type: "TaskFailed", executor: reduce.executor, tid: reduce.tid, stage: 1, stageAttempt: round, partition: reduce.partition, attempt: reduce.attempt, error: "FetchFailed: gone", name: "FetchFailed", fetchFailed: { shuffle: 0, map: holder.partition, node: holder.executor }, metrics: null }, 3);
+      d.on({ type: "TaskFailed", executor: reduce.executor, tid: reduce.tid, stage: 1, stageAttempt: round, partition: reduce.partition, attempt: reduce.attempt, error: "FetchFailed: gone", name: "FetchFailed", fetchFailed: { shuffle: 0, map: holder.partition, at: { executor: holder.executor, node: holder.executor } }, metrics: null }, 3);
     }
     assert.equal(steps.filter((s) => s.kind === "StageResubmitted" && s.refs.stage === 0).length, 1, "stage 0 ran as attempt 1 once");
     assert.equal(steps.at(-1)!.kind, "SQLExecutionFailed");

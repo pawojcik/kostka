@@ -1,9 +1,10 @@
 // The MapOutputTracker: where each map task's shuffle file is. For every shuffle it
 // keeps one entry per map partition: the MapStatus a finished map task reported (its
-// node, block and bytes per reduce partition), or nothing yet. Reduce tasks are
-// launched with these locations. When a node is gone its entries are lost, and when
-// no stage reads a shuffle any more its entries are removed; either way the map
-// partition is missing again, and its stage must run it again before a reader can.
+// executor and node, block and bytes per reduce partition), or nothing yet. Reduce
+// tasks are launched with these locations. When an executor is gone its entries are
+// lost (a node gone loses each of its executors), and when no stage reads a shuffle
+// any more its entries are removed; either way the map partition is missing again,
+// and its stage must run it again before a reader can.
 //
 // Each change remembers the step it happened at, for the workbench.
 
@@ -50,12 +51,13 @@ export class MapOutputTracker {
     return this.missing(shuffle).length === 0;
   }
 
-  /** Every output on `node` is lost; returns the (shuffle, map) pairs that were. */
-  lostWith(node: number, seq: number): { shuffle: number; map: number }[] {
+  /** Every output executor `executor` wrote is lost; returns the (shuffle, map) pairs
+   * that were. */
+  lostWith(executor: number, seq: number): { shuffle: number; map: number }[] {
     const lost: { shuffle: number; map: number }[] = [];
     this.outputs.forEach((list, shuffle) => list.forEach((h, map) => {
       const o = h.now;
-      if (o && o.state === "available" && o.status.node === node) {
+      if (o && o.state === "available" && o.status.executor === executor) {
         h.set(seq, { ...o, state: "lost" });
         lost.push({ shuffle, map });
       }

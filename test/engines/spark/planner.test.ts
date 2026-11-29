@@ -8,6 +8,8 @@
 //   rejects one that is not;
 // - criterion 3: one stage per Exchange plus one result stage per job, one job per
 //   BroadcastExchange plus one, and each stage's task count (SSB Q2.1, TPC-DS q65).
+// - the settings are checked: executorsPerNode 1 to 8, slotsPerExecutor 1 to 64 or
+//   "auto" (task 06 of nodes-as-machines, criterion 5).
 import assert from "node:assert/strict";
 import { before, describe, test } from "node:test";
 import { openDatabase } from "../../../src/node.ts";
@@ -22,6 +24,7 @@ import { FileScan } from "../../../src/engines/spark/physical/operators/scan.ts"
 import { SparkPlan } from "../../../src/engines/spark/physical/planner.ts";
 import { Scan } from "../../../src/sql/plan.ts";
 import { sparkSettings } from "../../../src/engines/spark/engine.ts";
+import { KostkaError } from "../../../src/core/errors.ts";
 import { QUERIES as SSB } from "../../../src/loaders/ssb/queries.ts";
 import { QUERIES as TPCDS } from "../../../src/loaders/tpcds/queries.ts";
 import { QUERIES as SAMPLE } from "../../../src/loaders/sample/queries.ts";
@@ -74,10 +77,25 @@ describe("the Spark-style planner: broadcast or shuffle", () => {
   });
 
   test("settings are checked", async () => {
-    assert.deepEqual(sparkSettings({}), { broadcastThreshold: 32768, shufflePartitions: "auto", maxTaskFailures: 4 });
+    assert.deepEqual(sparkSettings({}), { broadcastThreshold: 32768, shufflePartitions: "auto", maxTaskFailures: 4, executorsPerNode: 1, slotsPerExecutor: "auto" });
     assert.throws(() => sparkSettings({ joinStrategy: "shuffle" }), /no setting "joinStrategy"/);
     assert.throws(() => sparkSettings({ broadcastThreshold: -2 }), /broadcastThreshold must be/);
     assert.throws(() => sparkSettings({ maxTaskFailures: 0 }), /maxTaskFailures must be/);
+  });
+
+  test("executorsPerNode is a whole number from 1 to 8, slotsPerExecutor one from 1 to 64 or \"auto\"", async () => {
+    assert.deepEqual(sparkSettings({ executorsPerNode: 8, slotsPerExecutor: 64 }), { ...sparkSettings({}), executorsPerNode: 8, slotsPerExecutor: 64 });
+    assert.equal(sparkSettings({ executorsPerNode: 1, slotsPerExecutor: "auto" }).slotsPerExecutor, "auto");
+    for (const bad of [0, 9, 1.5, -1, "2", null]) {
+      assert.throws(() => sparkSettings({ executorsPerNode: bad }), (e: Error) => e instanceof KostkaError && e.message === `executorsPerNode must be a whole number from 1 to 8, got ${JSON.stringify(bad)}`);
+    }
+    for (const bad of [0, 65, 2.5, "4", "cores", true]) {
+      assert.throws(() => sparkSettings({ slotsPerExecutor: bad }), (e: Error) => e instanceof KostkaError && e.message === `slotsPerExecutor must be "auto" (the node's cores) or a whole number from 1 to 64, got ${JSON.stringify(bad)}`);
+    }
+    // a query's settings are checked when it starts
+    const db = openDatabase();
+    await db.loadSample();
+    assert.throws(() => db.compile(REVENUE_PER_CITY, { engine: "spark", settings: { slotsPerExecutor: 100 } }).start(), /slotsPerExecutor must be "auto" \(the node's cores\) or a whole number from 1 to 64, got 100/);
   });
 });
 
@@ -174,7 +192,7 @@ describe("the Spark-style planner: jobs, stages and tasks", () => {
         assert.equal(stages.length, shuffles.length + jobs.length, "one stage per Exchange plus one result stage per job");
         assert.equal(stages.filter((s) => s.kind === "result").length, jobs.length);
         const n = cluster.nodes * cluster.cores * 2;
-        assert.equal(e.plan.settings.shufflePartitions, n, "auto: 2 per core in the cluster");
+        assert.equal(e.plan.settings.shufflePartitions, n, "auto: 2 per task slot in the cluster (by default, a slot per core)");
         for (const s of stages) {
           const reads = s.reads.map((r) => shuffles.find((x) => x.shuffle === r)!);
           if (s.scans.length) {

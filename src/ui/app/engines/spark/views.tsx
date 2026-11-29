@@ -1,5 +1,6 @@
-// The Spark-style engine's views, as the shared views see them (../views.ts): a node's
-// executor is "E1", a unit is a task colored by its stage, the trace has a row per
+// The Spark-style engine's views, as the shared views see them (../views.ts): an
+// executor is "E1", a thread is one of its slots ("executor 1 · slot 0"), a unit is a
+// task colored by its stage, the trace has a row per
 // stage, and the Plan by stage, Jobs · Stages · Tasks and Executors tabs show its own
 // objects.
 
@@ -21,15 +22,19 @@ export const taskName = (t: Json) => `task ${t.partition}.${t.attempt} in stage 
 export const SPARK_VIEWS: EngineViews = {
   schedulerNoun: "driver",
   nodeNoun: "executor",
-  nodeName: (node) => `E${node}`,
+  // a node can run several executors, so a node is named as a node
+  nodeName: (node) => `node ${node}`,
   // each task slot of an executor is a thread of its node
-  threadName: (_state, node, thread) => `executor ${node} · slot ${thread}`,
+  threadName: (state, node, thread) => {
+    const x = state.executors?.find((e: Json) => e.node === node && e.threads?.includes(thread));
+    return x ? `executor ${x.executor} · slot ${x.threads.indexOf(thread)}` : `node ${node} · thread ${thread}`;
+  },
   unitNoun: "task",
   unitColors: "colored by stage",
   unit: (u: Json, q: Query) => ({
     cls: `${pc(u.stage)} ${u.failed ? "failed" : ""} ${u.attempt > 0 || u.stage_attempt > 0 ? "again" : ""}`,
     text: `S${u.stage}`,
-    title: `${taskName(u)} on E${u.node}, slot ${u.thread}${u.failed ? `\nfailed: ${u.failed}` : ""}\n${ms(u.start_ms)} → ${ms(u.end_ms)}`,
+    title: `${taskName(u)} on E${u.executor} (node ${u.node}), slot ${u.slot}${u.failed ? `\nfailed: ${u.failed}` : ""}\n${ms(u.start_ms)} → ${ms(u.end_ms)}`,
     on: (q.sel?.kind === "task" && q.sel.id === u.tid) || (q.sel?.kind === "stage" && q.sel.id === u.stage),
     select: () => { q.sel = { kind: "stage", id: u.stage }; update(); },
   }),

@@ -1,7 +1,7 @@
 // A running task's memory: a fixed share of its executor's memory, divided by its
-// slots, so that every slot's task can hold as much at once. (Spark's unified memory manager
-// lets tasks borrow from each other; a fixed share makes "more cores, less memory per
-// task" plain.) Each operator of the task says how much it holds; `reserve` refuses a
+// slots, so that every slot's task can hold as much at once. (Spark's unified memory
+// manager lets tasks borrow from each other; a fixed share makes "more slots, less
+// memory per task" plain.) Each operator of the task says how much it holds; `reserve` refuses a
 // size that would take the task past its share, and the operator spills (a Sort) or
 // fails (a HashAggregate).
 //
@@ -10,6 +10,9 @@
 // (OutOfMemoryError) if broadcast values fill the executor's memory.
 
 import type { ExecutorMemory } from "./memory.ts";
+
+/** What to do when a task's state doesn't fit: the end of its OutOfMemoryError. */
+export const TASK_MEMORY_ADVICE = "Give each node more memory, or use fewer executors per node or fewer slots per executor (each task gets node memory / executors per node / slots per executor).";
 
 export class TaskMemory {
   /** The bytes this task may hold. */
@@ -37,7 +40,7 @@ export class TaskMemory {
     if (this.used - before + bytes > this.share) return false;
     const key = `${this.key}:op${op}`;
     if (this.held.has(op)) this.executor.grow(key, bytes);
-    else this.executor.hold(key, "task", `${this.label} ${what}`, bytes, "Give each node more memory, or use fewer cores (each task gets memory / cores).");
+    else this.executor.hold(key, "task", `${this.label} ${what}`, bytes, TASK_MEMORY_ADVICE);
     this.held.set(op, bytes);
     this.used += bytes - before;
     this.peak = Math.max(this.peak, this.used);

@@ -2,8 +2,9 @@
 // stage attempt is a task set: the partitions still to run, the tasks running, and
 // how often each partition failed.
 //
-// - Slots: every executor has one per core of its node (Spark's spark.task.cpus = 1).
-//   A slot runs one task at a time.
+// - Slots: every executor has slotsPerExecutor of them (by default one per core of
+//   its node, as Spark's spark.executor.cores with spark.task.cpus = 1). A slot runs
+//   one task at a time.
 // - Order: task sets first in, first out, by job and then stage (Spark's FIFO pool);
 //   a set's partitions in order. Each task goes to the executor with the most free
 //   slots (the lowest id on a tie), in its lowest free slot. There is no data

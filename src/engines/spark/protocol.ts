@@ -12,8 +12,11 @@ import type { Row } from "../../core/types.ts";
 
 /** Where a map task's shuffle file is, and what it holds for each reduce partition:
  * Spark's MapStatus. The file is one block of rows grouped by reduce partition;
- * `offsets[p]` is where partition p starts in it (its index). */
+ * `offsets[p]` is where partition p starts in it (its index). It names the executor
+ * that wrote it (the file is lost with it) and that executor's node (where a reader
+ * fetches it from: a reader on the same node reads it with no network). */
 export interface MapStatus {
+  readonly executor: number;
   readonly node: number;
   readonly block: number;
   readonly bytes: readonly number[];
@@ -21,7 +24,7 @@ export interface MapStatus {
 }
 
 /** A shuffle a task reads: each map task's MapStatus, in map partition order. Null: the
- * driver knows no location for it (lost with its node), so the read fails. */
+ * driver knows no location for it (lost with its executor), so the read fails. */
 export interface ShuffleInput {
   readonly shuffle: number;
   readonly maps: readonly (MapStatus | null)[];
@@ -41,7 +44,7 @@ export interface TaskId {
 export type Command =
   | (TaskId & {
       readonly type: "LaunchTask"; readonly executor: number;
-      /** The task slot (and so the core) it runs in. */
+      /** The executor's task slot it runs in (a thread of the node, not a core). */
       readonly slot: number;
       readonly shuffles: readonly ShuffleInput[];
       /** The broadcasts its joins read. */
@@ -78,8 +81,8 @@ export interface TaskMetrics {
 export interface FetchFailure {
   readonly shuffle: number;
   readonly map: number;
-  /** The node it was on, or null if the driver had no location for it. */
-  readonly node: number | null;
+  /** Where it was, or null if the driver had no location for it. */
+  readonly at: { readonly executor: number; readonly node: number } | null;
 }
 
 export type ExecutorEvent =
@@ -100,8 +103,8 @@ export type ExecutorEvent =
       readonly metrics: TaskMetrics | null;
     });
 
-/** From the infrastructure: a node is gone, with its executor, its running tasks and
- * its shuffle files. */
+/** From the infrastructure: an executor is gone (its node is), with its running tasks
+ * and its shuffle files. A node gone with several executors sends one for each. */
 export interface ExecutorLost {
   readonly type: "ExecutorLost";
   readonly executor: number;
@@ -115,9 +118,9 @@ export type Message = Command | DriverEvent;
 export class FetchFailedError extends Error {
   readonly failure: FetchFailure;
   constructor(failure: FetchFailure) {
-    super(failure.node === null
+    super(failure.at === null
       ? `missing an output location for shuffle ${failure.shuffle}, map ${failure.map}`
-      : `shuffle ${failure.shuffle}, map ${failure.map} was on node ${failure.node}, which is gone`);
+      : `shuffle ${failure.shuffle}, map ${failure.map} was on executor ${failure.at.executor} (node ${failure.at.node}), which is gone`);
     this.name = "FetchFailed";
     this.failure = failure;
   }

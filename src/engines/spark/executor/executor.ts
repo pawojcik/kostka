@@ -1,8 +1,10 @@
-// An executor: the domain object that runs tasks, one per node. It has the stage
-// plan, one task slot per core of its node, a block manager (shuffle files and
-// broadcast values) and a memory share per running task. It acts only on commands
-// from the driver and reports back with events; it never sees the driver's state, and
-// reads other nodes' shuffle files only through its ports.
+// An executor: the domain object that runs tasks, on one node (a node may run
+// several). It has the stage plan, its task slots (each runs one task at a time), a
+// block manager (shuffle files and broadcast values), its share of the node's memory,
+// and a memory share per running task: its own share divided by its slots. It acts
+// only on commands from the driver and reports back with events; it never sees the
+// driver's state, and reads other executors' shuffle files only through its ports: a
+// file on its own node with no network, one on another node fetched from there.
 //
 //   LaunchTask      -> the task waits in its slot until the slot runs it
 //   a task runs     -> TaskFinished: a map task's MapStatus, or a result task's rows,
@@ -40,6 +42,8 @@ export interface SlotTask {
 
 export class Executor {
   readonly id: number;
+  /** The node it runs on. */
+  readonly node: number;
   readonly plan: StagePlan;
   readonly slots: (SlotTask | null)[];
   readonly blocks = new BlockManager();
@@ -56,9 +60,10 @@ export class Executor {
   private readonly ports: ExecutorPorts;
   private readonly batchRows: number;
 
-  /** `memory`: the bytes of the node's memory it may hold. */
-  constructor(id: number, plan: StagePlan, slots: number, memory: number, batchRows: number, ports: ExecutorPorts) {
+  /** `memory`: the bytes of the node's memory it may hold (its share). */
+  constructor(id: number, node: number, plan: StagePlan, slots: number, memory: number, batchRows: number, ports: ExecutorPorts) {
     this.id = id;
+    this.node = node;
     this.plan = plan;
     this.slots = Array.from({ length: slots }, () => null);
     this.memory = new ExecutorMemory(`executor ${id}`, memory, ports.memory, ports.disk);
@@ -224,14 +229,15 @@ class TaskRun implements TaskContext {
     if (!input) throw internal(`task ${this.task.cmd.tid} was not told where shuffle ${shuffle} is`);
     const out: Row[] = [];
     input.maps.forEach((m, map) => {
-      if (!m) throw new FetchFailedError({ shuffle, map, node: null });
+      if (!m) throw new FetchFailedError({ shuffle, map, at: null });
       const bytes = m.bytes[partition] ?? 0;
       const from = m.offsets[partition] ?? 0, to = m.offsets[partition + 1] ?? from;
       if (to === from) return; // the index says this file has nothing for the partition
       const read = this.ports.readBlock(m.node, m.block);
-      if (read.kind !== "ok") throw new FetchFailedError({ shuffle, map, node: m.node });
+      if (read.kind !== "ok") throw new FetchFailedError({ shuffle, map, at: { executor: m.executor, node: m.node } });
       this.clock.readDisk(bytes);
-      if (m.node !== this.ex.id) this.clock.fetch(m.node, bytes);
+      // a file another executor on this node wrote is read from the disk here
+      if (m.node !== this.ex.node) this.clock.fetch(m.node, bytes);
       for (const row of read.rows.slice(from, to)) out.push(row);
       this.shuffleReadBytes += bytes;
     });
@@ -255,7 +261,7 @@ class TaskRun implements TaskContext {
     const f: ShuffleFile = { shuffle, map: c.partition, tid: c.tid, block: block.id, bytes: block.bytes, holdKey };
     this.ex.blocks.addFile(f);
     this.written.push(f);
-    this.mapStatus = { node: this.ex.id, block: block.id, bytes, offsets };
+    this.mapStatus = { executor: this.ex.id, node: this.ex.node, block: block.id, bytes, offsets };
     this.shuffleWriteBytes += block.bytes;
     this.shuffleWriteRows += rows.length;
   }

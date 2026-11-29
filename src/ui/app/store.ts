@@ -13,7 +13,7 @@ export interface QueryOptions {
   /** kostka's settings. */
   planner: { shufflePartitions: number | "auto"; joinStrategy: "auto" | "broadcast" | "shuffle"; runtimeFilters: boolean; workersPerNode: number };
   /** The Spark-style engine's settings. */
-  spark: { broadcastThreshold: number; shufflePartitions: number | "auto"; maxTaskFailures: number };
+  spark: { broadcastThreshold: number; shufflePartitions: number | "auto"; maxTaskFailures: number; executorsPerNode: number; slotsPerExecutor: number | "auto" };
 }
 
 export type SubTab = "plan" | "program" | "events" | "state" | "workers" | "trace" | "result" | "spark-plan" | "spark-jobs" | "spark-executors";
@@ -111,7 +111,7 @@ export function defaultOptions(info: Json): QueryOptions {
     rules: info.rules.map((r: Json) => r.name),
     cluster: { nodes: 2, cores: d.cores, memoryMB: d.memoryMB, diskMB: d.diskMB, io: d.io, batchRows: d.batchRows, splitRows: d.splitRows, cpu: d.cpu },
     planner: { shufflePartitions: "auto", joinStrategy: "auto", runtimeFilters: true, workersPerNode: 1 },
-    spark: { broadcastThreshold: 32 * 1024, shufflePartitions: "auto", maxTaskFailures: 4 },
+    spark: { broadcastThreshold: 32 * 1024, shufflePartitions: "auto", maxTaskFailures: 4, executorsPerNode: 1, slotsPerExecutor: "auto" },
   };
 }
 
