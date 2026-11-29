@@ -793,8 +793,9 @@ interface Execution {
 `ExecState` has what every engine shows: `engine`, `at`, `events`, `event`, `done`,
 `failed`, `elapsed_ms`, `next`, `cluster` (its settings), `nodes` (each node's frame,
 the machine only: status, its cores, each thread's clock, time by category, bytes,
-memory and disk, and its `metrics`: 120 spans of the 7 series above), `units` (each unit on its node and thread: start, end, label,
-group, failure, segments) and `result_rows`; then the engine's own objects (kostka:
+memory and disk, and its `metrics`: 120 spans of the 7 series above), `units`
+(each unit on its node and thread: start, end, label, group, failure, segments)
+and `result_rows`; then the engine's own objects (kostka:
 `workers`, each with the node it is on, its queues, cache and what its memory
 manager holds; pipelines, splits, buffers, filters, the log; Spark: `executors`, each
 with the node it is on, its slots and what its memory manager holds; operators, joins, jobs, stages, tasks, shuffles, the log).

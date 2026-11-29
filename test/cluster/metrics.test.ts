@@ -4,6 +4,8 @@
 //   time booked, each byte rate times the span's length to the bytes moved, and the
 //   highest memory value is the account's peak;
 // - what was booked after step `at` doesn't show in the series of step `at`;
+// - an account change made by a unit is at the unit's time, one made outside a unit
+//   at the loop's time;
 // - a piece of work spreads its bytes evenly over its time, one with no time puts
 //   them in its instant's span, and a span's memory is the highest used in it.
 import assert from "node:assert/strict";
@@ -78,6 +80,19 @@ describe("a node's metrics", () => {
     assert.ok(fa.metrics.cpu.every((x) => x >= 0 && x <= 1 + 1e-9), "CPU is 0 to 100%");
     assert.equal(fa.metrics.bucket_ms, fb.metrics.bucket_ms, "both nodes share the spans");
     close(fa.metrics.bucket_ms * 120, history.elapsedAt(last), "the spans cover 0 to the elapsed time");
+  });
+
+  test("an account change made by a unit happens at the unit's time; one made outside a unit, at the loop's time", () => {
+    const n = node(0, 1);
+    const u = n.thread().begin(0);
+    u.cpu(5e6);
+    n.memory.reserve(MB, "rows", ""); // at the unit's cursor: 5 ms
+    u.end(true);
+    // spans of 1 ms, up to 10 ms
+    assert.deepEqual(n.metrics(0, 10, 10e6).memory, [0, 0, 0, 0, 0, MB, MB, MB, MB, MB]);
+    n.forget(7e6); // the loop is at 7 ms
+    n.memory.release(MB); // no unit runs: at 7 ms, right at span 7's start
+    assert.deepEqual(n.metrics(0, 10, 10e6).memory, [0, 0, 0, 0, 0, MB, MB, 0, 0, 0]);
   });
 
   test("work booked after step `at` doesn't show in the series of step `at`", () => {
