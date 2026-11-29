@@ -324,7 +324,8 @@ reader's network.
    given, and a check that no file under `src/engines/` calls `new Node(`
    (`test/architecture.test.ts`). Tasks: 03.
 4. (G2) kostka with `workersPerNode: 3` on 2 nodes has 6 workers, on nodes 0, 1, 0,
-   1, 0, 1, and plans 6 partitions; its result equals SQLite's. Checked by: a test in
+   1, 0, 1, and plans for 6 workers ("auto" shuffle partitions: 2 per worker, so 12);
+   its result equals SQLite's. Checked by: a test in
    `test/engines/kostka/`, and the configuration added to
    `test/api/sql-vs-sqlite.test.ts`. Tasks: 05.
 5. (G2) Spark with `executorsPerNode: 2` and `slotsPerExecutor: 3` on 2 nodes of 2
@@ -435,3 +436,5 @@ None.
   `disk_read`, counted on every disk IO: a node can't tell a spill from a shuffle file.
 - **04 (for 06):** Spark's `TaskMemory` advice still says "fewer cores (memory /
   cores)"; 06 should say slots.
+- **05:** exit criterion 4 said "plans 6 partitions"; the planner has always made
+  "auto" 2 shuffle partitions per worker, so it now says "plans for 6 workers".

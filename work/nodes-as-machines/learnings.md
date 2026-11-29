@@ -52,15 +52,15 @@
 ### A safety rule with no test that breaks when it is removed
 
 - **Kind:** review
-- **Seen:** 2026-11-28 (01, 02), 2026-11-29 (04)
-- **Evidence:** 04 review round 1, finding 2: `ExecutorMemory.grow` replaced by a bare return left every test green. 02 review round 1, finding 1: adding a unit's peers to the step's touched nodes had no test; removing it left every test green while 1 in 3 steps showed stale holder frames. 01 review round 1, finding 1: forgetting old bookings (`Node.forget`, called by the loop) had no test; removing the call left every test green.
+- **Seen:** 2026-11-28 (01, 02), 2026-11-29 (04, 05)
+- **Evidence:** 05 review round 1, finding 1: putting back the old `drain()` line (events sent from the worker id, not its node) left every test green. 04 review round 1, finding 2: `ExecutorMemory.grow` replaced by a bare return left every test green. 02 review round 1, finding 1: adding a unit's peers to the step's touched nodes had no test; removing it left every test green while 1 in 3 steps showed stale holder frames. 01 review round 1, finding 1: forgetting old bookings (`Node.forget`, called by the loop) had no test; removing the call left every test green.
 - **Do:** for each rule the code enforces (an invariant, a call that must happen), write the test that fails when the rule is removed, and try removing it. For the simulation's history, check the rule at every step (`e.state(i)`), not only in the final state.
 
 ### An interrupted task leaves partial work that may be wrong
 
 - **Kind:** planning
-- **Seen:** 2026-11-28 (02)
-- **Evidence:** 02's first implementor stopped with the orchestrator session, leaving uncommitted changes; the resumed implementor found a bug in them (`Unit.transfer` looped on a stale start when the reader's network in was busy), which only the Spark tests caught.
+- **Seen:** 2026-11-28 (02), 2026-11-29 (05)
+- **Evidence:** 05: the session ended after the implementor's round 2 commit and before its review; the task file's status (`in-review`) and Log were enough to resume with a fresh reviewer. 02's first implementor stopped with the orchestrator session, leaving uncommitted changes; the resumed implementor found a bug in them (`Unit.transfer` looped on a stale start when the reader's network in was busy), which only the Spark tests caught.
 - **Do:** when resuming from a worktree, treat its uncommitted changes as a draft: read the diff, and run the whole suite before building on it.
 
 ### `rowsBytes` is a sampled estimate, so sizes don't add up across calls
@@ -97,3 +97,24 @@
 - **Seen:** 2026-11-29 (04)
 - **Evidence:** 04 review round 1, finding 1: `src/cluster/config.ts`'s header still said "memory.ts decides what spills" after memory.ts became account.ts and spilling moved to the engines.
 - **Do:** after renaming a file or moving a responsibility, grep `src/` and `README.md` for the old file name and for the job's words, and fix every comment that still says the old thing.
+
+### Tests with one runner per node hide a runner id used as a node id
+
+- **Kind:** gotcha
+- **Seen:** 2026-11-29 (05)
+- **Evidence:** implementor report of 05: `fetch()` in kostka's unit-context.ts and `loop.send` in sim.ts's drain() passed a worker id where a node id belonged; every test passed while there was one worker per node.
+- **Do:** when two kinds of id can be equal (runner and node, task and partition), test with a setup where they differ (2 workers per node), and name parameters by their kind.
+
+### A criterion stated a number the code never produced
+
+- **Kind:** planning
+- **Seen:** 2026-11-29 (05)
+- **Evidence:** 05's criterion 1 said "plans 6 partitions" for 6 workers; "auto" has always been 2 per worker (12). The implementor reworded it.
+- **Do:** when a criterion names a number the code derives, check how the code derives it before writing the task.
+
+### A test loop that never reaches the case it is for
+
+- **Kind:** review
+- **Seen:** 2026-11-29 (05)
+- **Evidence:** 05 review round 1, finding 2: the recovery test chose the node as `at % 2` with `at += 4`, always 0, so node 1 was never stopped.
+- **Do:** when a test loops over cases, assert (or print once) that every case you meant is reached.
