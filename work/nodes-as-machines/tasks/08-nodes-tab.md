@@ -1,6 +1,6 @@
 ---
 id: 08-nodes-tab
-status: todo
+status: in-progress
 depends_on: [05-kostka-workers-per-node, 06-spark-executors-and-slots, 07-node-metrics]
 origin: planned
 ---
