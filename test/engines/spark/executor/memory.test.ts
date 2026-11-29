@@ -63,6 +63,33 @@ describe("the Spark-style executor's memory manager", () => {
     assert.equal(memory.used, 80, "nothing was spilled to make room: an executor's memory holds nothing that can spill");
   });
 
+  test("grow: a task's state gets bigger in the executor and the node's memory, up to the executor's share", () => {
+    const { m, memory } = manager(100);
+    const t = new TaskMemory(100, m, "task:0", "S0 task 0.0");
+    assert.ok(t.reserve(1, "groups", 40));
+    assert.ok(t.reserve(1, "groups", 70));
+    assert.equal(memory.used, 70);
+    assert.equal(m.state().memory.used, 70);
+    assert.deepEqual(m.state().memory.held, [{ kind: "task", label: "S0 task 0.0 groups", bytes: 70, count: 1 }]);
+    // a broadcast takes 20 of the executor's 100: growing to 90 no longer fits
+    m.hold("broadcast:0:op1", "broadcast", "broadcast 0", 20, "");
+    assert.throws(() => t.reserve(1, "groups", 90), OutOfMemoryError);
+    assert.equal(memory.used, 20, "the grown state is not held, the broadcast is");
+    // a file on disk is not state: it cannot grow
+    m.holdOnDisk(sink(), "shuffle:0:0:0", "shuffle", "S0 shuffle 0 file", file(10));
+    assert.throws(() => m.grow("shuffle:0:0:0", 20), /internal error: executor 0 holds no state shuffle:0:0:0/);
+  });
+
+  test("the node's memory can have less free than the executor's share: that is the limit", () => {
+    const KB = 1024;
+    const memory = account(60 * KB), m = new ExecutorMemory("executor 0", 100 * KB, memory, account(Infinity, "disk"));
+    assert.throws(() => m.hold("broadcast:0:op1", "broadcast", "broadcast 0", 80 * KB, "advice"),
+      (e: Error) => e instanceof OutOfMemoryError && e.message.includes("broadcast 0 needs 80 KB, but only 60 KB of its 100 KB are free"));
+    assert.equal(memory.used, 0);
+    m.hold("broadcast:1:op1", "broadcast", "broadcast 1", 60 * KB, "");
+    assert.equal(memory.used, 60 * KB);
+  });
+
   test("a broadcast that doesn't fit: OutOfMemoryError ending in the broadcast's advice", () => {
     const { m } = manager(100);
     assert.throws(() => m.hold("broadcast:0:op1", "broadcast", "broadcast 0", 200, "Lower broadcastThreshold."),

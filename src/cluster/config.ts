@@ -7,11 +7,11 @@
 //   performance.now()) or, with cpu: "model", computed from the cost model (core/cost.ts),
 //   which makes every run take the same simulated time.
 // - IO time is computed from bytes and an IOProfile: each node's local disk
-//   (what engines spill or write there), the network (between nodes, and to the scheduler),
-//   and shared table storage, which scans read over the network: a table read is
-//   priced by the slower of the two.
-// - Memory and disk: each node has a capacity of each (memory.ts decides what
-//   spills, and fails the unit when something doesn't fit).
+//   (what engines spill or write there), the network (between nodes, and to the
+//   scheduler), and shared table storage, which scans read over the network: a table
+//   read is priced by the slower of the two.
+// - Memory and disk: each node has a capacity of each, as accounts (account.ts) that
+//   only reserve and free bytes; what spills is each engine's decision.
 
 export interface IOProfile {
   readonly name: string;

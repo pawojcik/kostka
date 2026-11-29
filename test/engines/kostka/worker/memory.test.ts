@@ -92,6 +92,20 @@ describe("kostka's worker memory manager", () => {
     assert.equal(memory.used, 0);
   });
 
+  test("the node's memory can have less free than the worker's share: that is the limit, and blocks spill to meet it", () => {
+    const KB = 1024;
+    const memory = account(60 * KB), disk = account(Infinity, "disk"), m = new WorkerMemory("W0", 100 * KB, memory, disk);
+    assert.throws(() => m.hold(sink(), "h", "hash", "a hash table", 80 * KB, null, "advice"),
+      (e: Error) => e instanceof OutOfMemoryError && e.message.includes("a hash table needs 80 KB, but only 60 KB of its 100 KB are free"));
+    assert.equal(memory.used, 0);
+    const b = block(30 * KB);
+    m.hold(sink(), "b", "output", "P0 output B0", 30 * KB, b, "");
+    m.hold(sink(), "g", "groups", "groups", 50 * KB, null, "");
+    assert.ok(b.spilled, "30 + 50 KB fit the share of 100 but not the node's 60: the block spilled");
+    assert.equal(memory.used, 50 * KB);
+    assert.equal(disk.used, 30 * KB);
+  });
+
   test("a full disk: the disk's OutOfDiskError, ending with the disk advice", () => {
     const { m, disk } = manager(10, 20);
     assert.throws(() => m.hold(sink(), "b", "output", "P0 output B0", 50, block(50), ""),
