@@ -437,7 +437,8 @@ describe("execution: several workers per node", () => {
       const e = kostka(db.compile(sql, opts).start());
       for (let i = 0; i < at && !e.done; i++) await e.step();
       if (e.done) break;
-      const n = at % 2;
+      // the stops take node 0 and node 1 in turn
+      const n = (at / 4) % 2;
       e.stopNode(n);
       const gone = messages(e.events).filter((m) => m.type === "WorkerGone").map((m) => m.text);
       assert.deepEqual(gone, [`WorkerGone: W${n}`, `WorkerGone: W${n + 2}`], `stopped node ${n} after ${at} steps: a WorkerGone for each of its workers`);
@@ -451,6 +452,23 @@ describe("execution: several workers per node", () => {
     }
     assert.ok(tried >= 10, `stopped at ${tried} steps`);
     assert.ok(reruns > 0, "some split ran again");
+  });
+
+  test("what W2 sent and was not delivered is lost with its node, node 0", async () => {
+    const e = kostka(db.compile(sql, o(2, 2)).start());
+    // step until W2 has just run a split: its SplitDone is queued, not delivered yet
+    const ranOnW2 = () => {
+      const last = e.events[e.events.length - 1]!;
+      return last.kind === "process" && last.messages.some((m) => m.from === "W2" && m.type === "SplitDone");
+    };
+    while (!ranOnW2()) assert.ok(await e.step(), "W2 ran a split before the query was done");
+    const stoppedAt = e.events.length;
+    e.stopNode(0);
+    const after = messages(e.events).filter((m) => m.step >= stoppedAt);
+    assert.ok(after.some((m) => m.dir === "lost" && m.from === "W2" && m.type === "SplitDone"), "W2's SplitDone is logged as lost with node 0");
+    await e.run();
+    const handled = messages(e.events).filter((m) => m.step >= stoppedAt && m.dir === "event" && m.from === "W2" && m.kind === "split_done");
+    assert.deepEqual(handled, [], "the coordinator never handled it");
   });
 
   test("2 workers on a node of 4 MB may hold 2 MB each: 3 MB of state on one is out of memory", () => {
