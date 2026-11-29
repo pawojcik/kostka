@@ -1,6 +1,7 @@
 # 0002: A Spark-style engine, and its views in the workbench
 
 - **Status:** Accepted (2026-11-26)
+- **Amended by:** 0004 (memory managers) and 0005 (executors per node, slots per executor)
 - **Issue:** https://github.com/pawojcik/kostka/issues/2
 - **Affects:** `src/engines/spark/` (new), `src/engines/kostka/physical/operators/`, `src/core/`, `src/execution/` (the registry), `src/ui/app/` (Options, the query tab, `engines/spark/`), `src/ui/app/query.tsx`, `src/ui/app/tutorial.tsx`, `test/engines/spark/`, `test/api/sql-vs-sqlite.test.ts`, `README.md`
 

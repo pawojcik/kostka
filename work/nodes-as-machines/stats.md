@@ -13,7 +13,7 @@
 | 09-stopped-node-metrics | adhoc | approved | 2 | 218k | 127k | 59 | 569 |
 | **total** | 1 ad hoc | 9 approved | 18 | 1975k+ | 1538k | 535 | 1500 |
 
-- **Project:** started 2026-11-28 21:15, finished 2026-11-29 FINISH.
+- **Project:** started 2026-11-28 21:15, finished 2026-11-29 22:16.
 - **Criteria changed:** 2 tasks (05, 06). **Blocked:** 0.
 - Tokens are as the agents' completion notices report them; a resumed implementor's
   round is the growth of its count since its last round.

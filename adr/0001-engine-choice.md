@@ -1,6 +1,7 @@
 # 0001: Choose the engine a query runs on
 
 - **Status:** Accepted (2026-11-26)
+- **Amended by:** 0003 (nodes are machines, not one worker per node) and 0005 (each engine places its own runners)
 - **Issue:** https://github.com/pawojcik/kostka/issues/1
 - **Affects:** `src/engine/` (renamed `src/api/`), `src/execution/`, `src/physical/`, `src/ui/session.ts`, `src/ui/app/` (the timeline among them), `test/`, `README.md`
 

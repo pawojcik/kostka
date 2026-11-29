@@ -85,6 +85,9 @@ read the ones that concern it.
   (`node:sqlite`); a change to execution adds its configuration to
   `test/api/sql-vs-sqlite.test.ts` and a recovery test (stop a worker at many steps,
   expect the same result). Compare times with the cost model (`cpu: "model"`).
+- A test must fail when what it checks breaks: remove the rule or the call it is for
+  and see it fail, use setups where two kinds of id differ (2 runners per node), and
+  assert that a loop over cases reaches every case it is meant for.
 
 ## Writing
 

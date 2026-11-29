@@ -1,6 +1,6 @@
 # Nodes as machines
 
-- **Status:** In progress
+- **Status:** Done (2026-11-29)
 - **Affects:** `src/cluster/` (all of it), `src/execution/engine.ts`, `src/engines/kostka/sim.ts`, `src/engines/kostka/unit-context.ts`, `src/engines/kostka/engine.ts`, `src/engines/kostka/worker/`, `src/engines/spark/sim.ts`, `src/engines/spark/engine.ts`, `src/engines/spark/executor/`, `src/ui/session.ts`, `src/ui/app/` (`timeline.tsx`, `query.tsx`, `store.ts`, `tutorial.tsx`, `engines/`), `test/cluster/`, `test/engines/`, `test/helpers/toy-engine.ts`, `test/api/sql-vs-sqlite.test.ts`, `README.md`
 
 ## Context
@@ -331,9 +331,8 @@ reader's network.
 5. (G2) Spark with `executorsPerNode: 2` and `slotsPerExecutor: 3` on 2 nodes of 2
    cores has 4 executors with 3 slots each, and its default shuffle partitions are 24
    (2 per slot); with the defaults on 2 nodes of 4 cores it has 2 executors of 4
-   slots. Results
-   equal SQLite's. Checked by: a test in `test/engines/spark/`, and the configurations
-   added to `test/api/sql-vs-sqlite.test.ts`. Tasks: 06.
+   slots. Results equal SQLite's. Checked by: a test in `test/engines/spark/`, and the
+   configurations added to `test/api/sql-vs-sqlite.test.ts`. Tasks: 06.
 6. (G2) Stopping a node with 2 kostka workers on it gives the coordinator a
    `WorkerGone` for each, and the query returns the same rows as without the
    failure, when the node is stopped at any of many steps. The same for a node with 2
@@ -372,7 +371,7 @@ reader's network.
     that step; the network-in series times the bucket length sums to its network-in
     bytes (the same for out, disk read and write); the memory series' highest value
     is the peak used up to that step. Checked by: a unit test in `test/cluster/` and a
-    test of both engines in `test/execution/`. Tasks: 07.
+    test of both engines in `test/execution/`. Tasks: 07; 09 for a stopped node.
 15. (G5) Under `cpu: "model"`, two runs of the same query give the same metrics at
     every step. Checked by: a test in `test/execution/`. Tasks: 07.
 16. (G6) The workbench has a Nodes tab for both engines, with a card per node and its
