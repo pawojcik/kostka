@@ -53,12 +53,14 @@ export function sqlCaseTables(): Promise<Database> {
   }, 37);
 }
 
-/** The configurations every query runs on. */
+/** The configurations every query runs on with kostka: 1 to 4 nodes, every join
+ * strategy, small batches and splits, and 3 workers on each of 2 nodes. */
 export const CONFIGS = [
   { cluster: { nodes: 1 } },
   { cluster: { nodes: 3, batchRows: 16, splitRows: 20 }, planner: { joinStrategy: "broadcast" as const, shufflePartitions: 3 } },
   { cluster: { nodes: 4, batchRows: 8, splitRows: 10 }, planner: { joinStrategy: "shuffle" as const, shufflePartitions: 5 } },
   { cluster: { nodes: 2 }, rules: [] as string[] },
+  { cluster: { nodes: 2, batchRows: 16, splitRows: 20 }, settings: { workersPerNode: 3 } },
 ];
 
 /** The configurations every query runs on with the Spark-style engine (ADR 0002,

@@ -60,7 +60,7 @@ export class OutputBuffer {
 
 /** Where a piece is: what the coordinator and other workers know of it. */
 export interface PieceRef {
-  /** Unique on its worker. */
+  /** Unique on its worker's node (the workers on a node share its block store). */
   readonly id: number;
   readonly buffer: number;
   readonly partition: number;

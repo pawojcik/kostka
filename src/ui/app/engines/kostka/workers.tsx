@@ -33,7 +33,7 @@ export function WorkersView({ q, state }: { q: Query; state: Json }) {
       <section class="panel stack">
         <div class="row"><h4 class="grow">Timeline</h4><span class="note">simulated time: {ms(elapsed)} · {n(state.units_run)} units · step {n(state.at)} of {n(state.events - 1)}</span></div>
         <Timeline q={q} state={state} />
-        <p class="note">One lane per worker; a rectangle per split it ran, colored by pipeline (striped: it ran again after a failure; outlined in red: it failed). The line is the worker's clock: when it is free again. Times are simulated: CPU {state.cluster.cpu === "model" ? "from the cost model" : "as measured in this browser"}, IO from bytes and the IO profile.</p>
+        <p class="note">A row per node, with a lane per worker on it; a rectangle per split it ran, colored by pipeline (striped: it ran again after a failure; outlined in red: it failed). The line is the worker's clock: when it is free again. Times are simulated: CPU {state.cluster.cpu === "model" ? "from the cost model" : "as measured in this browser"}, IO from bytes and the IO profile.</p>
       </section>
       <div class="wgrid" data-tour="workers">
         {state.workers.map((w: Json) => {
@@ -60,7 +60,7 @@ export function WorkersView({ q, state }: { q: Query; state: Json }) {
       </div>
       <div class="tlegend">
         {Object.entries(KINDS).map(([k, l]) => <span><i class={`sw pc-x k-${k}`} />{l}</span>)}
-        <span class="note">Memory strips: each item as wide as its bytes, colored by the pipeline holding it. The worker's memory manager spills pieces to the node's disk, oldest first, when something new doesn't fit in its share of the node's memory. The Stop button is a failure: the worker's node is gone, and the worker with its queues, its pieces and its hash tables; it is not replaced.</span>
+        <span class="note">Memory strips: each item as wide as its bytes, colored by the pipeline holding it. The worker's memory manager spills pieces to the node's disk, oldest first, when something new doesn't fit in its share of the node's memory. The Stop button is a failure: the worker's node is gone, and every worker on it with its queues, its pieces and its hash tables; they are not replaced.</span>
       </div>
       <section class="panel stack">
         <h4>Events so far</h4>

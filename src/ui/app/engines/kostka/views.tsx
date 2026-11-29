@@ -17,9 +17,13 @@ function opsOfNode(state: Json, node: number): Json[] {
 export const KOSTKA_VIEWS: EngineViews = {
   schedulerNoun: "coordinator",
   nodeNoun: "worker",
-  nodeName: (node) => `W${node}`,
-  // a worker runs its splits on one thread of its node
-  threadName: (node) => `W${node}`,
+  // a node can run several workers, so a node is named as a node
+  nodeName: (node) => `node ${node}`,
+  // a worker runs its splits on a thread of its own on its node
+  threadName: (state, node, thread) => {
+    const w = state.workers?.find((x: Json) => x.node === node && x.thread === thread);
+    return w ? `W${w.worker}` : `node ${node} · thread ${thread}`;
+  },
   unitNoun: "split",
   unitColors: "colored by pipeline",
   unit: (u: Json, q: Query) => ({

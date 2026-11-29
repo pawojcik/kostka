@@ -92,7 +92,7 @@ function compileOptions(q: Query) {
   const o = q.options;
   const settings = o.engine === "spark"
     ? { broadcastThreshold: o.spark.broadcastThreshold, shufflePartitions: o.spark.shufflePartitions, maxTaskFailures: o.spark.maxTaskFailures }
-    : { shufflePartitions: o.planner.shufflePartitions, joinStrategy: o.planner.joinStrategy, runtimeFilters: o.planner.runtimeFilters };
+    : { shufflePartitions: o.planner.shufflePartitions, joinStrategy: o.planner.joinStrategy, runtimeFilters: o.planner.runtimeFilters, workersPerNode: o.planner.workersPerNode };
   return { engine: o.engine, rules: o.rules, cluster: o.cluster, settings };
 }
 
@@ -193,13 +193,13 @@ function Controls({ q }: { q: Query }) {
   // The engines decide it: keep this the same as Spark's sparkPartitions
   // (engines/spark/engine.ts) and kostka's planner. The workbench does not import the
   // engines, which run in its web worker.
-  const auto = isSpark ? 2 * o.cluster.nodes * o.cluster.cores : 2 * o.cluster.nodes;
+  const workers = o.cluster.nodes * o.planner.workersPerNode;
+  const auto = isSpark ? 2 * o.cluster.nodes * o.cluster.cores : 2 * workers;
   const parts = (isSpark ? o.spark.shufflePartitions : o.planner.shufflePartitions) === "auto" ? auto : (isSpark ? o.spark.shufflePartitions : o.planner.shufflePartitions);
   const kb = (b: number) => (b < 0 ? "off" : b >= 1 << 30 ? `${b / (1 << 30)} GB` : b >= 1 << 20 ? `${b / (1 << 20)} MB` : `${b / 1024} KB`);
-  const machine = isSpark ? "node" : "worker";
   const engineSummary = isSpark
     ? `Spark-style · broadcast ≤ ${kb(o.spark.broadcastThreshold)}, ${parts} shuffle partitions`
-    : `kostka · ${o.planner.joinStrategy} joins, ${parts} partitions${o.planner.runtimeFilters ? ", runtime filters" : ""}`;
+    : `kostka · ${workers} worker${workers === 1 ? "" : "s"}, ${o.planner.joinStrategy} joins, ${parts} partitions${o.planner.runtimeFilters ? ", runtime filters" : ""}`;
   const size = (mb: number) => (mb < 1 ? `${mb * 1024} KB` : mb >= 1024 ? `${mb / 1024} GB` : `${mb} MB`);
   const sel = (label: string, value: string | number, options: [string | number, string][], onChange: (v: string) => void) => (
     <label class="field">{label}
@@ -209,7 +209,7 @@ function Controls({ q }: { q: Query }) {
   return (
     <div class="stack">
       <details class="compile" data-tour="options">
-        <summary>Options · {engineSummary} · {o.rules.length} of {info.rules.length} rules · {o.cluster.nodes} {machine}{o.cluster.nodes === 1 ? "" : "s"} × {o.cluster.cores} core{o.cluster.cores === 1 ? "" : "s"}, {size(o.cluster.memoryMB)} memory, {size(o.cluster.diskMB)} disk, {o.cluster.io} IO · {n(o.cluster.batchRows)}-row batches · {o.cluster.cpu === "measured" ? "measured" : "modelled"} CPU</summary>
+        <summary>Options · {engineSummary} · {o.rules.length} of {info.rules.length} rules · {o.cluster.nodes} node{o.cluster.nodes === 1 ? "" : "s"} × {o.cluster.cores} core{o.cluster.cores === 1 ? "" : "s"}, {size(o.cluster.memoryMB)} memory, {size(o.cluster.diskMB)} disk, {o.cluster.io} IO · {n(o.cluster.batchRows)}-row batches · {o.cluster.cpu === "measured" ? "measured" : "modelled"} CPU</summary>
         <div class="ogroups">
           <section class="ogroup" data-tour="engine">
             <h4>Engine <span class="faint">who plans and runs the optimized plan</span></h4>
@@ -253,10 +253,12 @@ function Controls({ q }: { q: Query }) {
             <h4>2 · Physical planner <span class="faint">the plan → pipelines</span></h4>
             <p class="note">Cuts the optimized plan into pipelines and decides how rows move between workers. These choices depend on the cluster.</p>
             <div class="rules">
+              <div class="rule" data-tour="workers-per-node"><span><b>workers per node</b><span class="doc">How many workers each node runs: worker w is on node w % nodes. Each has a thread of its own on the node, and may hold the node's memory / workers per node. The plan is made for nodes × workers per node workers.</span>
+                {sel("", o.planner.workersPerNode, [1, 2, 3, 4, 6, 8].map((m) => [m, String(m)] as [number, string]), (v) => set(() => (o.planner.workersPerNode = Number(v))))}</span></div>
               <div class="rule" data-tour="joins"><span><b>join distribution</b><span class="doc">Broadcast copies the build side to every worker; shuffle partitions both sides by the join keys. Auto broadcasts when (workers − 1) × build rows ≤ probe rows.</span>
                 {sel("", o.planner.joinStrategy, [["auto", "auto (by estimate)"], ["broadcast", "broadcast"], ["shuffle", "shuffle"]], (v) => set(() => (o.planner.joinStrategy = v as never)))}</span></div>
               <div class="rule"><span><b>shuffle partitions</b><span class="doc">Partitions of every shuffle (aggregates and shuffle joins). Each has one owner worker; auto gives each worker two.</span>
-                {sel("", o.planner.shufflePartitions, [["auto", `auto (2 × workers = ${2 * o.cluster.nodes})`], ...[1, 2, 4, 8, 16, 32].map((m) => [m, String(m)] as [number, string])], (v) => set(() => (o.planner.shufflePartitions = v === "auto" ? "auto" : Number(v))))}</span></div>
+                {sel("", o.planner.shufflePartitions, [["auto", `auto (2 × workers = ${2 * workers})`], ...[1, 2, 4, 8, 16, 32].map((m) => [m, String(m)] as [number, string])], (v) => set(() => (o.planner.shufflePartitions = v === "auto" ? "auto" : Number(v))))}</span></div>
               <label class="rule" data-tour="runtime-filters"><input type="checkbox" checked={o.planner.runtimeFilters} onChange={(e) => set(() => (o.planner.runtimeFilters = (e.target as HTMLInputElement).checked))} />
                 <span><b>runtime filters</b><span class="doc">When a hash join's build pipeline is done, its keys skip probe-side files whose statistics miss them, and drop probe rows that cannot match right after the scan.</span></span></label>
             </div>
@@ -266,12 +268,12 @@ function Controls({ q }: { q: Query }) {
             <h4>3 · Cluster <span class="faint">the machines</span></h4>
             <p class="note">{isSpark
               ? "One executor per node, with a task slot per core. Each running task gets memory / cores: a Sort that outgrows it spills to disk, a hash aggregate fails the task. Shuffle files go to the node's disk; a full disk fails the task."
-              : "Output waiting for the next pipeline spills to disk when memory runs short; a full disk fails the query, and so does a hash table or aggregate that doesn't fit in memory. kostka runs one split at a time per worker, on a thread of its node: the split uses a core only for its CPU work."}</p>
+              : "Each worker may hold its share of its node's memory (memory / workers per node). Output waiting for the next pipeline spills to disk when that share runs short; a full disk fails the query, and so does a hash table or aggregate that doesn't fit in the share. kostka runs one split at a time per worker, on a thread of its node: the split uses a core only for its CPU work."}</p>
             <div class="row">
-              {sel(isSpark ? "Nodes" : "Workers", o.cluster.nodes, info.cluster.nodes.map((w: number) => [w, String(w)]), (v) => set(() => (o.cluster.nodes = Number(v))))}
+              {sel("Nodes", o.cluster.nodes, info.cluster.nodes.map((w: number) => [w, String(w)]), (v) => set(() => (o.cluster.nodes = Number(v))))}
               <span data-tour="cores">{sel("Cores per node", o.cluster.cores, [1, 2, 4, 8].map((c) => [c, String(c)] as [number, string]), (v) => set(() => (o.cluster.cores = Number(v))))}</span>
-              {sel(`Memory per ${machine}`, o.cluster.memoryMB, info.cluster.memory.map((m: number) => [m, size(m)]), (v) => set(() => (o.cluster.memoryMB = Number(v))))}
-              {sel(`Disk per ${machine}`, o.cluster.diskMB, info.cluster.disk.map((m: number) => [m, size(m)]), (v) => set(() => (o.cluster.diskMB = Number(v))))}
+              {sel("Memory per node", o.cluster.memoryMB, info.cluster.memory.map((m: number) => [m, size(m)]), (v) => set(() => (o.cluster.memoryMB = Number(v))))}
+              {sel("Disk per node", o.cluster.diskMB, info.cluster.disk.map((m: number) => [m, size(m)]), (v) => set(() => (o.cluster.diskMB = Number(v))))}
               {sel("IO speeds", o.cluster.io, info.cluster.io.map((p: Json) => [p.name, p.label]), (v) => set(() => (o.cluster.io = v)))}
             </div>
           </section>

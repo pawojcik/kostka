@@ -23,7 +23,7 @@ export const SPARK_VIEWS: EngineViews = {
   nodeNoun: "executor",
   nodeName: (node) => `E${node}`,
   // each task slot of an executor is a thread of its node
-  threadName: (node, thread) => `executor ${node} · slot ${thread}`,
+  threadName: (_state, node, thread) => `executor ${node} · slot ${thread}`,
   unitNoun: "task",
   unitColors: "colored by stage",
   unit: (u: Json, q: Query) => ({

@@ -56,7 +56,7 @@ export function Timeline({ q, state, compact = false }: { q: Query; state: Json;
   const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => f * end);
   const pct = (x: number) => (100 * x) / end;
   const lanes: { nd: Json; t: number; clock: number; name: string }[] = state.nodes.flatMap((nd: Json) =>
-    nd.threads.map((th: Json, t: number) => ({ nd, t, clock: th.clock_ms ?? 0, name: v.threadName(nd.node, t) })));
+    nd.threads.map((th: Json, t: number) => ({ nd, t, clock: th.clock_ms ?? 0, name: v.threadName(state, nd.node, t) })));
   // the labels' column fits the longest name, and the ✕ of a node gone
   const width = Math.max(3, ...lanes.map((l) => l.name.length)) + 2;
   return (

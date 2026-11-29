@@ -407,3 +407,75 @@ describe("execution: fault tolerance", () => {
     assert.equal(f.events[f.events.length - 1]!.kind, "failed");
   });
 });
+
+describe("execution: several workers per node", () => {
+  const sql = "select name, sum(v), count(*) from f join d on f.k = d.k group by name";
+  const o = (nodes: number, workersPerNode: number, more: QueryOptions = {}): QueryOptions =>
+    ({ ...more, cluster: { nodes, cpu: "model", batchRows: 64, splitRows: 300, ...more.cluster }, settings: { joinStrategy: "shuffle", workersPerNode, ...more.settings } });
+
+  test("workersPerNode 3 on 2 nodes: 6 workers, on nodes 0, 1, 0, 1, 0, 1, and a plan for 6", async () => {
+    const m = await run(sql, o(2, 3));
+    assert.deepEqual(m.state.workers.map((w: any) => [w.worker, w.node]), [[0, 0], [1, 1], [2, 0], [3, 1], [4, 0], [5, 1]]);
+    // each worker has a thread of its own on its node
+    assert.deepEqual(m.state.workers.map((w: any) => w.thread), [0, 0, 1, 1, 2, 2]);
+    assert.deepEqual(m.state.nodes.map((n: any) => n.threads.length), [3, 3]);
+    assert.equal(m.physical.settings.workers, 6);
+    assert.equal(m.state.settings.workersPerNode, 3);
+    // auto shuffle partitions: 2 per worker
+    assert.deepEqual([...new Set(m.physical.buffers.filter((b) => b.mode === "shuffle").map((b) => b.n))], [12]);
+    assert.deepEqual(new Set(m.state.units.map((u: any) => u.worker)), new Set([0, 1, 2, 3, 4, 5]), "every worker ran splits");
+    assert.ok(m.state.units.every((u: any) => u.node === u.worker % 2), "a split runs on its worker's node");
+    assert.equal(key(m.rows), key(await db.compile(sql, o(1, 1)).start().run()));
+  });
+
+  test("a node stopped at any step takes both its workers: a WorkerGone for each, and the same result", async () => {
+    const opts = o(2, 2);
+    const want = key(await db.compile(sql, opts).start().run());
+    const steps = (await run(sql, opts)).execution.events.length;
+    let tried = 0, reruns = 0;
+    for (let at = 0; at < steps; at += 4) {
+      const e = kostka(db.compile(sql, opts).start());
+      for (let i = 0; i < at && !e.done; i++) await e.step();
+      if (e.done) break;
+      const n = at % 2;
+      e.stopNode(n);
+      const gone = messages(e.events).filter((m) => m.type === "WorkerGone").map((m) => m.text);
+      assert.deepEqual(gone, [`WorkerGone: W${n}`, `WorkerGone: W${n + 2}`], `stopped node ${n} after ${at} steps: a WorkerGone for each of its workers`);
+      assert.equal(key(await e.run()), want, `stopped node ${n} after ${at} steps`);
+      const st = e.state() as any;
+      assert.deepEqual(st.workers.map((w: any) => w.status), [0, 1, 2, 3].map((w) => (w % 2 === n ? "gone" : "up")));
+      const first = e.events.find((x) => x.kind === "worker_gone")!.seq;
+      assert.ok(!st.units.some((u: any) => u.node === n && u.seq > first), "nothing ran on the node once it was gone");
+      if (st.splits.some((s: any) => s.attempt > 1)) reruns++;
+      tried++;
+    }
+    assert.ok(tried >= 10, `stopped at ${tried} steps`);
+    assert.ok(reruns > 0, "some split ran again");
+  });
+
+  test("2 workers on a node of 4 MB may hold 2 MB each: 3 MB of state on one is out of memory", () => {
+    const e = kostka(db.compile("select count(*) from f", { cluster: { nodes: 1, memoryMB: 4 }, settings: { workersPerNode: 2 } }).start());
+    assert.deepEqual(e.workers.map((w) => w.memory.share), [2 * 1024 * 1024, 2 * 1024 * 1024]);
+    const sink = { spillWrite: () => {} };
+    assert.throws(() => e.workers[0]!.memory.hold(sink, "t", "hash", "a hash table", 3 * 1024 * 1024, null, "Use more workers."),
+      (err: Error) => err instanceof OutOfMemoryError && /W0 \(on node 0\) ran out of memory: a hash table needs 3\.0 MB, but only 2\.0 MB of its 2\.0 MB are free/.test(err.message));
+    // the share, not the node, is the limit: the node still has its 4 MB free
+    assert.equal(e.cluster.nodes[0]!.memory.free, 4 * 1024 * 1024);
+    e.workers[1]!.memory.hold(sink, "t", "hash", "a hash table", 2 * 1024 * 1024, null, "");
+  });
+
+  test("workersPerNode 2 on 1 node: pieces read between the two workers move no network bytes", async () => {
+    const one = await run(sql, o(1, 2));
+    // the pieces were written by both workers, and both read them
+    const writers = new Set(one.state.buffers.flatMap((b: any) => b.outputs.map((x: any) => x.worker)));
+    assert.deepEqual(writers, new Set([0, 1]));
+    const readers = one.state.units.filter((u: any) => one.state.pipelines[u.pipeline].reads === "buffer").map((u: any) => u.worker);
+    assert.deepEqual(new Set(readers), new Set([0, 1]));
+    const node = one.state.nodes[0];
+    assert.equal(node.bytes.network_in, node.bytes.storage_read, "only table reads came in over the network");
+    // the same query on 2 nodes moves pieces between them
+    const two = await run(sql, o(2, 1));
+    assert.ok(two.state.nodes.some((n: any) => n.bytes.network_in > n.bytes.storage_read));
+    assert.equal(key(one.rows), key(two.rows));
+  });
+});

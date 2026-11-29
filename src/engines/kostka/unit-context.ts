@@ -29,6 +29,8 @@ import type { SplitHooks, UnitContext, Work } from "./worker/worker.ts";
 
 export class RunContext implements UnitContext {
   readonly worker: number;
+  /** The node a worker is on: where its pieces are read from. */
+  private readonly nodeOf: (worker: number) => number;
   readonly split: Split;
   readonly pipeline: number;
   readonly batchRows: number;
@@ -43,10 +45,11 @@ export class RunContext implements UnitContext {
   private readonly hooks: SplitHooks;
   private readonly plane: DataPlane<Node>;
 
-  constructor(unit: Unit, worker: number, work: Work, hooks: SplitHooks, batchRows: number, cpu: CpuMode, plane: DataPlane<Node>) {
+  constructor(unit: Unit, worker: number, nodeOf: (worker: number) => number, work: Work, hooks: SplitHooks, batchRows: number, cpu: CpuMode, plane: DataPlane<Node>) {
     this.measured = cpu === "measured";
     this.unit = unit;
     this.worker = worker;
+    this.nodeOf = nodeOf;
     this.split = work.assigned.split;
     this.pipeline = work.pipeline.index;
     this.batchRows = batchRows;
@@ -132,9 +135,11 @@ export class RunContext implements UnitContext {
   }
 
   fetch(ref: PieceRef, op: Charged): readonly Row[] {
+    // the piece is on the node of the worker that wrote it
+    const from = this.nodeOf(ref.worker);
     const block = this.aside(() => {
       try {
-        return this.plane.read(ref.worker, ref.id);
+        return this.plane.read(from, ref.id);
       } catch (e) {
         // the worker's view of a block gone with its node
         if (e instanceof BlockLostError) throw new PieceLostError(ref);
@@ -143,8 +148,9 @@ export class RunContext implements UnitContext {
     });
     const share = ref.bytes;
     if (block.spilled) this.addIo("spill_read", op, (u) => u.disk("read", share));
-    // from another node: its network out and this node's network in, together
-    if (ref.worker !== this.worker) this.addIo("network", op, (u) => u.transfer(this.plane.holder(ref.worker), share));
+    // from another node: its network out and this node's network in, together; a
+    // piece written by a worker on this node is read here, with no network
+    if (from !== this.nodeOf(this.worker)) this.addIo("network", op, (u) => u.transfer(this.plane.holder(from), share));
     op.metrics.bytesIn += share;
     return block.rows;
   }

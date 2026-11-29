@@ -70,7 +70,7 @@ src/
       coordinator/  the coordinator, its QueryState and recovery (domain)
       worker/   workers: split queues, their pieces, the cache (domain)
       protocol.ts  commands and events
-      sim.ts    SimExecution: the coordinator and one worker per node on the cluster
+      sim.ts    SimExecution: the coordinator, and its workers placed on the nodes
       unit-context.ts  the context a split runs in: time, IO, fetching pieces
     spark/      the Spark-style engine: engine.ts (its settings and kinds of step)
       physical/   the planner, the Spark operators (operators/), the cut into jobs
@@ -398,9 +398,11 @@ root               ResultSink
 
 kostka's settings (a query's `settings`; `planner` is their old name, still accepted)
 are the planner's: `shufflePartitions` (N, or the default "auto": 2 × workers),
-`joinStrategy` (auto, broadcast, shuffle), `runtimeFilters` (on). The engine checks
-them when the query starts: an unknown setting or value fails with a KostkaError. The
-number of workers is the cluster's number of nodes. A new logical node is supported by
+`joinStrategy` (auto, broadcast, shuffle), `runtimeFilters` (on); and where the
+workers run: `workersPerNode` (1 to 8, default 1). The engine checks them when the
+query starts: an unknown setting or value fails with a KostkaError. The number of
+workers is nodes × `workersPerNode`, and the plan is made for that many. A new
+logical node is supported by
 `registerPlanner(kind, fn)`.
 
 ### Operators (`operator.ts`)
@@ -560,18 +562,24 @@ of P1 that W0 runs.
     released;
   - partition owners per partitioning; runtime filter keys; per-operator metrics
     from the split reports; the result rows, by split.
-- **Workers** (`engines/kostka/worker/`), one per node: each has the plan, a queue
-  of splits per pipeline, its pieces of every output buffer and its cache of hash
-  tables. A piece's rows are a block of its node. It runs one split at a time, the
-  one that arrived first, on a thread of its node.
+- **Workers** (`engines/kostka/worker/`), `workersPerNode` on each node, placed in
+  turn: worker *w* is on node `w % nodes` (with 2 nodes and 3 per node, W0, W2 and
+  W4 are on node 0, W1, W3 and W5 on node 1). Each has the plan, a queue of splits
+  per pipeline, its pieces of every output buffer and its cache of hash tables. A
+  piece's rows are a block of its node, which all the workers on the node share: a
+  worker reads a piece another worker on its node wrote with no network. It runs
+  one split at a time, the one that arrived first, on a thread of its own on its
+  node; the workers on a node take turns on its cores, network and disk.
 - **The worker's memory manager** (`worker/memory.ts`) decides what spills. The
   worker holds its pieces and its state (hash tables, groups, sort buffers) there,
-  within its share of the node's memory (with one worker per node, all of it), on
-  the node's memory and disk accounts, through an interface it defines
+  within its **memory share**: the node's memory divided by the workers on it (2
+  workers on a node of 4 MB may hold 2 MB each; with one worker per node, all of
+  it). It reserves what it holds on the node's memory and disk accounts, through an interface it defines
   (`NodeAccount`). When something new doesn't fit, pieces spill to the node's disk,
   oldest first; a piece that still doesn't fit goes straight to disk; state that
-  cannot fit fails the split with `OutOfMemoryError` ("W0 (on node 0) ran out of
-  memory: … Give the workers more memory …"), and a piece that doesn't fit on the
+  cannot fit fails the split with `OutOfMemoryError`, naming the share ("W0 (on
+  node 0) ran out of memory: a hash table needs 3.0 MB, but only 2.0 MB of its 2.0
+  MB are free … Give the workers more memory …"), and a piece that doesn't fit on the
   disk with the disk's `OutOfDiskError`.
 
 Commands (coordinator → worker) and events (→ coordinator), `engines/kostka/protocol.ts`:
@@ -640,8 +648,9 @@ coordinator recovers from **lineage**, without restarting the query:
 The cluster is shared by every engine. It is built once, before the engine starts:
 `CompiledQuery.start()` makes a `Cluster` (`cluster.ts`) from the query's
 `ClusterConfig` and gives it to the engine, which places its own runners on its
-nodes and builds no node itself. `engines/kostka/sim.ts` places one worker on each
-node, with a thread of its own, and connects the coordinator and the workers to it.
+nodes and builds no node itself. `engines/kostka/sim.ts` places `workersPerNode`
+workers on each node, each with a thread of its own, and connects the coordinator
+and the workers to it.
 
 - **Cluster** (`cluster.ts`): the nodes, numbered from 0, and the data plane.
   `thread(node)` starts a thread on a node; `stop(n)` marks a node gone. A node that
@@ -994,8 +1003,8 @@ not available (another tab holds it, a private window) everything is in memory.
   tables; a table's rows at any version, history and revert, data files with their
   statistics, a generator) and a tab per query: the SQL, the options to compile
   with: the **engine** ("kostka (pipelines)" or "Spark-style (stages and tasks)"), then
-  five groups (optimizer rules; the engine's own settings: for kostka, join
-  distribution, shuffle partitions, runtime filters; for Spark, the broadcast threshold,
+  five groups (optimizer rules; the engine's own settings: for kostka, workers per
+  node, join distribution, shuffle partitions, runtime filters; for Spark, the broadcast threshold,
   shuffle partitions and max task failures; cluster: nodes, cores per node, memory,
   disk, IO speeds; data flow: batch and split size; simulation: CPU time), Compile /
   Step / Next split (Next task) / Wave / Finish / Run, a
@@ -1014,8 +1023,9 @@ not available (another tab holds it, a private window) everything is in memory.
   each pipeline's splits as a grid colored by status and worker; each output
   buffer as partitions × outputs, by holder, with owners and lost outputs;
   lineage: hover a split or an output to see what it reads and what reads it;
-  runtime filters), workers (the timeline, time by category, memory,
-  disk and cached tables, and a button to stop a worker), steps (the list,
+  runtime filters), workers (the timeline, with a lane per worker on its node;
+  each worker with its node, its time by category, memory, disk and cached tables,
+  and a button to stop its node), steps (the list,
   filtered by kind, each with its commands and events; click one to go to it),
   trace (one Gantt tree on one time axis from the start of parsing: parse,
   analyze, each optimizer pass and physical planning in real time, then the

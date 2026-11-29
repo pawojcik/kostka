@@ -3,19 +3,23 @@
 // them; it decides nothing about the query.
 //
 // - Nodes: the cluster (cluster/cluster.ts) is built before the engine starts, and
-//   given to it. Worker i is placed on node i and runs its splits on a thread of the
+//   given to it. It places `workersPerNode` workers on each node, in turn: worker w is
+//   on node `w % nodes`. Each worker runs its splits on a thread of its own on the
 //   node (a worker runs one split at a time; cluster/thread.ts): the split waits for
-//   the node's cores, network and disk only when they are busy. It uses the node's
-//   memory and block store.
+//   the node's cores, network and disk only when they are busy. A worker may hold
+//   its share of the node's memory (the node's memory / the workers on it), and
+//   keeps its pieces in the node's block store, with the other workers on the node.
 // - Transport and executor: the shared event loop (cluster/loop.ts). Commands reach
 //   their worker at once; a worker's events go through the loop's queue, so the
 //   coordinator handles them in the order they happened. A split runs atomically,
 //   laid out on its worker's thread by its RunContext.
-// - Data plane: a worker reads a piece (a block) from the node holding it.
+// - Data plane: a worker reads a piece (a block) from the node holding it: the node
+//   of the worker that wrote it. A piece on its own node is a local read, with no
+//   network.
 // - Failures: `stopNode(n)` stops node n just before the next thing happens. The
 //   events its workers sent that were not delivered yet are lost with it, their
 //   pieces are gone (reading one fails with PieceLostError), and the coordinator gets
-//   WorkerGone for each.
+//   a WorkerGone for each worker on the node.
 //
 // It also keeps the history (cluster/loop.ts's History): every message, grouped into
 // steps (a coordinator decision with the event it handled and the commands it sent;
@@ -71,6 +75,8 @@ interface QueuedSplit extends Runnable {
 /** A worker as kostka's views show it: its queues and cache, and the node it is on. */
 export type WorkerFrame = ReturnType<WorkerNode["state"]> & {
   readonly node: number;
+  /** Its thread on the node: its lane on the timeline. */
+  readonly thread: number;
   /** "gone" once its node is. */
   readonly status: "up" | "gone";
 };
@@ -95,6 +101,8 @@ export class SimExecution implements Execution {
   readonly cluster: Cluster;
   readonly coordinator: Coordinator;
   readonly workers: WorkerNode[];
+  /** How many workers each node runs. */
+  readonly workersPerNode: number;
   /** The node each worker is on: worker w on `placement[w]`. */
   private readonly placement: readonly number[];
   /** Each worker's thread: `threads[w]` runs worker w's splits. */
@@ -112,26 +120,32 @@ export class SimExecution implements Execution {
   private error: Error | null = null;
   private thrown = false;
 
-  constructor(plan: PhysicalPlan, cluster: Cluster, planIds: ReadonlyMap<PlanNode, number>) {
+  /** `workersPerNode` workers on each of the cluster's nodes (checked by the engine's
+   * settings). */
+  constructor(plan: PhysicalPlan, cluster: Cluster, planIds: ReadonlyMap<PlanNode, number>, workersPerNode = 1) {
     this.plan = plan;
     this.cluster = cluster;
     this.planIds = planIds;
+    this.workersPerNode = workersPerNode;
     const config = cluster.config;
     this.plane = cluster.plane;
-    // one worker per node: worker w on node w
-    this.placement = cluster.nodes.map((n) => n.id);
+    // in turn: worker w on node w % nodes, so W0 to W(nodes - 1) are one per node
+    const nodes = cluster.nodes.length;
+    this.placement = Array.from({ length: nodes * workersPerNode }, (_, w) => w % nodes);
     this.threads = this.placement.map((n) => cluster.thread(n));
+    const nodeOf = (w: number) => this.nodeOf(w);
     const measured = config.cpu === "measured";
     const ports = {
       begin: (w: WorkerNode, work: Work, hooks: SplitHooks, start: number) =>
-        new RunContext(this.threadOf(w.id).begin(start), w.id, work, hooks, config.batchRows, config.cpu, this.plane),
+        new RunContext(this.threadOf(w.id).begin(start), w.id, nodeOf, work, hooks, config.batchRows, config.cpu, this.plane),
       instrument: measured ? timed : (_: unknown, i: OperatorInstance) => i,
       instrumentSource: measured ? timedSource : (_: unknown, i: SourceInstance) => i,
     };
     this.workers = this.placement.map((n, w) => {
       const node = cluster.node(n);
-      // one worker per node: its share is all of the node's memory
-      return new WorkerNode(w, plan, ports, { memory: node.memory, disk: node.diskSpace, blocks: node.blocks }, node.memory.capacity);
+      // the node's memory, split evenly between the workers on it
+      const share = Math.floor(node.memory.capacity / workersPerNode);
+      return new WorkerNode(w, plan, ports, { memory: node.memory, disk: node.diskSpace, blocks: node.blocks }, share);
     });
     this.loop = new EventLoop(cluster, {
       deliver: (event, at) => {
@@ -199,7 +213,8 @@ export class SimExecution implements Execution {
     const out: WorkerEvent[] = [];
     for (const { at, event } of w.outbox.splice(0)) {
       into.push(this.log(event, "event", at));
-      this.loop.send(at, w.id, event);
+      // sent from its node: lost with it if the node stops before it is delivered
+      this.loop.send(at, this.nodeOf(w.id), event);
       out.push(event);
     }
     return out;
@@ -230,7 +245,7 @@ export class SimExecution implements Execution {
   }
 
   private frameOf(w: WorkerNode): WorkerFrame {
-    return { ...w.state(), node: this.nodeOf(w.id), status: w.gone ? "gone" : "up" };
+    return { ...w.state(), node: this.nodeOf(w.id), thread: this.threadOf(w.id).id, status: w.gone ? "gone" : "up" };
   }
 
   // --- the executor ---------------------------------------------------------------
@@ -482,7 +497,7 @@ export class SimExecution implements Execution {
     return {
       engine: "kostka", at, events: this.events.length, event: ev, done, failed,
       units_run: units.length, elapsed_ms: elapsed, next: done || failed ? null : this.nextAfter(at),
-      cluster: this.cluster.config, settings: this.plan.settings, queue_depth: this.coordinator.settings.queueDepth,
+      cluster: this.cluster.config, settings: { ...this.plan.settings, workersPerNode: this.workersPerNode }, queue_depth: this.coordinator.settings.queueDepth,
       pipelines, splits,
       units: units.map((u) => ({
         id: u.id, node: this.nodeOf(u.worker), thread: u.thread, group: `P${u.pipeline}`, pipeline: u.pipeline, worker: u.worker, split: u.split, attempt: u.attempt, label: u.label, seq: u.seq, failed: u.failed,
