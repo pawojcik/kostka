@@ -29,6 +29,17 @@ Keep this file short and true: if you find something here stale or wrong, fix it
 - **Domain objects are unit-testable** without the infrastructure (no files, no
   simulation).
 - No abstraction until a second use needs it.
+- **Assert what must hold** (from TigerStyle): domain code checks its preconditions,
+  postconditions and invariants as it runs (a split runs on one worker at a time; a
+  buffer is released only after all its readers are done). Where a fact crosses a
+  boundary, check it on both sides: when it is sent and when it is received, when it is
+  written and when it is read. A failed assertion is a bug, not a `KostkaError`: it
+  stops the query with a message that says what broke.
+- **Bound everything:** every queue, buffer, retry count and loop has a stated limit.
+  Reaching the limit is a clear error, never a hang. A run that stops making progress
+  is an error too.
+- **Deterministic:** the engines and the simulation read no clock and no randomness of
+  their own. The same query, data, settings and seed give the same run, step for step.
 
 ## Work
 
@@ -81,6 +92,9 @@ read the ones that concern it.
   parameter properties). Imports end in `.ts`.
 - Every file starts with a comment saying what it is and how it works. Comments explain
   why, in full sentences.
+- A number's name ends with its unit: `spillBytes`, `latencyMs`.
+- Push `if`s up and `for`s down: the caller decides which case applies, and the
+  functions it calls do one thing, over a whole batch.
 - Tests mirror `src/` in `test/`. Query results are checked against SQLite
   (`node:sqlite`); a change to execution adds its configuration to
   `test/api/sql-vs-sqlite.test.ts` and a recovery test (stop a worker at many steps,
