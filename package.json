@@ -8,6 +8,7 @@
     "typecheck": "tsc --noEmit",
     "build": "node tools/build.mjs",
     "dev": "node tools/build.mjs --serve",
+    "tla": "node tools/tla.mjs",
     "check": "npm run typecheck && npm test"
   },
   "dependencies": {

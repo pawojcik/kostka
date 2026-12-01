@@ -86,6 +86,9 @@ src/
                 Preact app (app/; each engine's own views in app/engines/)
 test/           mirrors src/; results are checked against SQLite (node:sqlite)
 tools/build.mjs builds the workbench (esbuild) into docs/
+tools/tla.mjs   npm run tla: model-checks tla/ with TLC (a pinned tla2tools.jar)
+tla/            the TLA+ model of kostka's coordinator protocol (KostkaProtocol.tla),
+                its small instances (MC*.tla, MC*.cfg) and its known bugs (KNOWN.md)
 docs/           GitHub Pages: the built workbench (not committed), plus the taxi data,
                 engine-comparison.html and spark-job-lab.html
 .github/        the workflow that tests, builds and deploys to GitHub Pages
@@ -839,6 +842,148 @@ the step it appeared at, values that change keep their history by step, and the
 rest is kept per step as a frame that shares what the step did not touch with the
 frame before.
 
+## The model (`tla/`)
+
+The protocol between the coordinator and the workers has many parts that meet:
+splits made when a pipeline is ready, queues with room for k splits, attempts,
+events that arrive late, outputs lost with a node, splits that run again from
+lineage, buffers sealed and released. The tests run queries and stop nodes, but
+they see only the orders of events the simulation happens to produce. A bug that
+needs a rarer order (an event of an old attempt arriving after its split ran again,
+a node stopping while a pipeline runs again) could go unseen.
+
+So the protocol also has a **model** in TLA+ (`tla/KostkaProtocol.tla`). TLA+
+describes a system as a **state** and the **steps** that may change it. **TLC**, its
+model checker, takes a small instance (`tla/MC*.tla` and `tla/MC*.cfg`), explores
+**every** order of steps, and checks the properties in every state it reaches. A model
+checks the design, not the code: its names follow the code (`coordinator/state.ts`)
+so the two can be read side by side.
+
+**What it leaves out.** Rows: a file split reads one **token** (its file), and an
+output carries the tokens its split read, which is enough to say that nothing is lost
+or counted twice. Memory and spilling (out of memory is a split that fails with an
+error), time and the cost model, how many rows a split holds, and the workbench. The
+coordinator's policies are left out too: which worker gets a split, how a buffer's
+outputs are cut into splits and who owns a partition are **free** in the model, any
+choice the rules allow. The code's choice (least loaded first, most bytes held
+first) is one of them, so the model checks every policy at once.
+
+**Not modeled yet.** The model has pipelines that read files or a buffer's outputs
+and write to a buffer or the result. Build sides read whole, an idle worker taking
+over a partition, a Limit's `Enough` and runtime filters have room in the constants
+(the plan's shape), but not yet steps: an `ASSUME` in the model refuses an instance
+that uses them.
+
+**The state.** `workerUp` (whether each worker's node is up) and `cluster` (the
+coordinator's view: up or gone); each pipeline's status; the splits, each with what
+it reads (a file, or outputs), its status, worker and attempt; the outputs, keyed
+`(split, partition)`, each available, lost or released, with the worker holding it,
+the attempt that made it and its tokens; each buffer's status; partition owners; each
+worker's queue per pipeline and the pieces it holds; the coordinator's `inbox` of
+events; the `result` (the tokens each result split reported); and the query: running,
+done or failed.
+
+**The steps**, each one action as the code takes it:
+
+- `Ready(p)`: the pipelines `p` depends on are done; its splits are made, one per
+  file, or any cut of each partition's outputs into groups (one group when it reads
+  them whole). Partitions without a live owner get one.
+- `Dispatch(i, w)`: split `i` is pending and not blocked, `w` is up, owns the split's
+  partition (or the split reads a file), and has room: fewer than `QueueDepth` splits
+  of the pipeline queued. It runs with attempt + 1; `AddSplits` reaches `w` at once,
+  with where the outputs it reads are.
+- `Run(w, p)`: worker `w` runs the head of its queue. If a piece it reads is on a
+  worker that is gone it sends `SplitFailed` (lost); otherwise `SplitDone` with its
+  outputs' tokens, by partition. `RunFails(w, p)`: the split fails with an error
+  instead (out of memory), when the instance allows errors (`Errors`).
+- `Receive(e)`: the coordinator takes an event from its inbox and handles it as
+  `Coordinator.on` does. Any event may come first, since the simulation delivers
+  events in the order of their simulated time, not the order they were sent. Two
+  kinds are **urgent**, handled before anything else happens: a `WorkerGone`, which
+  the simulation hands over at once, and a `SplitFailed` with an error, which fails
+  the query (until it arrives, the state is the same as with the split's `SplitDone`
+  on its way, which the model has anyway; letting other steps happen first would
+  only multiply the states). Events of an old attempt, or from a worker that is
+  gone, change nothing. A
+  `SplitDone` makes the outputs available and keeps the result's tokens, and when
+  every split is done the pipeline is done (its buffer sealed, buffers no reader needs
+  released, the query done when every pipeline is). A `SplitFailed` with a lost piece
+  puts the split back to pending; with an error the query fails.
+- `StopNode(n)`: at most `MaxStops` times. The node's workers lose their queues and
+  pieces, the events they sent that are still in the inbox are lost, and a
+  `WorkerGone` per worker is sent. Handling it is recovery, in the four parts of
+  `Coordinator.workerGone`: requeue, lose outputs, move partitions, and run again the
+  done splits whose lost outputs are still needed, back to the scans. With no worker
+  left the query fails.
+- Once the query is done or failed nothing more happens, as the simulation stops
+  stepping it.
+
+A split's states:
+
+```mermaid
+stateDiagram-v2
+  [*] --> pending: pipeline ready (splits made)
+  pending --> queued: Dispatch (inputs available, owner or file, room in queue)
+  queued --> done: SplitDone (same worker and attempt)
+  queued --> pending: WorkerGone (queued there), or SplitFailed lost
+  queued --> failed: SplitFailed (an error): the query fails
+  done --> pending: Recover (an output it made is lost or released, and still needed)
+  pending --> skipped: Enough (a Limit's gather holds enough)
+```
+
+**The properties.** Each is a definition at the end of `KostkaProtocol.tla`:
+
+- `TypeOK`: every variable has the shape it should. It catches a step that writes
+  something malformed (a status that does not exist, an output with no worker).
+- `NoDuplicateResult`: no result split reports twice, and no token is in the result
+  twice. It catches a coordinator that takes a `SplitDone` it should ignore (from an
+  old attempt, or a gone worker), or runs a result split again.
+- `ExactlyOnce`: when the query is done, the result holds every token of the scans
+  on its stream path exactly once. It catches lost data (an output lost and never
+  made again) and duplicated data (an output read twice).
+- `QueuesBounded`: no worker ever holds more than `QueueDepth` splits of one pipeline,
+  in its queue or as the coordinator counts them. It catches a dispatch that forgets
+  what is already queued.
+- `Terminates`: the query ends: done, unless a split failed with an error (then
+  failed), or every node stopped. It is checked with weak fairness of every step but
+  a node stopping and a split failing with an error: a step that can happen
+  eventually does. It catches a query that gets stuck (a split blocked forever, a
+  pipeline never ready) and a piece freed while a split still reads it. TLC also
+  reports a **deadlock**: a running query in which no step can happen.
+
+**Instances.** Each `tla/MC<name>.tla` gives the constants (the plan's pipelines and
+buffers, the workers and the node each is on), and `tla/MC<name>.cfg` sets
+`QueueDepth`, `MaxStops` (how many nodes may stop) and `Errors` (whether a split may
+fail with an error), and names the properties to check. The plans are kept small on
+purpose: the states grow fast with splits and workers, and each instance must finish
+in under 5 minutes on a Raspberry Pi.
+
+- `MCScan`: a scan of 3 files into a gather, then the result pipeline reading it, on
+  2 workers on 2 nodes, with `QueueDepth` 2 (as the code) and 1 stop.
+- `MCScanErrors`: the same plan with errors and no stop. An error can come at any
+  step, so with stops too it would triple the states; the two are checked apart.
+
+**Running it.** `npm run tla` checks every configuration; `npm run tla -- MCScan`
+checks one. It needs Java 17 or newer on `PATH` (Temurin from
+https://adoptium.net), and downloads a pinned `tla2tools.jar` into `.cache/tla/` once,
+checking its SHA-256 (it refuses a jar that does not match: delete it, and it is
+downloaded again). For each configuration it prints the distinct states and the time.
+On a failure it stops and prints TLC's output: the property violated and a
+counterexample, the states step by step from the start. TLC's output of each
+configuration is also in `.cache/tla/<name>.out`, written as it runs. CI runs it as
+its own job (`tla`), and a failure blocks the deploy; `npm test` does not need Java.
+
+**Known bugs.** The model follows the code as it is. When TLC finds a real bug (a
+behaviour the code can take that breaks a property), it is recorded and not fixed in
+the same change: `tla/KNOWN.md` says what happens step by step and which code it
+concerns, and `KNOWN` in `tools/tla.mjs` lists the property and the configuration.
+`npm run tla` then passes and prints the known bug when TLC reports exactly that
+violation, and fails when the violation is gone (a fix removes the entry) or another
+property breaks.
+
+**Changing the protocol** (`engines/kostka/protocol.ts`, the coordinator or the
+workers) changes the model in the same change, and `npm run tla` passes.
+
 ## Spark-style engine (`engines/spark/`)
 
 Most people who learn about distributed query engines meet Spark first. This engine
@@ -1175,3 +1320,9 @@ conflicts, time travel, revert), storage (Parquet round trips, statistics, sketc
 the writer (compaction, retries), CSV, NYC taxi loading, SSB and TPC-DS generation, the
 Session, where the Nodes tab's charts put each value of a node's series, and the
 time a worker's or an executor's units took.
+
+`npm run tla` is a separate check, with no part in `npm test`: TLC checks the model
+of the coordinator protocol (`tla/`) on every configuration (`MCScan` and
+`MCScanErrors` for now), and
+fails on any property violated except a known bug (see
+[The model](#the-model-tla)).

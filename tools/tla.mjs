@@ -1,0 +1,201 @@
+// Runs the model checks of the TLA+ model in tla/ (`npm run tla`): TLC, the TLA+
+// model checker, on every tla/MC*.cfg (each with the MC*.tla of the same name), or on
+// the ones named (`npm run tla -- MCScan`). It prints, for each configuration, the
+// distinct states TLC explored and the time it took, and stops at the first failure
+// with TLC's output, which has the counterexample.
+//
+// TLC is in tla2tools.jar. This script downloads the pinned release into .cache/tla/
+// once, checks its SHA-256, and refuses a jar that does not match. It needs `java`
+// (17 or newer) on PATH.
+//
+// Known bugs: when TLC finds that the code's protocol breaks a property, the bug is
+// recorded in tla/KNOWN.md and listed in KNOWN below, and nobody fixes the code in the
+// same change. A configuration with a known bug passes only when TLC reports exactly
+// that violation, and fails when the violation is gone (a fix must remove the entry)
+// or when another property breaks. TLC stops at the first violation, so a
+// configuration has at most one known bug.
+
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { join } from "node:path";
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+const tlaDir = join(root, "tla");
+const cacheDir = join(root, ".cache", "tla");
+
+/** The TLC release this repository is checked with. */
+const TLA_TOOLS = {
+  version: "1.7.4",
+  url: "https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar",
+  sha256: "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88",
+};
+const jarPath = join(cacheDir, "tla2tools.jar");
+
+/** Java 17 is the oldest that runs this TLC. */
+const MIN_JAVA = 17;
+
+/**
+ * Known bugs, one per configuration at most: { config, property, bug }. `property`
+ * is the name TLC reports (an invariant, a temporal property, or "Deadlock"); `bug`
+ * is one line, with the details in tla/KNOWN.md.
+ */
+const KNOWN = [];
+
+class Failure extends Error {}
+
+function fail(message) {
+  throw new Failure(message);
+}
+
+// --- Java and the jar -----------------------------------------------------------
+
+function checkJava() {
+  const r = spawnSync("java", ["-version"], { encoding: "utf8" });
+  const where = "Install a JRE, for example Temurin from https://adoptium.net/temurin/releases/, and put its bin/ folder on PATH.";
+  if (r.error) fail(`TLC needs Java ${MIN_JAVA} or newer, and there is no \`java\` on PATH. ${where}`);
+  // `java -version` prints to stderr: openjdk version "21.0.5" or java version "1.8.0_392"
+  const m = /version "(\d+)(?:\.(\d+))?/.exec(r.stderr + r.stdout);
+  if (!m) fail(`could not read the version of \`java\` from: ${(r.stderr + r.stdout).trim()}. TLC needs Java ${MIN_JAVA} or newer. ${where}`);
+  const major = m[1] === "1" ? Number(m[2]) : Number(m[1]);
+  if (major < MIN_JAVA) fail(`TLC needs Java ${MIN_JAVA} or newer, and \`java\` on PATH is Java ${major}. ${where}`);
+}
+
+const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+
+/** The pinned tla2tools.jar in .cache/tla/: downloaded once, and checked every time. */
+async function ensureJar() {
+  if (existsSync(jarPath)) {
+    const got = sha256(readFileSync(jarPath));
+    if (got !== TLA_TOOLS.sha256) {
+      fail(`${jarPath} has SHA-256 ${got}, not the pinned ${TLA_TOOLS.sha256} (tla2tools.jar ${TLA_TOOLS.version}): it is damaged or another version, so it is not run. Delete it (rm ${jarPath}) and run npm run tla again to download it.`);
+    }
+    return;
+  }
+  mkdirSync(cacheDir, { recursive: true });
+  console.log(`downloading tla2tools.jar ${TLA_TOOLS.version} into .cache/tla/ (once)`);
+  const res = await fetch(TLA_TOOLS.url);
+  if (!res.ok) fail(`could not download ${TLA_TOOLS.url}: HTTP ${res.status}. Check the network and run again.`);
+  const bytes = Buffer.from(await res.arrayBuffer());
+  const got = sha256(bytes);
+  if (got !== TLA_TOOLS.sha256) fail(`the download of ${TLA_TOOLS.url} has SHA-256 ${got}, not the pinned ${TLA_TOOLS.sha256}: it was not saved. Run again; if it keeps happening, the release changed and tools/tla.mjs needs a new pin.`);
+  // written whole, then renamed, so that a stopped download never leaves half a jar
+  writeFileSync(`${jarPath}.part`, bytes);
+  renameSync(`${jarPath}.part`, jarPath);
+}
+
+// --- TLC ------------------------------------------------------------------------
+
+/** The names a configuration lists under a section: `keyword` is "INVARIANT" or
+ * "PROPERTY" (each also has a plural form). A section runs until the next keyword,
+ * a word in capitals at the start of a line. */
+function listed(cfg, keyword) {
+  const head = new RegExp(`^${keyword === "PROPERTY" ? "PROPERT(Y|IES)" : "INVARIANTS?"}\\b`);
+  const names = [];
+  let inside = false;
+  for (const line of cfg.split("\n").map((l) => l.replace(/\\\*.*$/, "").trim())) {
+    if (/^[A-Z]+(\s|$)/.test(line)) inside = head.test(line);
+    if (inside) names.push(...line.replace(head, "").split(/\s+/).filter(Boolean));
+  }
+  return names;
+}
+
+/** The property TLC reports as violated, null when it found none, or undefined when
+ * TLC failed for another reason (a parse error, a failed ASSUME, an evaluation error). */
+function violation(out, code, cfg) {
+  if (code === 0 && /Model checking completed\. No error has been found\./.test(out)) return null;
+  const inv = /Error: Invariant (\w+) is violated/.exec(out);
+  if (inv) return inv[1];
+  const act = /Error: Action property (\w+) is violated/.exec(out);
+  if (act) return act[1];
+  if (/Error: Deadlock reached/.test(out)) return "Deadlock";
+  if (/Error: Temporal properties were violated/.test(out)) {
+    // TLC does not say which one: it is the one, when the configuration has one
+    const names = listed(cfg, "PROPERTY");
+    return names.length === 1 ? names[0] : `one of the temporal properties (${names.join(", ")})`;
+  }
+  return undefined;
+}
+
+const MS_PER_MIN = 60_000;
+function duration(ms) {
+  const s = Math.round(ms / 1000);
+  return s < 60 ? `${s} s` : `${Math.floor(ms / MS_PER_MIN)} min ${s % 60} s`;
+}
+
+/** Runs TLC on one configuration; returns true when it passed. */
+function check(name) {
+  const cfgPath = join(tlaDir, `${name}.cfg`);
+  const cfg = readFileSync(cfgPath, "utf8");
+  // TLC writes into a file as it goes, so that a long run can be followed with
+  // `tail -f .cache/tla/<name>.out`
+  const outPath = join(cacheDir, `${name}.out`);
+  const fd = openSync(outPath, "w");
+  const start = performance.now();
+  const r = spawnSync("java", [
+    // English number formats whatever the machine's locale, for the counts read below
+    "-Duser.language=en", "-Duser.country=US",
+    "-XX:+UseParallelGC", "-cp", jarPath, "tlc2.TLC",
+    "-config", `${name}.cfg`, "-workers", "auto", "-cleanup",
+    "-metadir", join(cacheDir, "states", name),
+    `${name}.tla`,
+  ], { cwd: tlaDir, stdio: ["ignore", fd, fd] });
+  const ms = performance.now() - start;
+  closeSync(fd);
+  if (r.error) fail(`could not run TLC on ${name}: ${r.error.message}`);
+  const out = readFileSync(outPath, "utf8");
+  // the last count is the total (the ones before are progress reports)
+  const counts = [...out.matchAll(/([\d,]+) distinct states found/g)];
+  const states = counts.length ? Number(counts[counts.length - 1][1].replaceAll(",", "")).toLocaleString("en") : "?";
+  const found = violation(out, r.status, cfg);
+  const known = KNOWN.find((k) => k.config === name);
+  const head = `${name}: ${states} distinct states, ${duration(ms)}`;
+  if (found === undefined) {
+    console.log(`${head}: TLC failed (exit ${r.status})\n\n${out}`);
+    return false;
+  }
+  if (found === null && !known) {
+    console.log(`${head}: every property holds (${[...listed(cfg, "INVARIANT"), ...listed(cfg, "PROPERTY")].join(", ")})`);
+    return true;
+  }
+  if (found === null) {
+    console.log(`${head}: the known bug (${known.property}) no longer happens. If it was fixed, remove its entry from KNOWN in tools/tla.mjs and from tla/KNOWN.md.`);
+    return false;
+  }
+  if (known && found === known.property) {
+    console.log(`${head}: known bug, ${known.property} is violated: ${known.bug} (tla/KNOWN.md)`);
+    return true;
+  }
+  console.log(`${head}: ${found} is violated${known ? ` (the known bug here is ${known.property})` : ""}. TLC's output, with the counterexample, is below and in .cache/tla/${name}.out.\n\n${out}`);
+  return false;
+}
+
+// --- main -----------------------------------------------------------------------
+
+async function main() {
+  const args = process.argv.slice(2);
+  const all = readdirSync(tlaDir).filter((f) => /^MC\w*\.cfg$/.test(f)).map((f) => f.slice(0, -4)).sort();
+  for (const a of args) {
+    if (a.startsWith("-")) fail(`unknown option ${a}. Usage: npm run tla [-- <configuration>...], with configurations among ${all.join(", ")}.`);
+    if (!all.includes(a)) fail(`there is no configuration ${a} (tla/${a}.cfg). The configurations are ${all.join(", ")}.`);
+  }
+  for (const k of KNOWN) {
+    if (!all.includes(k.config)) fail(`the known bug "${k.bug}" in tools/tla.mjs is for ${k.config}, and there is no tla/${k.config}.cfg. Fix or remove the entry.`);
+  }
+  checkJava();
+  await ensureJar();
+  const names = args.length ? args : all;
+  for (const name of names) {
+    if (!check(name)) {
+      process.exitCode = 1;
+      return;
+    }
+  }
+}
+
+main().catch((e) => {
+  if (!(e instanceof Failure)) throw e;
+  console.error(`npm run tla: ${e.message}`);
+  process.exitCode = 1;
+});

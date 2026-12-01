@@ -85,6 +85,9 @@ read the ones that concern it.
   not committed: on every push to `main`, `.github/workflows/deploy.yml` tests, builds
   and deploys `docs/` to GitHub Pages.
 - `npm run dev`: rebuilds on change and serves http://localhost:8765 (unminified).
+- `npm run tla`: model-checks the protocol's TLA+ model in `tla/` with TLC (needs
+  Java 17+; `npm run tla -- MCScan` checks one configuration). Not part of `npm test`;
+  CI runs it as its own job.
 
 ## Code and tests
 
@@ -102,6 +105,8 @@ read the ones that concern it.
 - A test must fail when what it checks breaks: remove the rule or the call it is for
   and see it fail, use setups where two kinds of id differ (2 runners per node), and
   assert that a loop over cases reaches every case it is meant for.
+- A change to the protocol (`engines/kostka/protocol.ts`, the coordinator or the
+  workers) changes the model in `tla/` in the same change, and `npm run tla` passes.
 
 ## Writing
 

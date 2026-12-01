@@ -12,3 +12,5 @@ docs/worker.js
 docs/sqlite3.wasm
 docs/style.css
 docs/index.html
+# tla2tools.jar and TLC's files (npm run tla)
+.cache/
