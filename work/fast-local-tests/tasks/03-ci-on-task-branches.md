@@ -1,6 +1,6 @@
 ---
 id: 03-ci-on-task-branches
-status: todo
+status: in-progress
 depends_on: [01-local-tier, 02-affected-tests]
 origin: planned
 ---
