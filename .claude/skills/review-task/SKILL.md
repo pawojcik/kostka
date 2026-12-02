@@ -42,7 +42,7 @@ tier.
 
 Then check CI: the run on the branch's last commit must have passed. The task branch
 is `task/<project>/<task-id>`, and the last commit is `git -C <worktree> rev-parse
-HEAD`:
+HEAD` (the full id: with a short one, `gh` lists nothing):
 
 ```
 gh run list --branch task/<project>/<task-id> --commit <sha>

@@ -90,7 +90,8 @@ When the reviewer approves:
 
 1. **Check CI.** Merge only when CI passed on the branch's last commit:
    `gh run list --branch task/<project>/<id> --commit <sha>` shows a run that
-   succeeded, where `<sha>` is `git -C <worktree> rev-parse HEAD`. If the run failed,
+   succeeded, where `<sha>` is `git -C <worktree> rev-parse HEAD` (the full id: with
+   a short one, `gh` lists nothing). If the run failed,
    send the implementor back to fix it. If it is still running, wait for it
    (`gh run watch <run-id> --exit-status`). If CI or `gh` can't be reached, or the
    branch was never pushed, stop and tell the user: never merge without a green run.
@@ -194,7 +195,7 @@ Every task is `approved`, `dropped` or `blocked`. Then:
    project.
 5. **Commit and push:** commit the rest of `work/<name>/`, the ADRs, `LEARNINGS.md`
    and `AGENTS.md` (`<project>: done`), push `main`, and check that its CI run passes
-   (`gh run list --branch main --commit <sha>`, then `gh run watch <run-id>
+   (`gh run list --branch main --commit <full sha>`, then `gh run watch <run-id>
    --exit-status`): it runs the full tier and deploys the workbench. If it fails, fix
    it as an ad hoc task and push again. If CI can't be reached, tell the user.
 6. **Report to the user** in a few lines: the goals met and unreachable, the ADRs

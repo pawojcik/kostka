@@ -77,7 +77,7 @@ read the ones that concern it.
   `npm test` (the local tier) before you push; the full tier runs on CI, not here. A
   task pushes its branch to `task/<project>/<task-id>` at checkpoints
   (`git push -f origin HEAD:refs/heads/task/<project>/<task-id>`), goes on working,
-  and checks the run of its last commit (`gh run list --branch … --commit <sha>`,
+  and checks the run of its last commit (`gh run list --branch … --commit <full sha>`,
   `gh run watch <run-id> --exit-status`).
 - Done means: the type check and `npm test` pass, CI passed on the last commit (the
   full tier, the type check and `npm run tla`), `README.md` (and a tutorial in

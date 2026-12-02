@@ -157,6 +157,8 @@ your last commit has to pass, and a newer push cancels the run before it.
   gh run watch <run-id> --exit-status
   ```
 
+  `<sha>` is the full commit id (`git rev-parse HEAD`): with a short one, `gh` lists
+  nothing, as if there were no run. The run shows up a few seconds after the push.
   If it fails, fix it like any failing test, push again, and check the new run. When
   the failure is in a case the local tier skips but could cover cheaply, add that case
   to the local tier (`pick` in `test/helpers/tier.ts`).
