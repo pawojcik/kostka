@@ -1,6 +1,6 @@
 ---
 id: 02-buffers-owners-lineage
-status: todo
+status: in-progress
 depends_on: [01-runner-and-scan-model]
 origin: planned
 ---
