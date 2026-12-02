@@ -1,6 +1,7 @@
 // The cases the engine is checked on against SQLite: three small random tables with
 // nulls and duplicate keys, queries whose rows come back sorted (by a unique key) and
-// queries compared as multisets, and the cluster configurations to run them on.
+// queries compared as multisets, and the cluster configurations to run them on, with
+// the ones the local test tier keeps (test/helpers/tier.ts).
 import type { Value } from "../../src/core/types.ts";
 import type { Database } from "../../src/api/database.ts";
 import { Random } from "../../src/loaders/random.ts";
@@ -63,6 +64,10 @@ export const CONFIGS = [
   { cluster: { nodes: 2, batchRows: 16, splitRows: 20 }, settings: { workersPerNode: 3 } },
 ];
 
+/** The kostka configuration the local tier keeps: 3 workers on each of 2 nodes, with
+ * small batches and splits. (The golden fixture's local cases run 4 nodes.) */
+export const LOCAL_CONFIGS: readonly number[] = [4];
+
 /** The configurations every query runs on with the Spark-style engine (ADR 0002,
  * criterion 1): 1, 3 and 4 nodes; 1 and 2 cores; no broadcasts (-1) and every join
  * that can be broadcast (1 GB). Small batches on the larger clusters. And two
@@ -78,3 +83,8 @@ export const SPARK_CONFIGS = [
   ...[-1, 1 << 30].map((broadcastThreshold) => ({ engine: "spark", cluster: { nodes: 2, cores: 2, batchRows: 16 }, settings: { broadcastThreshold, executorsPerNode: 2, slotsPerExecutor: 3 } })),
   { engine: "spark", cluster: { nodes: 2, cores: 4 }, settings: {} },
 ];
+
+/** The Spark-style configuration the local tier keeps: 2 executors of 3 slots on each
+ * of 2 nodes of 2 cores (more slots than cores), with no broadcasts, so every join
+ * shuffles and a query has many stages. */
+export const LOCAL_SPARK_CONFIGS: readonly number[] = [12];

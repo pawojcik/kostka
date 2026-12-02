@@ -6,13 +6,14 @@
 // the simulated times changed then, by design (and with them the order of some
 // steps and of an unsorted result's rows), and the step counts did not. With 2 cores
 // per node they are the same too: a worker runs on one thread, which never waits for
-// a core.
+// a core. The local test tier runs every query on 4 nodes with 1 core.
 import { before, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import type { Database } from "../../src/api/database.ts";
 import { sqlCaseTables } from "../helpers/sql-cases.ts";
 import { GOLDEN_CASES, GOLDEN_FIXTURE, goldenOf, type GoldenRun } from "../helpers/golden.ts";
+import { pick } from "../helpers/tier.ts";
 
 const fixture = JSON.parse(readFileSync(GOLDEN_FIXTURE, "utf8")) as Record<string, GoldenRun>;
 
@@ -21,7 +22,9 @@ describe("kostka's steps and rows, against the fixture", () => {
   before(async () => {
     db = await sqlCaseTables();
   });
-  for (const cores of [1, 2]) for (const c of GOLDEN_CASES) {
+  // the cases on the third configuration (4 nodes) only, in the local tier
+  const cases = pick(GOLDEN_CASES, (c) => c.key.startsWith("2: "));
+  for (const cores of pick([1, 2], [0])) for (const c of cases) {
     test(`${c.key} · ${cores} core${cores === 1 ? "" : "s"}`, async () => {
       const o = { ...c.config, cluster: { ...c.config.cluster, cores, cpu: "model" as const } };
       const e = db.compile(c.sql, o).start();

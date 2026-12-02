@@ -34,8 +34,9 @@ jobs:
       - run: npm ci
       - name: Type check
         run: npx tsc --noEmit -p . --noUnusedLocals --noUnusedParameters
+      # Every case of every test: the full tier (npm test runs the local tier).
       - name: Tests
-        run: npm test
+        run: npm run test:full
 
   # The model checks of the coordinator protocol's TLA+ model (tla/), with TLC.
   # tools/tla.mjs downloads the pinned tla2tools.jar; TLC needs Java 17 or newer.

@@ -1,3 +1,8 @@
+// The NYC taxi sample (docs/): its tables, their pickup order, the time functions,
+// and every example query against SQLite on 1, 4 and 8 nodes.
+// Full tier only (KOSTKA_TESTS=full, test/helpers/tier.ts): loading the 100,000 trips
+// and copying them into SQLite takes about 15 s on a small machine before any test
+// runs, too much of the local tier's minute.
 import assert from "node:assert/strict";
 import { before, describe, test } from "node:test";
 import { readFileSync } from "node:fs";
@@ -7,10 +12,11 @@ import type { Database } from "../../src/api/database.ts";
 import { QUERIES } from "../../src/loaders/taxi/queries.ts";
 import { FILES, SCHEMA, TABLES } from "../../src/loaders/taxi/load.ts";
 import { assertRows } from "../helpers/compare.ts";
+import { full } from "../helpers/tier.ts";
 
 const files = Object.fromEntries(Object.entries(FILES).map(([t, p]) => [t, new Uint8Array(readFileSync(new URL(`../../docs/${p}`, import.meta.url)))]));
 
-describe("NYC taxi", () => {
+if (full) describe("NYC taxi", () => {
   let db: Database;
   let counts: Record<string, number>;
   const sqlite = new DatabaseSync(":memory:");

@@ -1,3 +1,9 @@
+// SSB at scale 0.01: the generated tables (schema, row counts, dates, order), and
+// every example query against SQLite on 1, 4 and 8 nodes.
+// Full tier only (KOSTKA_TESTS=full, test/helpers/tier.ts): generating the tables and
+// copying them into SQLite takes about 13 s on a small machine before any test runs,
+// too much of the local tier's minute. (The local tier still generates SSB, for the
+// Spark-style planner's tests.)
 import assert from "node:assert/strict";
 import { before, describe, test } from "node:test";
 import { DatabaseSync } from "node:sqlite";
@@ -6,12 +12,13 @@ import type { Database } from "../../src/api/database.ts";
 import { QUERIES } from "../../src/loaders/ssb/queries.ts";
 import { SCHEMA, TABLES, rowCounts } from "../../src/loaders/ssb/generate.ts";
 import { assertRows } from "../helpers/compare.ts";
+import { full } from "../helpers/tier.ts";
 
 const SCALE = 0.01;
 /** Q3.4 is the most selective query: at this scale it finds no rows. */
 const MAY_BE_EMPTY = new Set(["ssb3.4"]);
 
-describe("SSB", () => {
+if (full) describe("SSB", () => {
   let db: Database;
   let counts: Record<string, number>;
   const progress: [string, number, number][] = [];

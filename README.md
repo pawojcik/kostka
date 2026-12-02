@@ -25,11 +25,12 @@ const r = await db.query("select a + b as c from foo where a > 10");
 TypeScript run directly by Node (type stripping, Node 24 or later). Dependencies:
 `hyparquet` / `hyparquet-writer` (Parquet), `@sqlite.org/sqlite-wasm` (the catalog in
 the browser; Node uses the built-in `node:sqlite`), Preact and CodeMirror 6 (the
-workbench). `npm test` runs the tests, `npm run typecheck` the type checker,
-`npm run build` builds the workbench into `docs/`. On every push to `main`, GitHub
-Actions (`.github/workflows/deploy.yml`) runs the type check and the tests, and if they
-pass, builds the workbench and deploys `docs/` to GitHub Pages. The built files are not
-committed.
+workbench). `npm test` runs the local tier of the tests (under a minute),
+`npm run test:full` every test (see [Tests](#tests-test)), `npm run typecheck` the type
+checker, `npm run build` builds the workbench into `docs/`. On every push to `main`,
+GitHub Actions (`.github/workflows/deploy.yml`) runs the type check and every test, and
+if they pass, builds the workbench and deploys `docs/` to GitHub Pages. The built files
+are not committed.
 
 ## Layout
 
@@ -87,6 +88,7 @@ src/
 test/           mirrors src/; results are checked against SQLite (node:sqlite)
 tools/build.mjs builds the workbench (esbuild) into docs/
 tools/tla.mjs   npm run tla: model-checks tla/ with TLC (a pinned tla2tools.jar)
+tools/test.mjs  npm test: the local test tier, in 4 groups side by side
 tla/            the TLA+ model of kostka's coordinator protocol (KostkaProtocol.tla),
                 its small instances (MC*.tla, MC*.cfg) and its known bugs (KNOWN.md)
 docs/           GitHub Pages: the built workbench (not committed), plus the taxi data,
@@ -1294,8 +1296,46 @@ and copies `sqlite3.wasm`, the stylesheet and `index.html`.
 
 ## Tests (`test/`)
 
-`node --test`, mirroring `src/`. Query results are checked against SQLite
-(`node:sqlite`) on the same rows: hand-written queries over small tables (on kostka,
+`node --test`, mirroring `src/`, in two tiers:
+
+- **The full tier** (`npm run test:full`, and CI on every push): every case of every
+  test, each file in its own process. It takes about 30 s on CI, and about 6 minutes on
+  a small machine (a Raspberry Pi with 4 cores and 1 GB of memory).
+- **The local tier** (`npm test`): every test file, but the large matrices of cases run
+  a small, fixed part of their cases. It takes under a minute on that small machine.
+  Run it while you work; CI runs the full tier.
+
+A test picks its cases with `pick(cases, local)` from `test/helpers/tier.ts`: all of
+them in the full tier (`KOSTKA_TESTS=full`), and only the ones `local` names in the
+local tier, so the choice is written next to the cases, and is the same on every run.
+A test that loops over the cases it picked still checks that it reached each of them.
+A single test, or a whole file, that runs only in the full tier is declared under
+`if (full)`.
+What the local tier cuts:
+
+- SQL against SQLite: every query, on one kostka configuration (3 workers on each of
+  2 nodes) and one Spark-style one (2 executors of 3 slots on each of 2 nodes), not
+  all 20. Spark-style stages as barriers: every query on that one configuration.
+- The golden fixture: every query on 4 nodes with 1 core, not on 1, 3 and 4 nodes
+  with 1 and 2 cores.
+- Recovery: a worker or a node is stopped at one step of each query, not at every
+  third (or fourth) step; the Spark-style recovery runs revenue per city only. Every
+  node's metrics: the sort that spills only, and one stop per engine.
+- The Spark-style planner: no SSB Q4.1 at scale 0.1 (generating it takes about a
+  minute there), and the stages of SSB Q2.1 only, not of TPC-DS q65.
+- These files run only in the full tier, each saying why in its first comment: their
+  setup alone (generating or loading the tables, and copying them into SQLite) takes
+  too much of the minute: `test/loaders/tpcds.test.ts` (about 50 s),
+  `test/loaders/ssb.test.ts` (about 13 s) and `test/loaders/taxi.test.ts` (about 15 s).
+
+Starting a Node process for each test file costs about a second of CPU, so
+`tools/test.mjs` runs the local tier as 4 groups of files side by side, each group in
+one process (`node --test --test-isolation=none --test-shard=i/4`), and keeps Node's
+compile cache in `.cache/node`. Test files in a group share a process, so a test keeps
+its state in its own objects, not in globals.
+
+What the full tier checks: query results against SQLite (`node:sqlite`) on the same
+rows: hand-written queries over small tables (on kostka,
 and on the Spark-style engine with 1, 3 and 4 nodes, 1 and 2 cores, and broadcasts off
 or always, 2 executors of 3 slots per node, and the defaults on 4 cores), and every NYC taxi, SSB and TPC-DS example on 1, 4 and 8 nodes, ignoring
 row order unless the query sorts. The Spark-style engine's tests (`test/engines/spark/`)

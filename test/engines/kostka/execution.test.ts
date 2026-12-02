@@ -1,3 +1,7 @@
+// kostka's execution on the simulated cluster: the coordinator's protocol, splits and
+// partition owners, limits, memory and disk, recovery from a worker or a node stopped
+// at many steps (every third or fourth step before the query is done; the local test
+// tier stops at one of them), and several workers per node.
 import assert from "node:assert/strict";
 import { before, describe, test } from "node:test";
 import { OutOfDiskError, OutOfMemoryError, ExecutionError } from "../../../src/core/errors.ts";
@@ -6,6 +10,8 @@ import type { QueryOptions } from "../../../src/api/query.ts";
 import type { ExecEvent, Execution } from "../../../src/execution/engine.ts";
 import { SimExecution } from "../../../src/engines/kostka/sim.ts";
 import { tables } from "../../helpers/db.ts";
+import { stepsToDone } from "../../helpers/steps.ts";
+import { pick } from "../../helpers/tier.ts";
 
 let db: Database;
 before(async () => {
@@ -318,12 +324,15 @@ describe("execution: fault tolerance", () => {
   for (const [sql, o] of queries) {
     test(`a worker stopped at any step: the same result (${sql.slice(0, 40)}…)`, async () => {
       const want = await db.compile(sql, o).start().run();
-      const steps = (await run(sql, o)).execution.events.length;
-      let reruns = 0;
-      for (let at = 0; at < steps; at += 3) {
+      // every third step before the query is done; the local tier stops at one of them
+      const steps = await stepsToDone(db.compile(sql, o).start());
+      const stops = pick(Array.from({ length: Math.ceil(steps / 3) }, (_, i) => i * 3), [4]);
+      let reruns = 0, tried = 0;
+      for (const at of stops) {
         const e = db.compile(sql, o).start();
-        for (let i = 0; i < at && !e.done; i++) await e.step();
-        if (e.done) break;
+        for (let i = 0; i < at; i++) await e.step();
+        assert.ok(!e.done, `running after ${at} steps`);
+        tried++;
         e.stopNode(at % 2);
         const got = await e.run();
         assert.equal(key(got), key(want), `stopped W${at % 2} after ${at} steps`);
@@ -335,6 +344,7 @@ describe("execution: fault tolerance", () => {
         assert.ok(!st.units.some((u: any) => u.node === at % 2 && u.seq > gone));
         if (st.splits.some((s: any) => s.attempt > 1)) reruns++;
       }
+      assert.equal(tried, stops.length, "stopped at every step picked");
       assert.ok(reruns > 0, "some split ran again");
     });
   }
@@ -431,12 +441,16 @@ describe("execution: several workers per node", () => {
   test("a node stopped at any step takes both its workers: a WorkerGone for each, and the same result", async () => {
     const opts = o(2, 2);
     const want = key(await db.compile(sql, opts).start().run());
-    const steps = (await run(sql, opts)).execution.events.length;
+    // every fourth step before the query is done; the local tier stops at one of them
+    const steps = await stepsToDone(db.compile(sql, opts).start());
+    const every = Array.from({ length: Math.ceil(steps / 4) }, (_, i) => i * 4);
+    assert.ok(every.length >= 10, `${every.length} steps to stop at`);
+    const stops = pick(every, [4]);
     let tried = 0, reruns = 0;
-    for (let at = 0; at < steps; at += 4) {
+    for (const at of stops) {
       const e = kostka(db.compile(sql, opts).start());
-      for (let i = 0; i < at && !e.done; i++) await e.step();
-      if (e.done) break;
+      for (let i = 0; i < at; i++) await e.step();
+      assert.ok(!e.done, `running after ${at} steps`);
       // the stops take node 0 and node 1 in turn
       const n = (at / 4) % 2;
       e.stopNode(n);
@@ -450,7 +464,7 @@ describe("execution: several workers per node", () => {
       if (st.splits.some((s: any) => s.attempt > 1)) reruns++;
       tried++;
     }
-    assert.ok(tried >= 10, `stopped at ${tried} steps`);
+    assert.equal(tried, stops.length, "stopped at every step picked");
     assert.ok(reruns > 0, "some split ran again");
   });
 

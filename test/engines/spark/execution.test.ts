@@ -12,6 +12,9 @@
 // - executors per node and slots per executor (nodes-as-machines, task 06): where the
 //   executors are, their slots and the default shuffle partitions; a node stopped
 //   with 2 executors on it; each task's memory share; more slots than cores.
+// The local test tier runs stages as barriers on one of the configurations
+// (sql-cases.ts), stops a node at one step of revenue per city only, and at one step
+// of the query on 2 executors per node.
 import assert from "node:assert/strict";
 import { before, describe, test } from "node:test";
 import type { DatabaseSync } from "node:sqlite";
@@ -25,7 +28,9 @@ import { QUERIES as SSB } from "../../../src/loaders/ssb/queries.ts";
 import { QUERIES as SAMPLE } from "../../../src/loaders/sample/queries.ts";
 import { assertRows } from "../../helpers/compare.ts";
 import { sqliteCopy, tables } from "../../helpers/db.ts";
-import { SORTED, SPARK_CONFIGS, UNSORTED, sqlCaseTables } from "../../helpers/sql-cases.ts";
+import { LOCAL_SPARK_CONFIGS, SORTED, SPARK_CONFIGS, UNSORTED, sqlCaseTables } from "../../helpers/sql-cases.ts";
+import { stepsToDone } from "../../helpers/steps.ts";
+import { pick } from "../../helpers/tier.ts";
 
 function spark(db: Database, sql: string, o: QueryOptions = {}): SparkExecution {
   const e = db.compile(sql, { ...o, engine: "spark" }).start();
@@ -45,15 +50,17 @@ function overlapOf(spans: readonly { start_ms: number; end_ms: number }[]): numb
 type Unit = { stage: number; start_ms: number; end_ms: number; node: number; thread: number; failed: string | null; seq: number };
 
 describe("Spark-style: stages are barriers", () => {
+  const configs = pick(SPARK_CONFIGS, LOCAL_SPARK_CONFIGS);
   let db: Database;
   before(async () => {
     db = await sqlCaseTables();
   });
 
   test("no task of a stage starts before every task of its parents has finished", async () => {
-    let checked = 0;
+    let checked = 0, runs = 0;
     for (const sql of [...SORTED, ...UNSORTED]) {
-      for (const o of SPARK_CONFIGS) {
+      for (const o of configs) {
+        runs++;
         const e = spark(db, sql, o);
         await e.run();
         const units = e.state().units as unknown as Unit[];
@@ -69,7 +76,10 @@ describe("Spark-style: stages are barriers", () => {
         }
       }
     }
-    assert.ok(checked > 300, `checked ${checked} stages`);
+    assert.equal(runs, (SORTED.length + UNSORTED.length) * configs.length, "every query on every configuration picked");
+    // the check is not empty: a run checks more than one stage on average (660 stages
+    // in 405 runs in the full tier)
+    assert.ok(checked > runs, `checked ${checked} stages in ${runs} runs`);
   });
 });
 
@@ -139,20 +149,27 @@ describe("Spark-style: recovery", () => {
     return { resubmit, fetch };
   }
 
-  for (const [name, load, sql] of cases) {
+  // the local tier runs revenue per city only, and stops at one of its steps, where
+  // a stage is resubmitted and a fetch fails
+  for (const [name, load, sql] of pick(cases, [1])) {
     test(`a node stopped at each of 20 steps: the same rows (${name}, 3 nodes)`, async () => {
       const db = await load();
       const o: QueryOptions = { cluster: { nodes: 3, cpu: "model" } };
       const clean = spark(db, sql, o);
       const want = await clean.run();
       const steps = clean.events.length;
-      let resubmitted = 0;
-      for (let i = 0; i < 20; i++) {
+      // 20 steps evenly spaced over the run's events, and of them the ones before
+      // the query is done
+      const done = await stepsToDone(spark(db, sql, o));
+      const stops = pick(Array.from({ length: 20 }, (_, i) => i).filter((i) => Math.floor((i * steps) / 20) < done), [3]);
+      let resubmitted = 0, tried = 0;
+      for (const i of stops) {
         const at = Math.floor((i * steps) / 20);
         const n = i % 3;
         const e = spark(db, sql, o);
-        for (let k = 0; k < at && !e.done; k++) await e.step();
-        if (e.done) continue;
+        for (let k = 0; k < at; k++) await e.step();
+        assert.ok(!e.done, `running after ${at} steps`);
+        tried++;
         const need = needs(e, n);
         e.stopNode(n);
         const got = await e.run();
@@ -168,6 +185,7 @@ describe("Spark-style: recovery", () => {
         if (need.fetch) assert.ok(kinds.includes("FetchFailed"), `stopped node ${n} after ${at} steps: FetchFailed`);
         if (kinds.includes("FetchFailed")) fetchFailures++;
       }
+      assert.equal(tried, stops.length, "stopped at every step picked");
       assert.ok(resubmitted > 0, "some stop lost shuffle files a later stage needed");
     });
   }
@@ -260,12 +278,19 @@ describe("Spark-style: executors per node and slots per executor", () => {
     const rows = key(await clean.run());
     assert.equal(rows, key(want()));
     const steps = clean.events.length;
+    // about 24 steps evenly spaced over the run's events, before the query is done;
+    // the local tier stops at one of them
+    const done = await stepsToDone(spark(db, sql, opts));
+    const stride = Math.max(1, Math.floor(steps / 24));
+    const every = Array.from({ length: Math.ceil(done / stride) }, (_, i) => i * stride);
+    assert.ok(every.length >= 10, `${every.length} steps to stop at`);
+    const stops = pick(every, [4]);
     let tried = 0, resubmitted = 0;
-    for (let at = 0; at < steps; at += Math.max(1, Math.floor(steps / 24))) {
+    for (const at of stops) {
       const e = spark(db, sql, opts);
-      for (let k = 0; k < at && !e.done; k++) await e.step();
-      if (e.done) break;
-      const n = tried % 2;
+      for (let k = 0; k < at; k++) await e.step();
+      assert.ok(!e.done, `running after ${at} steps`);
+      const n = (at / stride) % 2;
       e.stopNode(n);
       const lost = e.events.flatMap((x) => x.messages).filter((m) => m.type === "ExecutorLost").map((m) => m.text);
       assert.deepEqual(lost, [`ExecutorLost: executor ${n}`, `ExecutorLost: executor ${n + 2}`], `stopped node ${n} after ${at} steps: an ExecutorLost for each of its executors`);
@@ -278,7 +303,7 @@ describe("Spark-style: executors per node and slots per executor", () => {
       if (e.events.some((x) => x.kind === "StageResubmitted")) resubmitted++;
       tried++;
     }
-    assert.ok(tried >= 10, `stopped at ${tried} steps`);
+    assert.equal(tried, stops.length, "stopped at every step picked");
     assert.ok(resubmitted > 0, "some stop lost shuffle files a later stage needed");
   });
 

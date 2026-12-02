@@ -1,3 +1,8 @@
+// TPC-DS at scale 0.01: the generated tables (schema, row counts, keys, date order,
+// determinism), and every example query against SQLite on 1, 4 and 8 nodes.
+// Full tier only (KOSTKA_TESTS=full, test/helpers/tier.ts): generating the tables and
+// copying them into SQLite takes about 50 s on a small machine before any test runs,
+// most of the local tier's minute.
 import assert from "node:assert/strict";
 import { before, describe, test } from "node:test";
 import { DatabaseSync } from "node:sqlite";
@@ -7,10 +12,11 @@ import { QUERIES } from "../../src/loaders/tpcds/queries.ts";
 import { SCHEMA, TABLES, dateSk, rowCounts } from "../../src/loaders/tpcds/generate.ts";
 import { daysOf } from "../../src/core/types.ts";
 import { assertRows } from "../helpers/compare.ts";
+import { full } from "../helpers/tier.ts";
 
 const SCALE = 0.01;
 
-describe("TPC-DS", () => {
+if (full) describe("TPC-DS", () => {
   let db: Database;
   let counts: Record<string, number>;
   const progress: [string, number, number][] = [];

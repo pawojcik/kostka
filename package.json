@@ -4,7 +4,8 @@
   "type": "module",
   "description": "A small OLAP engine for learning: SQL over Parquet files, run on a simulated cluster in the browser",
   "scripts": {
-    "test": "node --test \"test/**/*.test.ts\"",
+    "test": "node tools/test.mjs",
+    "test:full": "KOSTKA_TESTS=full NODE_COMPILE_CACHE=.cache/node node --test \"test/**/*.test.ts\"",
     "typecheck": "tsc --noEmit",
     "build": "node tools/build.mjs",
     "dev": "node tools/build.mjs --serve",

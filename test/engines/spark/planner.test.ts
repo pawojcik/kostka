@@ -10,6 +10,8 @@
 //   BroadcastExchange plus one, and each stage's task count (SSB Q2.1, TPC-DS q65).
 // - the settings are checked: executorsPerNode 1 to 8, slotsPerExecutor 1 to 64 or
 //   "auto" (task 06 of nodes-as-machines, criterion 5).
+// The local test tier skips SSB Q4.1 at scale 0.1 (generating it takes about a minute
+// on a small machine) and counts the stages of SSB Q2.1 only, so it loads no TPC-DS.
 import assert from "node:assert/strict";
 import { before, describe, test } from "node:test";
 import { openDatabase } from "../../../src/node.ts";
@@ -28,6 +30,7 @@ import { KostkaError } from "../../../src/core/errors.ts";
 import { QUERIES as SSB } from "../../../src/loaders/ssb/queries.ts";
 import { QUERIES as TPCDS } from "../../../src/loaders/tpcds/queries.ts";
 import { QUERIES as SAMPLE } from "../../../src/loaders/sample/queries.ts";
+import { full, pick } from "../../helpers/tier.ts";
 
 const sql = (list: readonly { id: string; sql: string }[], id: string) => {
   const q = list.find((x) => x.id === id);
@@ -67,7 +70,7 @@ describe("the Spark-style planner: broadcast or shuffle", () => {
     assert.ok(!ops(spark(db, ORDERS_FROM_ONE_CITY, { settings: { broadcastThreshold: -1 } })).some((o) => o instanceof BroadcastHashJoinExec));
   });
 
-  test("SSB Q4.1 at scale 0.1 has both kinds of join", async () => {
+  if (full) test("SSB Q4.1 at scale 0.1 has both kinds of join", async () => {
     const db = openDatabase();
     await db.loadSsb(0.1);
     const o = ops(spark(db, sql(SSB, "ssb4.1")));
@@ -172,18 +175,26 @@ describe("the Spark-style plan: each operator numbered once, with its plan node"
 });
 
 describe("the Spark-style planner: jobs, stages and tasks", () => {
-  let ssb: Database, tpcds: Database;
+  const cases = pick([
+    { name: "SSB Q2.1", load: (db: Database) => db.loadSsb(0.01), text: () => sql(SSB, "ssb2.1") },
+    { name: "TPC-DS q65", load: (db: Database) => db.loadTpcds(0.01), text: () => sql(TPCDS, "q65") },
+  ], [0]);
+  // each picked case's data, loaded once before the tests
+  const dbs = new Map<string, Database>();
   before(async () => {
-    ssb = openDatabase();
-    await ssb.loadSsb(0.01);
-    tpcds = openDatabase();
-    await tpcds.loadTpcds(0.01);
+    for (const c of cases) {
+      const db = openDatabase();
+      await c.load(db);
+      dbs.set(c.name, db);
+    }
   });
 
-  for (const [name, db, text] of [["SSB Q2.1", () => ssb, () => sql(SSB, "ssb2.1")], ["TPC-DS q65", () => tpcds, () => sql(TPCDS, "q65")]] as const) {
+  for (const { name, text } of cases) {
     for (const cluster of [{ nodes: 1, cores: 1 }, { nodes: 3, cores: 2 }]) {
       test(`${name} on ${cluster.nodes} node(s) × ${cluster.cores} core(s)`, () => {
-        const e = spark(db(), text(), { cluster });
+        const db = dbs.get(name);
+        assert.ok(db, `${name}'s data was loaded`);
+        const e = spark(db, text(), { cluster });
         const all = ops(e);
         const shuffles = all.filter((o): o is ShuffleExchange => o instanceof ShuffleExchange);
         const broadcasts = all.filter((o) => o instanceof BroadcastExchange);
