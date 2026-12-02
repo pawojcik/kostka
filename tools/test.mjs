@@ -12,6 +12,9 @@
 // here and not in the full tier, so tests keep their state in their own objects.
 // Node's compile cache (.cache/node) keeps the compiled code between runs.
 //
+// Given test files as arguments (as `npm run test:changed` gives them), it runs only
+// those, in as many groups as there are files, up to SHARDS.
+//
 // It prints each group's output when the group ends, then the totals, and exits with
 // 1 if any test failed. A group that runs longer than SHARD_LIMIT_MS is stopped, and
 // counts as failed.
@@ -21,8 +24,12 @@ import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
-/** How many groups of test files run side by side. */
-const SHARDS = 4;
+/** The test files to run: those given, or every one. */
+const given = process.argv.slice(2);
+const files = given.length > 0 ? given : ["test/**/*.test.ts"];
+
+/** How many groups of test files run side by side: 4, or fewer when fewer files are given. */
+const SHARDS = given.length > 0 ? Math.min(4, given.length) : 4;
 
 /** The longest a group may run: far above the local tier's minute, so reaching it
  * means a test hangs. */
@@ -31,7 +38,7 @@ const SHARD_LIMIT_MS = 10 * 60 * 1000;
 /** Runs group `i` (1 to SHARDS), and resolves with its output and whether it passed. */
 function runShard(i) {
   return new Promise((resolve) => {
-    const args = ["--test", "--test-isolation=none", `--test-shard=${i}/${SHARDS}`, "test/**/*.test.ts"];
+    const args = ["--test", "--test-isolation=none", `--test-shard=${i}/${SHARDS}`, ...files];
     const child = spawn(process.execPath, args, {
       cwd: root,
       env: { ...process.env, KOSTKA_TESTS: "local", NODE_COMPILE_CACHE: ".cache/node" },
@@ -60,7 +67,8 @@ function count(output, name) {
 }
 
 const startMs = performance.now();
-console.log(`The local test tier, in ${SHARDS} groups side by side (npm run test:full runs every case).`);
+const which = given.length > 0 ? `${given.length} test file${given.length === 1 ? "" : "s"}` : "every test file";
+console.log(`The local test tier, ${which}, in ${SHARDS} group${SHARDS === 1 ? "" : "s"} side by side (npm run test:full runs every case).`);
 const shards = await Promise.all(
   Array.from({ length: SHARDS }, (_, k) =>
     runShard(k + 1).then((s) => {

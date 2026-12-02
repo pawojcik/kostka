@@ -1342,19 +1342,22 @@ changed since that commit from git (staged, unstaged and untracked), and runs, i
 local tier, only the test files whose imports reach one of them. It follows every
 relative import from each test file, transitively through `test/`, `src/` and `tools/`:
 `import … from`, `export … from`, `import("…")`, and `new URL("…", import.meta.url)`
-(so a change to `test/fixtures/golden-kostka.json` runs the golden test). It prints
-each test file it runs and the changed files that file reaches, and exits with
-`node --test`'s exit code. A change no test reaches (the README, a skill) runs nothing,
-and says so. A change to `package.json`, `package-lock.json` or `tsconfig.json`, or to
-a file in `test/helpers/` that no test imports (yet), runs every test file. Use it
-while you work; run `npm test` before you push.
+(so a change to `test/fixtures/golden-kostka.json` runs the golden test). Text in
+comments and strings that looks like an import counts too: it can only run more tests,
+never fewer. `test/architecture.test.ts` reads the files of `src/` as text instead of
+importing them (it checks the layers' imports), so any change under `src/` runs it;
+that rule is written out in `READS_AS_TEXT`, for a new test that reads files the same
+way. A change to `package.json`, `package-lock.json`, `tsconfig.json` or
+`tools/test.mjs`, or to a file in `test/helpers/` that no test imports (yet), runs
+every test file. A change no test reaches (the README, a skill) runs nothing, and says
+so. It prints each test file it runs and the changed files that file reaches, runs
+them with the local tier's runner (`tools/test.mjs`, given the files: up to 4 groups
+side by side; every file, as `npm test` does, when everything is selected), and exits
+1 when a test fails. Use it while you work; run `npm test` before you push.
 
-Its limits: most test files import `src/node.ts`, which reaches both engines, so a
-change in `src/core/`, `src/sql/` or an engine still runs most of them. That is
-correct: those tests do depend on it. And it follows imports only: a test that reads
-the source as text (`test/architecture.test.ts`, which checks the layers' imports)
-runs only when it imports what changed, so `npm test` and CI are still what catch a
-broken layer rule.
+Its limit: most test files import `src/node.ts`, which reaches both engines, so a
+change in `src/core/`, `src/sql/` or an engine still runs most of them, and then it
+takes about as long as `npm test`. That is correct: those tests do depend on it.
 
 What the full tier checks: query results against SQLite (`node:sqlite`) on the same
 rows: hand-written queries over small tables (on kostka,

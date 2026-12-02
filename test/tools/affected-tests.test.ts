@@ -1,12 +1,11 @@
 // The graph behind `npm run test:changed` (tools/affected-tests.ts): which test files a
 // change affects, and why. It runs `affectedTests` with no git, first on a small graph
-// made here, then on the repository's real files.
+// made here, then on the repository's real files (read with `readSources`, as the
+// script reads them).
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
-import { posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, test } from "node:test";
-import { affectedTests, describeAffected, importsOf, type Affected } from "../../tools/affected-tests.ts";
+import { affectedTests, describeAffected, importsOf, READS_AS_TEXT, readSources, RUNS_EVERY_TEST, type Affected } from "../../tools/affected-tests.ts";
 
 /** The selected test files and the changed files each reaches, for `some`; fails on `every`. */
 function some(a: Affected): Record<string, readonly string[]> {
@@ -94,11 +93,27 @@ describe("affectedTests on a small graph", () => {
     assert.deepEqual(affectedTests(files, []), { kind: "some", tests: [] });
   });
 
-  for (const changed of ["package.json", "package-lock.json", "tsconfig.json"]) {
+  const runsEvery = ["package.json", "package-lock.json", "tsconfig.json", "tools/test.mjs"];
+  test("the files that run every test are exactly these", () => {
+    assert.deepEqual(RUNS_EVERY_TEST, runsEvery);
+  });
+  for (const changed of runsEvery) {
     test(`${changed} selects every test file`, () => {
       assert.deepEqual(affectedTests(files, ["README.md", changed]), { kind: "every", changed, tests: ALL });
     });
   }
+
+  test("a test that reads src/ as text is selected by any change under src/, and only by those", () => {
+    assert.deepEqual(READS_AS_TEXT, [{ test: "test/architecture.test.ts", dir: "src/" }]);
+    const withArch = new Map([...files, ["test/architecture.test.ts", `import { readdirSync } from "node:fs";`]]);
+    assert.deepEqual(some(affectedTests(withArch, ["src/ui/app/view.tsx", "src/new.ts"])), {
+      "test/architecture.test.ts": ["src/new.ts", "src/ui/app/view.tsx"],
+      "test/ui/view.test.ts": ["src/ui/app/view.tsx"],
+    });
+    assert.deepEqual(some(affectedTests(withArch, ["test/helpers/db.ts", "README.md", "srcx/a.ts"])), { "test/api/api.test.ts": ["test/helpers/db.ts"] });
+    // Without the file, the rule selects nothing: it never names a test that isn't there.
+    assert.deepEqual(some(affectedTests(files, ["src/new.ts"])), {});
+  });
 
   test("a file in test/helpers/ that no test reaches selects every test file; a placed one does not", () => {
     assert.deepEqual(affectedTests(files, ["test/helpers/new.ts"]), { kind: "every", changed: "test/helpers/new.ts", tests: ALL });
@@ -117,30 +132,34 @@ describe("affectedTests on a small graph", () => {
 
 describe("affectedTests on the repository's real graph", () => {
   const root = fileURLToPath(new URL("../..", import.meta.url));
-  const files = new Map<string, string>();
-  for (const dir of ["src", "test", "tools"]) {
-    for (const entry of readdirSync(posix.join(root, dir), { recursive: true, withFileTypes: true })) {
-      if (!entry.isFile() || !/\.(ts|tsx)$/.test(entry.name)) continue;
-      const path = posix.relative(root, posix.join(entry.parentPath, entry.name));
-      files.set(path, readFileSync(posix.join(root, path), "utf8"));
-    }
-  }
+  const files = readSources(root);
   const tests = [...files.keys()].filter((p) => p.startsWith("test/") && p.endsWith(".test.ts")).sort();
 
-  test("the graph sees the real test files", () => {
+  test("readSources reads the .ts and .tsx files of src/, test/ and tools/, and nothing else", () => {
     assert.ok(tests.length > 30, `found ${tests.length} test files`);
-    assert.ok(tests.includes("test/tools/affected-tests.test.ts"));
+    for (const p of ["test/tools/affected-tests.test.ts", "src/ui/app/tutorial.tsx", "src/node.ts", "tools/affected-tests.ts", "test/helpers/tier.ts"]) assert.ok(files.has(p), p);
+    assert.ok(files.get("src/node.ts")?.includes("openDatabase"), "with each file's text");
+    assert.deepEqual([...files.keys()].filter((p) => !/^(src|test|tools)\/.*\.(ts|tsx)$/.test(p)), []);
   });
 
-  test("src/ui/app/tutorial.tsx: exactly the tests that import it transitively (none import it today)", () => {
+  test("test/architecture.test.ts reads src/ as text, as READS_AS_TEXT says", () => {
+    const text = files.get("test/architecture.test.ts") ?? "";
+    assert.match(text, /readdirSync/);
+    assert.match(text, /join\(root, "src"\)/);
+  });
+
+  test("src/ui/app/tutorial.tsx: exactly the tests that import it transitively (none today), and the architecture test", () => {
     // Who imports it: only the workbench's entry point, which no test imports.
     const importers = [...files].filter(([p, t]) => importsOf(p, t).includes("src/ui/app/tutorial.tsx")).map(([p]) => p);
     assert.deepEqual(importers, ["src/ui/main.tsx"]);
-    assert.deepEqual(some(affectedTests(files, ["src/ui/app/tutorial.tsx"])), {});
+    assert.deepEqual(some(affectedTests(files, ["src/ui/app/tutorial.tsx"])), { "test/architecture.test.ts": ["src/ui/app/tutorial.tsx"] });
   });
 
-  test("src/ui/app/charts.ts: exactly its own test", () => {
-    assert.deepEqual(some(affectedTests(files, ["src/ui/app/charts.ts"])), { "test/ui/charts.test.ts": ["src/ui/app/charts.ts"] });
+  test("src/ui/app/charts.ts: exactly its own test, and the architecture test", () => {
+    assert.deepEqual(some(affectedTests(files, ["src/ui/app/charts.ts"])), {
+      "test/architecture.test.ts": ["src/ui/app/charts.ts"],
+      "test/ui/charts.test.ts": ["src/ui/app/charts.ts"],
+    });
   });
 
   test("test/fixtures/golden-kostka.json: the golden test, through its helper's URL", () => {

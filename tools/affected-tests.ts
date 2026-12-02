@@ -4,27 +4,44 @@
 // A test file is affected when its import graph reaches a changed file. The graph is
 // read from the files' text: every relative `import … from "…"`, `export … from "…"`,
 // `import "…"`, `import("…")` and `new URL("…", import.meta.url)`, followed
-// transitively through `test/`, `src/` and `tools/`. A few files change how every test
-// runs (package.json, package-lock.json, tsconfig.json), and a changed file in
-// `test/helpers/` that no test reaches may be a helper not yet imported: either one
-// runs every test file. A changed file that no test reaches (a README, a skill) runs
-// none.
+// transitively through `test/`, `src/` and `tools/`. The patterns also match such text
+// inside comments and strings; that can only add edges, so it can only select more
+// tests, never fewer.
+//
+// Three more rules cover what imports don't show:
+// - A test that reads a folder as text instead of importing it (READS_AS_TEXT:
+//   test/architecture.test.ts reads all of `src/`) is selected by any change in it.
+// - A few files change how every test is installed, compiled or run (RUNS_EVERY_TEST:
+//   package.json, package-lock.json, tsconfig.json, tools/test.mjs): a change to one
+//   runs every test file.
+// - A changed file in `test/helpers/` that no test reaches may be a helper not yet
+//   imported: the graph cannot place it, so it runs every test file too.
+// A changed file that no test reaches (a README, a skill) runs none.
 //
 // The graph itself, `affectedTests`, reads no git and no file: it is given the files
-// and the changed paths, so it can be tested directly. The script around it (run when
-// this file is the program) takes the changed files from git: staged, unstaged and
-// untracked since HEAD, or since the commit given as its argument. It prints which
-// test files it runs and why, runs them with `node --test` in the local tier, and
-// exits with node's exit code.
-//
-// Its limit: it follows imports only. A test that reads the source as text
-// (test/architecture.test.ts) is selected only when it imports what changed; `npm test`
-// runs it, and CI runs everything.
+// and the changed paths, so it can be tested directly; `readSources` reads those files
+// from disk. The script around them (run when this file is the program) takes the
+// changed files from git: staged, unstaged and untracked since HEAD, or since the
+// commit given as its argument. It prints which test files it runs and why, runs them
+// with the local tier's runner, tools/test.mjs (every file as `npm test` does, or the
+// selected ones in the same side-by-side groups), and exits with its code: 1 when a
+// test failed.
 
+import { readdirSync, readFileSync } from "node:fs";
 import { posix } from "node:path";
 
-/** Files whose change can affect every test: how the tests are installed, compiled or run. */
-export const RUNS_EVERY_TEST: readonly string[] = ["package.json", "package-lock.json", "tsconfig.json"];
+/** Files whose change can affect every test: how the tests are installed, compiled or
+ * run (tools/test.mjs is the local tier's runner). */
+export const RUNS_EVERY_TEST: readonly string[] = ["package.json", "package-lock.json", "tsconfig.json", "tools/test.mjs"];
+
+/** Tests that read a folder's files as text, not through imports, and that folder: any
+ * change in it selects the test. */
+export const READS_AS_TEXT: readonly { readonly test: string; readonly dir: string }[] = [
+  { test: "test/architecture.test.ts", dir: "src/" },
+];
+
+/** The folders whose `.ts` and `.tsx` files make the graph. */
+export const SOURCE_DIRS: readonly string[] = ["src", "test", "tools"];
 
 /** The folder of the tests' shared helpers: a changed file in it that no test reaches
  * runs every test, since the graph cannot place it. */
@@ -68,8 +85,22 @@ export function importsOf(path: string, text: string): readonly string[] {
   return [...out].sort();
 }
 
-/** The test files that `changed` affects, given every source file of `test/`, `src/`
- * and `tools/` (repository path, with `/`, to its text). Paths in `changed` that no
+/** Every `.ts` and `.tsx` file of SOURCE_DIRS under `root`: its repository path (with
+ * `/`) to its text. The script and the tests read the graph with this one function. */
+export function readSources(root: string): Map<string, string> {
+  const files = new Map<string, string>();
+  for (const dir of SOURCE_DIRS) {
+    for (const entry of readdirSync(posix.join(root, dir), { recursive: true, withFileTypes: true })) {
+      if (!entry.isFile() || !/\.(ts|tsx)$/.test(entry.name)) continue;
+      const path = posix.relative(root, posix.join(entry.parentPath, entry.name));
+      files.set(path, readFileSync(posix.join(root, path), "utf8"));
+    }
+  }
+  return files;
+}
+
+/** The test files that `changed` affects, given every source file of SOURCE_DIRS
+ * (repository path, with `/`, to its text, as `readSources` gives them). Paths in `changed` that no
  * file has (a deleted file, a README, a fixture) still count: a file that imports a
  * deleted file is affected by its deletion. */
 export function affectedTests(files: ReadonlyMap<string, string>, changed: readonly string[]): Affected {
@@ -85,7 +116,9 @@ export function affectedTests(files: ReadonlyMap<string, string>, changed: reado
   for (const test of tests) {
     const reached = reach(test, imports);
     for (const r of reached) reachedByAny.add(r);
-    const hits = [...reached].filter((r) => changedSet.has(r)).sort();
+    const readDirs = READS_AS_TEXT.filter((r) => r.test === test).map((r) => r.dir);
+    const read = changed.filter((c) => readDirs.some((dir) => c.startsWith(dir)));
+    const hits = [...new Set([...[...reached].filter((r) => changedSet.has(r)), ...read])].sort();
     if (hits.length > 0) selected.push({ test, changed: hits });
   }
 
@@ -130,10 +163,10 @@ export function describeAffected(affected: Affected, since: string): readonly st
 
 if (import.meta.main) await main();
 
-/** The script: the changed files from git, the files from disk, then `node --test`. */
+/** The script: the changed files from git, the files from disk, then the local tier's
+ * runner on the affected test files. */
 async function main(): Promise<void> {
   const { spawnSync } = await import("node:child_process");
-  const { readdirSync, readFileSync } = await import("node:fs");
   const { fileURLToPath } = await import("node:url");
   const root = fileURLToPath(new URL("..", import.meta.url));
 
@@ -155,25 +188,14 @@ async function main(): Promise<void> {
   // commit; untracked files are listed apart. Both print paths from the repository root.
   const changed = [...new Set([...git("diff", "--name-only", since, "--"), ...git("ls-files", "--others", "--exclude-standard")])].sort();
 
-  const files = new Map<string, string>();
-  for (const dir of ["src", "test", "tools"]) {
-    for (const entry of readdirSync(posix.join(root, dir), { recursive: true, withFileTypes: true })) {
-      if (!entry.isFile() || !/\.(ts|tsx)$/.test(entry.name)) continue;
-      const path = posix.relative(root, posix.join(entry.parentPath, entry.name));
-      files.set(path, readFileSync(posix.join(root, path), "utf8"));
-    }
-  }
-
-  const affected = affectedTests(files, changed);
+  const affected = affectedTests(readSources(root), changed);
   for (const line of describeAffected(affected, since)) console.log(line);
-  const run = affected.kind === "every" ? affected.tests : affected.tests.map((s) => s.test);
-  if (run.length === 0) process.exit(0);
+  if (affected.kind === "some" && affected.tests.length === 0) process.exit(0);
 
+  // Every test file: the local tier exactly as `npm test` runs it. Some: the same
+  // runner, on those files only.
+  const files = affected.kind === "every" ? [] : affected.tests.map((s) => s.test);
   console.log("");
-  const result = spawnSync(process.execPath, ["--test", ...run], {
-    cwd: root,
-    env: { ...process.env, KOSTKA_TESTS: "local", NODE_COMPILE_CACHE: ".cache/node" },
-    stdio: "inherit",
-  });
+  const result = spawnSync(process.execPath, [posix.join(root, "tools/test.mjs"), ...files], { cwd: root, stdio: "inherit" });
   process.exit(result.status ?? 1);
 }
