@@ -48,3 +48,17 @@
 - **Seen:** 2026-12-02 (02)
 - **Evidence:** `test/architecture.test.ts` reads `src/` as text, so `test:changed` never selected it.
 - **Do:** when selecting tests by imports, list the tests that read files instead of importing them, and give each an explicit rule.
+
+### Agents can't push until a permission rule allows it
+
+- **Kind:** planning
+- **Seen:** 2026-12-02 (03)
+- **Evidence:** 03's push to `task/**` was refused by the permission check; the user added rules in `.claude/settings.json` for `git push origin HEAD:refs/heads/task/*` (with and without `-f`) and `git push origin --delete task/*`.
+- **Do:** when a plan has agents act outward (push, call a service), check first that the permission rules allow exactly that, and put the rule in the plan.
+
+### `gh run list --commit` needs the full commit id
+
+- **Kind:** gotcha
+- **Seen:** 2026-12-03 (03)
+- **Evidence:** the report of 03, round 1 addendum: a short sha listed nothing; the run also appears a few seconds after the push.
+- **Do:** pass `$(git rev-parse HEAD)` to `gh run list --commit`, and retry for a few seconds after pushing.

@@ -1,6 +1,6 @@
 # Fast local tests, full tests on CI
 
-- **Status:** In progress
+- **Status:** Done (2026-12-03)
 - **Affects:** `package.json`, `test/` (a new `test/helpers/tier.ts`, and the heavy test
   files), `tools/affected-tests.ts` (new), `tools/test.mjs` (new), `.github/workflows/deploy.yml`, `README.md`
   (Tests), `AGENTS.md`, `LEARNINGS.md`, `.claude/skills/implement-task/SKILL.md`,
@@ -223,3 +223,7 @@ None.
   (in up to 4 groups). Tests that read `src/` as text instead of importing it
   (`test/architecture.test.ts`) are selected by any change under `src/`
   (`READS_AS_TEXT`).
+- **03-ci-on-task-branches:** agents could not push until the user added permission
+  rules in `.claude/settings.json` (pushing and deleting `task/**` branches only). On
+  `task/**`, a newer push cancels the run of the commit before it; `main` is never
+  cancelled.

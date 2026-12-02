@@ -50,6 +50,9 @@ Every change is planned and run as work in `work/<name>/`:
   small change is a **single task**.
 - `plan-tasks`: split a project's spec into `tasks/NN-<slug>.md`, each with one goal
   and falsifiable acceptance criteria, depending on each other as a DAG.
+- A plan states a number (a count, a time target) or a remedy only after checking
+  how the code derives it, or measuring where the time goes: when a spec sets a
+  target, its first task measures before the plan names the fixes.
 - `run-project`: the orchestrator. It runs implementors (`implement-task`) in their
   own worktrees and fresh reviewers (`review-task`) until each task is approved, with
   no human approval, and keeps notes in the task files, `stats.md` and

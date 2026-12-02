@@ -1,0 +1,9 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(git push origin HEAD:refs/heads/task/*)",
+      "Bash(git push -f origin HEAD:refs/heads/task/*)",
+      "Bash(git push origin --delete task/*)"
+    ]
+  }
+}
