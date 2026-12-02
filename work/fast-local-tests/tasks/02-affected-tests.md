@@ -1,6 +1,6 @@
 ---
 id: 02-affected-tests
-status: todo
+status: in-progress
 depends_on: [01-local-tier]
 origin: planned
 ---
