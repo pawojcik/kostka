@@ -132,7 +132,7 @@ if (import.meta.main) await main();
 
 /** The script: the changed files from git, the files from disk, then `node --test`. */
 async function main(): Promise<void> {
-  const { execFileSync, spawnSync } = await import("node:child_process");
+  const { spawnSync } = await import("node:child_process");
   const { readdirSync, readFileSync } = await import("node:fs");
   const { fileURLToPath } = await import("node:url");
   const root = fileURLToPath(new URL("..", import.meta.url));
@@ -143,8 +143,14 @@ async function main(): Promise<void> {
     process.exit(2);
   }
   const since = args[0] ?? "HEAD";
-  const git = (...gitArgs: string[]): string[] =>
-    execFileSync("git", gitArgs, { cwd: root, encoding: "utf8" }).split("\n").filter((l) => l !== "");
+  const git = (...gitArgs: string[]): string[] => {
+    const out = spawnSync("git", gitArgs, { cwd: root, encoding: "utf8" });
+    if (out.status !== 0) {
+      console.error(`git ${gitArgs.join(" ")} failed:\n${out.stderr || out.error?.message}\nGive a commit git knows (npm run test:changed -- main), or none to compare with HEAD.`);
+      process.exit(2);
+    }
+    return out.stdout.split("\n").filter((l) => l !== "");
+  };
   // `git diff <commit>` compares the working tree (staged and unstaged) with the
   // commit; untracked files are listed apart. Both print paths from the repository root.
   const changed = [...new Set([...git("diff", "--name-only", since, "--"), ...git("ls-files", "--others", "--exclude-standard")])].sort();
