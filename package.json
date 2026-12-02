@@ -5,6 +5,7 @@
   "description": "A small OLAP engine for learning: SQL over Parquet files, run on a simulated cluster in the browser",
   "scripts": {
     "test": "node tools/test.mjs",
+    "test:changed": "node tools/affected-tests.ts",
     "test:full": "KOSTKA_TESTS=full NODE_COMPILE_CACHE=.cache/node node --test \"test/**/*.test.ts\"",
     "typecheck": "tsc --noEmit",
     "build": "node tools/build.mjs",

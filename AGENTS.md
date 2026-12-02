@@ -82,6 +82,9 @@ read the ones that concern it.
 - `npm test`: the local tier of the tests, under a minute (`tools/test.mjs`; TypeScript
   run directly by Node 24+). `npm run test:full`: every case of every test, as CI runs
   them (see `README.md`, Tests).
+- `npm run test:changed` (`-- <commit>` to compare with one other than `HEAD`): only
+  the test files whose imports reach a changed file, in the local tier. Run it while
+  you work; run `npm test` before you report.
 - `npx tsc --noEmit -p . --noUnusedLocals --noUnusedParameters`: the type check to pass.
 - `npm run build`: builds the workbench into `docs/` (minified). The built files are
   not committed: on every push to `main`, `.github/workflows/deploy.yml` tests, builds

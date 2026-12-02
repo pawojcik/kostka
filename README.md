@@ -26,7 +26,8 @@ TypeScript run directly by Node (type stripping, Node 24 or later). Dependencies
 `hyparquet` / `hyparquet-writer` (Parquet), `@sqlite.org/sqlite-wasm` (the catalog in
 the browser; Node uses the built-in `node:sqlite`), Preact and CodeMirror 6 (the
 workbench). `npm test` runs the local tier of the tests (under a minute),
-`npm run test:full` every test (see [Tests](#tests-test)), `npm run typecheck` the type
+`npm run test:changed` only the test files a change reaches, `npm run test:full` every
+test (see [Tests](#tests-test)), `npm run typecheck` the type
 checker, `npm run build` builds the workbench into `docs/`. On every push to `main`,
 GitHub Actions (`.github/workflows/deploy.yml`) runs the type check and every test, and
 if they pass, builds the workbench and deploys `docs/` to GitHub Pages. The built files
@@ -89,6 +90,7 @@ test/           mirrors src/; results are checked against SQLite (node:sqlite)
 tools/build.mjs builds the workbench (esbuild) into docs/
 tools/tla.mjs   npm run tla: model-checks tla/ with TLC (a pinned tla2tools.jar)
 tools/test.mjs  npm test: the local test tier, in 4 groups side by side
+tools/affected-tests.ts  npm run test:changed: only the test files a change reaches
 tla/            the TLA+ model of kostka's coordinator protocol (KostkaProtocol.tla),
                 its small instances (MC*.tla, MC*.cfg) and its known bugs (KNOWN.md)
 docs/           GitHub Pages: the built workbench (not committed), plus the taxi data,
@@ -1333,6 +1335,26 @@ Starting a Node process for each test file costs about a second of CPU, so
 one process (`node --test --test-isolation=none --test-shard=i/4`), and keeps Node's
 compile cache in `.cache/node`. Test files in a group share a process, so a test keeps
 its state in its own objects, not in globals.
+
+**Only the affected tests** (`npm run test:changed`, or `npm run test:changed -- main`
+to compare with a commit other than `HEAD`): `tools/affected-tests.ts` takes the files
+changed since that commit from git (staged, unstaged and untracked), and runs, in the
+local tier, only the test files whose imports reach one of them. It follows every
+relative import from each test file, transitively through `test/`, `src/` and `tools/`:
+`import … from`, `export … from`, `import("…")`, and `new URL("…", import.meta.url)`
+(so a change to `test/fixtures/golden-kostka.json` runs the golden test). It prints
+each test file it runs and the changed files that file reaches, and exits with
+`node --test`'s exit code. A change no test reaches (the README, a skill) runs nothing,
+and says so. A change to `package.json`, `package-lock.json` or `tsconfig.json`, or to
+a file in `test/helpers/` that no test imports (yet), runs every test file. Use it
+while you work; run `npm test` before you push.
+
+Its limits: most test files import `src/node.ts`, which reaches both engines, so a
+change in `src/core/`, `src/sql/` or an engine still runs most of them. That is
+correct: those tests do depend on it. And it follows imports only: a test that reads
+the source as text (`test/architecture.test.ts`, which checks the layers' imports)
+runs only when it imports what changed, so `npm test` and CI are still what catch a
+broken layer rule.
 
 What the full tier checks: query results against SQLite (`node:sqlite`) on the same
 rows: hand-written queries over small tables (on kostka,
