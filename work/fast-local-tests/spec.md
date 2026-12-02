@@ -2,7 +2,7 @@
 
 - **Status:** In progress
 - **Affects:** `package.json`, `test/` (a new `test/helpers/tier.ts`, and the heavy test
-  files), `tools/affected-tests.mjs` (new), `.github/workflows/deploy.yml`, `README.md`
+  files), `tools/affected-tests.ts` (new), `tools/test.mjs` (new), `.github/workflows/deploy.yml`, `README.md`
   (Tests), `AGENTS.md`, `LEARNINGS.md`, `.claude/skills/implement-task/SKILL.md`,
   `.claude/skills/review-task/SKILL.md`, `.claude/skills/run-project/SKILL.md`,
   `.claude/skills/plan-tasks/SKILL.md`
@@ -217,3 +217,9 @@ None.
   process (`--test-isolation=none --test-shard=i/4`). The full tier stays plain
   `node --test`, one process per file. The TPC-DS, SSB and taxi test files run only in
   the full tier (their setup alone takes 13–50 s here).
+- **02-affected-tests:** the script is `tools/affected-tests.ts`, not `.mjs`, so the
+  type check covers it and its test imports it with types. It runs the selected files
+  through the local tier's runner, `tools/test.mjs`, which now takes a list of files
+  (in up to 4 groups). Tests that read `src/` as text instead of importing it
+  (`test/architecture.test.ts`) are selected by any change under `src/`
+  (`READS_AS_TEXT`).
