@@ -210,4 +210,10 @@ None.
 
 ## Changes during execution
 
-None.
+- **01-local-tier:** cutting cases alone left `npm test` at about 67 s, because the CPU
+  was the limit: each Node process costs about 1 s of CPU to start and uses 1.3–1.5
+  cores. So the local tier also uses Node's compile cache (`.cache/node`) and a runner,
+  `tools/test.mjs`, that runs the test files as 4 groups side by side, each in one
+  process (`--test-isolation=none --test-shard=i/4`). The full tier stays plain
+  `node --test`, one process per file. The TPC-DS, SSB and taxi test files run only in
+  the full tier (their setup alone takes 13–50 s here).
