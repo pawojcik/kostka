@@ -35,8 +35,22 @@ Read nothing else in `work/`: not other projects, not other tasks.
 ## 2. Run the checks
 
 In the worktree: the type check
-(`npx tsc --noEmit -p . --noUnusedLocals --noUnusedParameters`), `npm test` and
-`npm run build`. If any fails, that is a blocking finding.
+(`npx tsc --noEmit -p . --noUnusedLocals --noUnusedParameters`), `npm test` (the
+local tier) and `npm run build`, and the tests the change reaches since `main`
+(`npm run test:changed -- main`). Don't run `npm run test:full`: CI runs the full
+tier.
+
+Then check CI: the run on the branch's last commit must have passed. The task branch
+is `task/<project>/<task-id>`, and the last commit is `git -C <worktree> rev-parse
+HEAD`:
+
+```
+gh run list --branch task/<project>/<task-id> --commit <sha>
+```
+
+If any check fails, or CI has no passing run on the last commit (none, failed,
+cancelled, or still running when you finish), that is a blocking finding. Name the
+run's URL in the review.
 
 ## 3. Acceptance criteria: met, with evidence
 
@@ -135,6 +149,8 @@ Append it to the task's Log, in this shape:
 
 **Verdict:** Approved | Changes needed (<k> blocking)
 
+**CI:** <run URL> on <sha>: passed | failed | none
+
 #### Acceptance criteria
 
 | # | criterion (short) | verdict | evidence |
@@ -169,7 +185,8 @@ Every finding:
 - **Has a severity:**
   - **Blocking** means the task can't be approved. That covers a criterion not met or
     without evidence, a broken principle, untested new functionality, a workaround,
-    failing checks, or a domain concept without a clear purpose.
+    failing checks (CI on the last commit among them), or a domain concept without a
+    clear purpose.
   - **Should fix** means quality the implementer should address.
   - **Note** is optional.
 - **Is written for someone learning:** plain words, short sentences (`AGENTS.md`,

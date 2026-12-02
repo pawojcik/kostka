@@ -21,13 +21,13 @@ group of them that one general rule covers becomes a principle in `AGENTS.md`.
 - **Projects:** nodes-as-machines
 - **Do:** an implementor in a worktree writes its Log entry to a file in the scratchpad and names it in its report; the orchestrator pastes it into the task file. (`implement-task` and `run-project` should say so.)
 
-### The full test suite takes about 6 minutes; wait for it actively
+### Run the local tier here; the full tier runs on CI
 
 - **Kind:** gotcha
 - **Score:** 5.99 (2026-11-29)
 - **Seen:** 2026-11-28, 2026-11-29 ×5
-- **Projects:** nodes-as-machines
-- **Do:** run `npm test` in the foreground with a 600000 ms timeout; if the harness moves it to the background, wait with a blocking `until grep …` loop on its output, never for a notice (an agent once waited 8.5 hours for one that never came). Don't edit files while it runs, and run the test files you changed directly while you work. An orchestrator checks an agent's transcript and the running processes before saying it is still working.
+- **Projects:** nodes-as-machines, fast-local-tests
+- **Do:** run `npm run test:changed` while you work and `npm test` (the local tier, under a minute) before you push; leave `npm run test:full` (about 6 minutes on this machine) to CI on your task branch, and check its run on your last commit with `gh run watch <run-id> --exit-status`. Run any long command in the foreground with a 600000 ms timeout; if the harness moves it to the background, wait with a blocking `until grep …` loop on its output, never for a notice (an agent once waited 8.5 hours for one that never came).
 
 ### A worktree starts from the pushed main, not the local one
 

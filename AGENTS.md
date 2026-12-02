@@ -73,22 +73,31 @@ read the ones that concern it.
 - Before a significant change, agree on a plan with `plan-work` first.
 - Leave `data/` and `.venv/` alone. Delete only what you were asked to delete.
 - No new dependencies without asking.
-- Done means: the type check and `npm test` pass, `README.md` (and a tutorial in
+- What to run when: `npm run test:changed` while you work; the type check and
+  `npm test` (the local tier) before you push; the full tier runs on CI, not here. A
+  task pushes its branch to `task/<project>/<task-id>` at checkpoints
+  (`git push -f origin HEAD:refs/heads/task/<project>/<task-id>`), goes on working,
+  and checks the run of its last commit (`gh run list --branch … --commit <sha>`,
+  `gh run watch <run-id> --exit-status`).
+- Done means: the type check and `npm test` pass, CI passed on the last commit (the
+  full tier, the type check and `npm run tla`), `README.md` (and a tutorial in
   `src/ui/app/tutorial.tsx`, if it shows what changed) is updated in the same change,
   and workbench changes were checked in a browser (load data on the Tables tab first).
+  A task merges into `main` only with a green CI run on its last commit.
 
 ## Commands
 
 - `npm test`: the local tier of the tests, under a minute (`tools/test.mjs`; TypeScript
   run directly by Node 24+). `npm run test:full`: every case of every test, as CI runs
-  them (see `README.md`, Tests).
+  them (see `README.md`, Tests); about 6 minutes here, so leave it to CI.
 - `npm run test:changed` (`-- <commit>` to compare with one other than `HEAD`): only
   the test files whose imports reach a changed file, in the local tier. Run it while
-  you work; run `npm test` before you report.
+  you work; run `npm test` before you push.
 - `npx tsc --noEmit -p . --noUnusedLocals --noUnusedParameters`: the type check to pass.
 - `npm run build`: builds the workbench into `docs/` (minified). The built files are
   not committed: on every push to `main`, `.github/workflows/deploy.yml` tests, builds
-  and deploys `docs/` to GitHub Pages.
+  and deploys `docs/` to GitHub Pages. On a push to `task/**` it only tests (the type
+  check, the full tier and `npm run tla`).
 - `npm run dev`: rebuilds on change and serves http://localhost:8765 (unminified).
 - `npm run tla`: model-checks the protocol's TLA+ model in `tla/` with TLC (needs
   Java 17+; `npm run tla -- MCScan` checks one configuration). Not part of `npm test`;

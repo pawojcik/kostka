@@ -64,6 +64,10 @@ Set the task's `status: in-progress`. Start an agent (Agent tool,
 
 Note the time and the agent's id: you send it the reviews.
 
+The implementor pushes its branch to GitHub as `task/<project>/<id>` (its **task
+branch**), where CI runs the type check, the full tier (`npm run test:full`) and
+`npm run tla`. Its report names the CI run of its last commit.
+
 ### 3. Review
 
 When an implementor reports `done`, set `status: in-review` and start a **fresh**
@@ -84,16 +88,23 @@ it.
 
 When the reviewer approves:
 
-1. In the main checkout: `git merge --ff-only <branch>`. Nothing else was merged while
+1. **Check CI.** Merge only when CI passed on the branch's last commit:
+   `gh run list --branch task/<project>/<id> --commit <sha>` shows a run that
+   succeeded, where `<sha>` is `git -C <worktree> rev-parse HEAD`. If the run failed,
+   send the implementor back to fix it. If it is still running, wait for it
+   (`gh run watch <run-id> --exit-status`). If CI or `gh` can't be reached, or the
+   branch was never pushed, stop and tell the user: never merge without a green run.
+2. In the main checkout: `git merge --ff-only <branch>`. Nothing else was merged while
    the task ran, so the branch sits on top of `main`.
-2. Set `status: approved`, write the Stats (step 6) and the learnings (step 7), and
+3. Set `status: approved`, write the Stats (step 6) and the learnings (step 7), and
    commit `work/<name>/`: `<project>/<id>: approved`.
-3. `git worktree remove <worktree>` and `git branch -d <branch>`.
+4. `git worktree remove <worktree>`, `git branch -d <branch>`, and delete the task
+   branch on GitHub: `git push origin --delete task/<project>/<id>`.
 
 Then go back to step 1.
 
 When a task is blocked or dropped, remove its worktree and delete its branch
-(`git branch -D`): its commits never reach `main`. Write in the Log what they held.
+(`git branch -D`) and its task branch on GitHub: its commits never reach `main`. Write in the Log what they held.
 
 ### 5. When a task's plan changes
 
@@ -169,7 +180,8 @@ happened in one file.
 
 Every task is `approved`, `dropped` or `blocked`. Then:
 
-1. **Check `main`:** the type check, `npm test` and `npm run build`.
+1. **Check `main`:** the type check, `npm test` (the local tier) and `npm run build`.
+   Don't run the full tier here: CI runs it on `main` when you push (step 5).
 2. **The spec:** each exit criterion is met by approved tasks, or its goal is under
    **Unreachable goals** (a blocked task's goals are too, with why). Set its status to
    `Done (YYYY-MM-DD)`. A single task has no spec: its Log says it all.
@@ -181,7 +193,9 @@ Every task is `approved`, `dropped` or `blocked`. Then:
 4. **Learnings:** finish `learnings.md`, then run the `fold-learnings` skill on this
    project.
 5. **Commit and push:** commit the rest of `work/<name>/`, the ADRs, `LEARNINGS.md`
-   and `AGENTS.md` (`<project>: done`), push `main`, and check that the CI run passes.
-   If it fails, fix it as an ad hoc task and push again.
+   and `AGENTS.md` (`<project>: done`), push `main`, and check that its CI run passes
+   (`gh run list --branch main --commit <sha>`, then `gh run watch <run-id>
+   --exit-status`): it runs the full tier and deploys the workbench. If it fails, fix
+   it as an ad hoc task and push again. If CI can't be reached, tell the user.
 6. **Report to the user** in a few lines: the goals met and unreachable, the ADRs
    written, the stats' totals, and the principles promoted to `AGENTS.md`, if any.

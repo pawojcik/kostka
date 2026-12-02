@@ -30,8 +30,9 @@ workbench). `npm test` runs the local tier of the tests (under a minute),
 test (see [Tests](#tests-test)), `npm run typecheck` the type
 checker, `npm run build` builds the workbench into `docs/`. On every push to `main`,
 GitHub Actions (`.github/workflows/deploy.yml`) runs the type check and every test, and
-if they pass, builds the workbench and deploys `docs/` to GitHub Pages. The built files
-are not committed.
+if they pass, builds the workbench and deploys `docs/` to GitHub Pages. On a push to a
+task branch (`task/**`) it runs the same checks, without building or deploying. The
+built files are not committed.
 
 ## Layout
 
@@ -1354,6 +1355,14 @@ so. It prints each test file it runs and the changed files that file reaches, ru
 them with the local tier's runner (`tools/test.mjs`, given the files: up to 4 groups
 side by side; every file, as `npm test` does, when everything is selected), and exits
 1 when a test fails. Use it while you work; run `npm test` before you push.
+
+**CI on task branches:** `.github/workflows/deploy.yml` runs on pushes to `main` and to
+`task/**`, and on pull requests. Its `test` job runs the type check and
+`npm run test:full`, and its `tla` job `npm run tla`; `build` and `deploy` run only on
+`main`. A task of a project in `work/` pushes its branch to `task/<project>/<task-id>`
+at checkpoints and goes on working; a newer push to a task branch cancels the run
+before it, since only the last commit counts. The task merges into `main` only when
+the run on its last commit passed.
 
 Its limit: most test files import `src/node.ts`, which reaches both engines, so a
 change in `src/core/`, `src/sql/` or an engine still runs most of them, and then it

@@ -19,7 +19,8 @@ that:
 
 - has **one goal**, stated as what will be true afterwards;
 - one agent can implement and one reviewer can judge on its own, as one change that
-  leaves `main` working (the type check, `npm test` and `npm run build` pass);
+  leaves `main` working: the type check passes, the full tier passes on CI
+  (`npm run test:full` on its task branch), and `npm run build` succeeds;
 - is worth a review: not so small that the review costs more than the work.
 
 Cut along the design's seams: a new domain concept and its unit tests, then the code

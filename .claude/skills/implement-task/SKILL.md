@@ -41,6 +41,9 @@ Start each Log entry with `### Round <n>: implementation (YYYY-MM-DD)`.
   and installing them again is slow. Git ignores the link.
 - Check that the type check and `npm test` pass before you change anything. If they
   don't, stop and report it: the base is broken, not your task.
+- Your **task branch** on GitHub is `task/<project>/<task-id>` (for example
+  `task/fast-local-tests/03-ci-on-task-branches`). CI runs the full tier, the type
+  check and `npm run tla` on every push to it.
 
 ## 2. Check the assumptions
 
@@ -127,11 +130,38 @@ no enums, no parameter properties):
 
 Update `README.md`, and the tutorials if they show what changed, in the same change.
 
+While you work, run `npm run test:changed`: the local tier of only the test files
+your change reaches (`npm run test:changed -- main` for everything since `main`). Run
+a test file you are writing directly with `node --test <file>`.
+
+**Push at checkpoints, and don't wait.** When a part of the task works, commit it,
+run `npm test` (the local tier, under a minute), and push:
+
+```
+git push -f origin HEAD:refs/heads/task/<project>/<task-id>
+```
+
+Then go on working. CI runs the full tier on GitHub in a few minutes; only the run on
+your last commit has to pass, and a newer push cancels the run before it.
+
 ## 6. Verify
 
 - Check each acceptance criterion as it is written, by the check it names.
 - Run the type check (`npx tsc --noEmit -p . --noUnusedLocals --noUnusedParameters`),
-  `npm test` and `npm run build`.
+  `npm test` and `npm run build`. Don't run `npm run test:full` here: it takes about
+  6 minutes on this machine, and CI runs it.
+- Push your last commit (as above), and check its CI run:
+
+  ```
+  gh run list --branch task/<project>/<task-id> --commit <sha>
+  gh run watch <run-id> --exit-status
+  ```
+
+  If it fails, fix it like any failing test, push again, and check the new run. When
+  the failure is in a case the local tier skips but could cover cheaply, add that case
+  to the local tier (`pick` in `test/helpers/tier.ts`).
+- If you can't push, or `gh` can't reach GitHub (not logged in, CI down), don't wait
+  or work around it: say so in the report. The task can't merge without a green run.
 - For workbench changes, check them in a browser: `npm run dev` in your worktree, and
   load data on the Tables tab first. Stop the server when you are done: its port is
   shared.
@@ -141,12 +171,12 @@ A criterion you can't show true is not done. Fix it, or change it (step 4).
 ## 7. Commit
 
 Commit on your worktree's branch, with the message
-`<project>/<id>: <what changed>`. Don't push
-and don't merge: the orchestrator merges approved tasks into `main`.
+`<project>/<id>: <what changed>`. Push only to your task branch (step 6), never to
+`main`, and don't merge: the orchestrator merges approved tasks into `main`.
 
 Then write the round's Log entry:
 
-- the commits;
+- the commits, and the CI run of the last one (its URL);
 - each acceptance criterion and how it was shown (a test name, or what the browser
   showed);
 - changes to the criteria and departures from the design, if any;
@@ -163,6 +193,7 @@ result: done | unreachable
 worktree: <absolute path>
 branch: <branch name>
 commits: <first sha>..<last sha>
+ci: <run URL>: passed | failed | not checked: <why (can't push, gh not logged in, CI down)>
 criteria changed: none | <numbers>
 gotchas: none | <one line each>
 ```
@@ -176,6 +207,7 @@ finding:
 - **Should fix:** fix it, unless you can explain why it does not apply.
 - **Note:** your choice.
 
-Fix them the same way as the rest of the work (design, implement, verify), and commit.
+Fix them the same way as the rest of the work (design, implement, verify), commit,
+push, and check the new CI run.
 Write a Log entry `### Round <n>: answers to review <n-1>`, with each finding by number:
 what you changed (with the commit), or why it does not apply. Report again (step 8).
