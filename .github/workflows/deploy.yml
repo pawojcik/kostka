@@ -1,6 +1,9 @@
 # Tests kostka, and model-checks its coordinator protocol (npm run tla), on every
-# push and pull request. On a push to main, when both pass, it builds the
-# workbench into docs/ and deploys docs/ to GitHub Pages.
+# push to main or to a task branch (task/<project>/<task-id>), and on every pull
+# request. On a push to main, when both pass, it builds the workbench into docs/
+# and deploys docs/ to GitHub Pages. A task branch is only checked, never built
+# or deployed: a task merges into main only when this run passed on its last
+# commit.
 # The built files (app.js, worker.js, sqlite3.wasm, style.css, index.html) are
 # not committed: this workflow makes them.
 
@@ -8,15 +11,16 @@ name: Test and deploy
 
 on:
   push:
-    branches: [main]
+    branches: [main, "task/**"]
   pull_request:
   workflow_dispatch:
 
-# One deploy at a time; a newer push waits for the running deploy instead of
-# cancelling it halfway.
+# One run per branch at a time. On main, a newer push waits for the running
+# deploy instead of cancelling it halfway. On a task branch only the last commit
+# counts, so a newer push cancels the run of the commit before it.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ startsWith(github.ref, 'refs/heads/task/') }}
 
 permissions:
   contents: read
@@ -55,7 +59,8 @@ jobs:
         run: npm run tla
 
   build:
-    # Only after the tests and the model checks pass, and only for main.
+    # Only after the tests and the model checks pass, and only for main: a pull
+    # request or a task branch skips build, and so deploy (which needs it).
     needs: [test, tla]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
