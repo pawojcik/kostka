@@ -22,3 +22,10 @@ Lessons from this project, for its later tasks and for fold-learnings at the end
 - **Seen:** 2026-12-03 (01)
 - **Evidence:** 01 round 1 gotchas.
 - **Do:** read states per minute from `.cache/tla/<name>.out` (CI prints it only when a check fails or is stopped).
+
+### The Pi's test runs are limited by memory, not cores
+
+- **Kind:** gotcha
+- **Seen:** 2026-12-04 (10)
+- **Evidence:** 10 round 1: 4 groups of test processes swap (55-87 s); 2 groups take 42-46 s; times vary by 20 s with memory state.
+- **Do:** run at most 2 test processes at once on the Pi, and measure 3 runs in a row before stating a time.
