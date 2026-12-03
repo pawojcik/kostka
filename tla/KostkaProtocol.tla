@@ -504,9 +504,9 @@ Outs(b, i, a, tokens) ==
 
 \* Run(w, p): worker w runs the head of its queue for p. If a piece it reads,
 \* as a stream or whole, is on a worker that is gone, it sends SplitFailed
-\* (lost). Otherwise it sends SplitDone with its outputs' tokens, by
-\* partition, and keeps them as pieces, and the build sides it read whole
-\* as hash tables. Only the tokens it reads as a stream go on: a build side
+\* (lost); it may keep the hash tables of the build sides it could read.
+\* Otherwise it sends SplitDone with its outputs' tokens, by partition, and
+\* keeps them as pieces, and the build sides it read whole as hash tables. Only the tokens it reads as a stream go on: a build side
 \* read whole is not passed on (WholeInputsComplete checks that the split
 \* was given all of it).
 Run(w, p) ==
@@ -529,10 +529,17 @@ Run(w, p) ==
            \* read again, even if their worker is gone since)
            reads == e.refs \cup {r \in e.whole : [pipeline |-> p, buffer |-> outputs[r.key].buffer,
                                                    part |-> r.key[2]] \notin cache[w]}
+           \* the build sides it could read all of: then it may have built their
+           \* hash tables before a piece it reads as a stream turned out lost
+           \* (the code fetches stream pieces one at a time, and a split that
+           \* fails keeps the tables it built)
+           built == IF \A r \in reads \ e.refs : workerUp[r.holder] /\ found(r) # {}
+                    THEN tables ELSE {}
        IN /\ queue' = [queue EXCEPT ![w][p] = Tail(@)]
           /\ CASE \E r \in reads : ~workerUp[r.holder] ->
                     /\ inbox' = inbox \cup {SplitFailed(w, e.split, e.attempt, "lost")}
-                    /\ UNCHANGED <<store, cache>>
+                    /\ UNCHANGED store
+                    /\ \E kept \in {{}, built} : cache' = [cache EXCEPT ![w] = @ \cup kept]
                [] \E r \in reads : found(r) = {} ->
                     \* a piece was freed while a split still reads it
                     /\ inbox' = inbox \cup {SplitFailed(w, e.split, e.attempt, "missing")}
@@ -807,23 +814,26 @@ EnoughRows ==
 \* reads only outputs of their latest attempt, or fails with lost. Catches a
 \* dispatch of a blocked split, and one that gives a split an old place of an
 \* output made again. An action property: it is about the step that sends.
-\* A split sent to a worker that is down (MidStop) is not queued there, and
-\* never runs: the property is about the splits a worker queues.
+\* A split sent to a worker that is down (part way through a stop: MidStop)
+\* is not queued there, so the places it was sent are checked only on a
+\* worker that is up; that what it reads is available is checked on every
+\* send.
 SentReadsAvailable ==
     \A i \in SplitIds :
-        (splits[i].status = "pending" /\ splits'[i].status = "queued" /\ workerUp[splits'[i].worker]) =>
+        splits[i].status = "pending" /\ splits'[i].status = "queued" =>
             LET s == splits[i]
                 q == queue'[splits'[i].worker][s.pipeline]
                 e == q[Len(q)]
-            IN /\ e.split = i
-               /\ {r.key : r \in e.refs} = s.reads
-               /\ {r.key : r \in e.whole} = WholeKeys(s)
-               /\ \A r \in e.refs \cup e.whole :
-                    /\ outputs[r.key].status = "available"
-                    /\ outputs[r.key].worker = r.holder
-                    /\ outputs[r.key].attempt = r.attempt
+            IN /\ \A k \in s.reads \cup WholeKeys(s) : outputs[k].status = "available"
                /\ \A wi \in Pipes[s.pipeline].wholeInputs :
                     pipeStatus[Bufs[wi.buffer].producer] = "done"
+               /\ workerUp[splits'[i].worker] =>
+                    /\ e.split = i
+                    /\ {r.key : r \in e.refs} = s.reads
+                    /\ {r.key : r \in e.whole} = WholeKeys(s)
+                    /\ \A r \in e.refs \cup e.whole :
+                         /\ outputs[r.key].worker = r.holder
+                         /\ outputs[r.key].attempt = r.attempt
 ReadsAvailable == [][SentReadsAvailable]_vars
 
 \* The tokens that flow into buffer b: those its producer reads as a stream,

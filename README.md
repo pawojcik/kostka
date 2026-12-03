@@ -938,11 +938,13 @@ failed.
   an earlier split of the same pipeline and partition is in its `cache`, as a hash
   table, until its buffer is released or its node stops; it does not read that build
   side's pieces again. If a piece it reads, as a stream or whole, is on a worker that
-  is gone, it sends `SplitFailed` (lost); otherwise
-  `SplitDone` with its outputs' tokens, by partition (`Part` for a shuffle; a
-  broadcast or a gather has one partition). Only the tokens it reads as a stream go
-  on: a build side is read, not passed on. `RunFails(w, p)`: the split fails with an
-  error instead (out of memory), when the instance allows errors (`Errors`).
+  is gone, it sends `SplitFailed` (lost), and may keep the hash tables of the build
+  sides it could read (the code fetches stream pieces one at a time, so it may have
+  built them before the lost piece); otherwise `SplitDone` with its outputs' tokens,
+  by partition (`Part` for a shuffle; a broadcast or a gather has one partition).
+  Only the tokens it reads as a stream go on: a build side is read, not passed on.
+  `RunFails(w, p)`: the split fails with an error instead (out of memory), when the
+  instance allows errors (`Errors`).
 - `Receive(e)`: the coordinator takes an event from its inbox and handles it as
   `Coordinator.on` does. Any event may come first, since the simulation delivers
   events in the order of their simulated time, not the order they were sent. Two
@@ -1014,9 +1016,9 @@ stateDiagram-v2
   and the attempt that made it. So a split that runs reads only outputs of their
   latest attempt, or fails with lost. It is an **action property**: a rule about the
   step that sends a split, not about one state. It catches a dispatch of a blocked
-  split, and one that gives a split the old place of an output made again. A split
-  sent to a worker that is down (part way through a node's stop) is left out: the
-  worker never queues it.
+  split, and one that gives a split the old place of an output made again. For a
+  split sent to a worker that is down (part way through a node's stop), only what it
+  reads is checked, not the places: the worker never queues it.
 - `WholeInputsComplete`: every split a worker was sent that reads a buffer whole was
   given all of the partition it reads: the outputs it was sent hold exactly the
   tokens the buffer's producer sends there. It catches a build side read before it
@@ -1241,11 +1243,14 @@ while the model rejects it. If the code did something right that the model does 
 allow, the model is missing a part of the protocol, and the model changes.
 
 **Bad traces.** `tla/bad-traces/` holds runs edited into ones the model must reject,
-to show that trace validation can fail: `dispatch-lost.ts` moves the record that
-sends a split to right after the stop that lost an output it reads, and
+to show that trace validation can fail. `dispatch-lost.ts` puts in an `AddSplits` of
+a pending split while an output it reads is lost (before the record that makes it
+again), with each piece where it was before it was lost, to a worker that owns the
+split's partition and has room. Only the rule that a blocked split is not sent
+refuses it: with `~Blocked` taken out of the model, TLC takes the step.
 `old-attempt.ts` puts in a copy of a split's first `SplitDone` after the split was
-sent again. `npm run tla -- --traces` passes only when each is rejected at the record
-it names.
+sent again; it is rejected because that event is no longer in the inbox. `npm run
+tla -- --traces` passes only when each is rejected at the record it names.
 
 **Changing the protocol** (`engines/kostka/protocol.ts`, the coordinator or the
 workers) changes the model in the same change, and `npm run tla` passes.
