@@ -8,7 +8,7 @@
 # job: the type check; the full tier of the tests in a few groups of test files;
 # and the model checks, one configuration per job (of the local tier and of the
 # full tier), the traces and the mutations. tools/ci.ts makes the lists of jobs
-# (the `jobs` job) and fails when a test file is in no group or in two.
+# (the `lists` job) and fails when a test file is in no group or in two.
 # The built files (app.js, worker.js, sqlite3.wasm, style.css, index.html) are
 # not committed: this workflow makes them.
 
@@ -33,7 +33,7 @@ permissions:
 jobs:
   # The lists the test and tla matrices run, from tools/ci.ts: the groups of test
   # files, and every tla/MC*.cfg with --traces and --mutations. It needs only Node.
-  jobs:
+  lists:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -64,14 +64,14 @@ jobs:
   # Every case of every test (the full tier; npm test runs the local tier), one
   # group of test files per job.
   test:
-    needs: jobs
+    needs: lists
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       # every group runs to its end, so that one run shows every failing group
       fail-fast: false
       matrix:
-        group: ${{ fromJSON(needs.jobs.outputs.tests) }}
+        group: ${{ fromJSON(needs.lists.outputs.tests) }}
     name: test (${{ matrix.group }})
     steps:
       - uses: actions/checkout@v7
@@ -91,13 +91,13 @@ jobs:
   # tier. A check that runs past its limit is stopped, and the next step prints
   # TLC's progress so far: how many states it had found, and how fast.
   tla:
-    needs: jobs
+    needs: lists
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        check: ${{ fromJSON(needs.jobs.outputs.tla) }}
+        check: ${{ fromJSON(needs.lists.outputs.tla) }}
     name: tla (${{ matrix.check }})
     steps:
       - uses: actions/checkout@v7
