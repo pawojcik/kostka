@@ -7,6 +7,10 @@
 (* the result pipeline (P2, the final count) reads whole. 2 workers on 2  *)
 (* nodes, and one node may stop. b has two files, so B0 has two outputs: *)
 (* a probe split sent only one of them breaks WholeInputsComplete.        *)
+(*                                                                         *)
+(* The probe scan has a runtime filter (the keys of b): it may rule out    *)
+(* a's file, so P1 may be ready with no split, done at once, and the      *)
+(* result pipeline reads an empty B1.                                     *)
 (***************************************************************************)
 EXTENDS KostkaProtocol
 
@@ -19,7 +23,7 @@ MCPipes ==
            wholeInputs |-> {}, sink |-> 0, filtered |-> FALSE])
  @@ (1 :> [dependsOn |-> {0},
            source |-> [files |-> <<"a1">>, buffer |-> NoBuffer, whole |-> FALSE, always |-> {}],
-           wholeInputs |-> {[buffer |-> 0, per |-> "all"]}, sink |-> 1, filtered |-> FALSE])
+           wholeInputs |-> {[buffer |-> 0, per |-> "all"]}, sink |-> 1, filtered |-> TRUE])
  @@ (2 :> [dependsOn |-> {1},
            source |-> [files |-> <<>>, buffer |-> 1, whole |-> TRUE, always |-> {0}],
            wholeInputs |-> {}, sink |-> NoBuffer, filtered |-> FALSE])

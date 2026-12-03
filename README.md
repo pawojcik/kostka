@@ -883,9 +883,11 @@ share one have the same partition owners, so partition `y` of a join's build and
 probe sides meets on one worker), its producer and its readers. `Part[t]` is the
 partition a token goes to in a shuffle: a fixed function, as the code's hash is.
 
-**Not modeled yet.** A Limit's `Enough` and runtime filters have room in the
-constants, but not yet steps: an `ASSUME` in the model refuses an instance that uses
-them.
+A buffer may have **`Enough`**: the tokens a `Limit` needs, on the gather the Limit
+reads. A scan may have a **runtime filter** (`filtered`): only its effect is modeled,
+not its keys. The keys come from a join's build side and rule out the files whose
+min and max cannot hold one, so in the model any of the scan's files may be left out,
+all of them too.
 
 **The state.** `workerUp` (whether each worker's node is up) and `cluster` (the
 coordinator's view: up or gone); each pipeline's status; the splits, each with what
@@ -901,17 +903,21 @@ whole), and the pieces it holds; the coordinator's `inbox` of events; the `resul
 **The steps**, each one action as the code takes it:
 
 - `Ready(p)`: the pipelines `p` depends on are done; its splits are made, one per
-  file, or any cut of each partition's outputs into groups (one group when it reads
-  them whole). Partitions without a live owner get one: any worker up. The coordinator
-  makes a pipeline ready in the same step as the event that finished what it depends
-  on, so in the model it happens before anything else (as an urgent event does).
+  file (with a runtime filter, one per file it does not rule out: fewer, or none,
+  and then the pipeline is done at once), or any cut of each partition's outputs into
+  groups (one group when it reads them whole). Partitions without a live owner get
+  one: any worker up. The coordinator makes a pipeline ready in the same step as the
+  event that finished what it depends on, so in the model it happens before anything
+  else (as an urgent event does).
 - `Dispatch(i, w)`: split `i` is pending and not **blocked**, `w` is up, owns the
   split's partition (or the split reads a file), and has room: fewer than `QueueDepth`
   splits of the pipeline queued. A split is blocked while an output it reads is not
   available, or a buffer it reads whole is not complete: its producer is not done, or
-  an output of the partition it reads is not available. It runs with attempt + 1;
-  `AddSplits` reaches `w` at once, with where the outputs it reads (as a stream and
-  whole) are now.
+  an output of the partition it reads is not available. That output check is a second
+  guard: recovery runs a lost output's producer again in the same step, so its
+  producer is not done while the output is missing (`WholeReadsWait`). It runs with
+  attempt + 1; `AddSplits` reaches `w` at once, with where the outputs it reads (as a
+  stream and whole) are now.
 - `Move(p, y, w)`: worker `w` is up and has nothing of `p` to do (none queued, none it
   may get), and partition `y` has splits of `p`, none of which went out yet. The
   partition moves to `w` from its owner, and one of its splits goes to `w` at once, as
@@ -931,11 +937,13 @@ whole), and the pieces it holds; the coordinator's `inbox` of events; the `resul
   the query (until it arrives, the state is the same as with the split's `SplitDone`
   on its way, which the model has anyway; letting other steps happen first would
   only multiply the states). Events of an old attempt, or from a worker that is
-  gone, change nothing. A
-  `SplitDone` makes the outputs available and keeps the result's tokens, and when
-  every split is done the pipeline is done (its buffer sealed, buffers no reader needs
-  released, the query done when every pipeline is). A `SplitFailed` with a lost piece
-  puts the split back to pending; with an error the query fails.
+  gone, change nothing. A `SplitDone` makes the outputs available and keeps the
+  result's tokens. If the pipeline writes to a Limit's gather whose available outputs
+  now hold `Enough` tokens, its pending splits are **skipped** (the queued ones still
+  run). When every split is done or skipped the pipeline is done (its buffer sealed,
+  buffers no reader needs released, the query done when every pipeline is). A
+  `SplitFailed` with a lost piece puts the split back to pending; with an error the
+  query fails.
 - `StopNode(n)`: at most `MaxStops` times. The node's workers lose their queues and
   pieces, the events they sent that are still in the inbox are lost, and a
   `WorkerGone` per worker is sent (two workers on one node make two). Handling it is
@@ -971,11 +979,20 @@ stateDiagram-v2
 - `NoDuplicateResult`: no result split reports twice, and no token is in the result
   twice. It catches a coordinator that takes a `SplitDone` it should ignore (from an
   old attempt, or a gone worker), or runs a result split again.
-- `ExactlyOnce`: when the query is done, the result holds every token of the scans
-  on its stream path exactly once: the scans whose rows reach the result through the
-  buffers read as a stream (a join's probe side, not its build side). It catches lost
-  data (an output lost and never made again, a shuffle output read by no split) and
-  duplicated data (an output read twice, or made twice and read both times).
+- `ExactlyOnce`: when the query is done and its plan has no `Limit`, the result
+  holds every token of the scans on its stream path exactly once: the scans whose rows
+  reach the result through the buffers read as a stream (a join's probe side, not its
+  build side), less the files a runtime filter ruled out. It catches lost data (an
+  output lost and never made again, a shuffle output read by no split) and duplicated
+  data (an output read twice, or made twice and read both times).
+- `EnoughRows`: when the query is done and its plan has a `Limit`, the result holds
+  no token twice, only tokens of its scans, and at least `Enough` of them (or all of
+  them, when there are fewer). With a Limit some splits are skipped on purpose, so
+  `ExactlyOnce` does not apply; this is what must hold instead: the Limit gets enough
+  rows to cut from. It catches a gather that skips splits before it holds enough.
+- `WholeReadsWait`: a pending split that reads a buffer whole, whose producer is
+  done, finds every output of its partition available. It is the reason the output
+  check in **blocked** is only a second guard, stated so that TLC checks it.
 - `ReadsAvailable`: a split is sent to a worker only when every output it reads, as a
   stream or whole, is available and every buffer it reads whole is complete (its
   producer is done), and it is sent where each output is now: the worker holding it
@@ -1033,8 +1050,17 @@ in under 5 minutes on a Raspberry Pi.
   `Terminates` too.
 - `MCBroadcast`: a broadcast join: every split of the probe scan reads the build
   side's broadcast buffer whole, so the probe scan waits for the build scan. The
-  build side has two files, so the buffer read whole has two outputs. 2 workers on 2
-  nodes, 1 stop.
+  build side has two files, so the buffer read whole has two outputs. The probe scan
+  has a runtime filter, which may rule out its one file: then it is done with no
+  split, and the result pipeline reads an empty buffer. 2 workers on 2 nodes, 1 stop.
+- `MCLimit`: a Limit, as in `SELECT * FROM t LIMIT 2`: a scan of 3 files into the
+  Limit's gather with `Enough` 2, then the result pipeline reading it whole. Once the
+  gather holds 2 tokens the scan's pending splits are skipped; a node may stop before
+  the skip or after it. 2 workers on 2 nodes, 1 stop. It has a known bug (below).
+- `MCLimitSafety`: `MCLimit`'s plan with every safety property but the one its known
+  bug breaks. TLC stops at the first violation, so this is where `EnoughRows` is
+  checked on every state, those after the bug too. The bug leaves the query stuck,
+  so its deadlock check is off.
 - `MCTwoPerNode`: `MCShuffleJoin` with one probe file and 2 workers on each of 2
   nodes, so that worker and node ids differ and one stop makes two `WorkerGone`.
 
@@ -1042,8 +1068,8 @@ in under 5 minutes on a Raspberry Pi.
 and step, which takes about four times as long as the safety properties. So
 `MCShuffleJoin` (two partitions in use) and `MCTwoPerNode` check the safety
 properties only, and `MCShuffleJoinLive` checks `Terminates` on a shuffle join with
-partition owners and `Move`, as `MCScan`, `MCScanErrors` and `MCBroadcast` do on
-their plans.
+partition owners and `Move`, as `MCScan`, `MCScanErrors`, `MCBroadcast` and
+`MCLimit` do on their plans.
 
 `MCTwoPerNode`'s workers are TLC **model values**, not numbers, so that TLC can use
 their **symmetry**: nothing in the protocol tells two workers apart but their node,
@@ -1068,6 +1094,12 @@ concerns, and `KNOWN` in `tools/tla.mjs` lists the property and the configuratio
 `npm run tla` then passes and prints the known bug when TLC reports exactly that
 violation, and fails when the violation is gone (a fix removes the entry) or another
 property breaks.
+
+There is one so far, in `MCLimit`: a node stops after a scan's split was done, so
+`recover` puts the split back to pending to make its lost output again; then the
+Limit's gather holds enough and **skips** that split with the others pending. Its
+output is never made again, and the Limit's reader is blocked forever
+(`ReleasedNotNeeded` is violated, and the query is stuck).
 
 **Changing the protocol** (`engines/kostka/protocol.ts`, the coordinator or the
 workers) changes the model in the same change, and `npm run tla` passes.
@@ -1480,6 +1512,6 @@ time a worker's or an executor's units took.
 
 `npm run tla` is a separate check, with no part in `npm test`: TLC checks the model
 of the coordinator protocol (`tla/`) on every configuration (`MCScan`,
-`MCScanErrors`, `MCShuffleJoin`, `MCShuffleJoinLive`, `MCBroadcast` and
-`MCTwoPerNode`), and fails on any property violated except a known bug (see [The
-model](#the-model-tla)).
+`MCScanErrors`, `MCShuffleJoin`, `MCShuffleJoinLive`, `MCBroadcast`, `MCLimit`,
+`MCLimitSafety` and `MCTwoPerNode`), and fails on any property violated except a
+known bug (see [The model](#the-model-tla)).

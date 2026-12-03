@@ -20,12 +20,13 @@
 (* lets the coordinator make any choice the rules allow, so it checks      *)
 (* every policy, the code's among them.                                    *)
 (*                                                                         *)
-(* This slice models pipelines that read files or a buffer's outputs as a *)
-(* stream, read buffers whole (build sides), and write to a buffer or the  *)
-(* result; partition owners, an idle worker taking over a partition, and   *)
-(* recovery from lineage through several pipelines, back to the scans. A   *)
-(* Limit's Enough and runtime filters are in the constants' shape but not  *)
-(* yet in the steps: the ASSUMEs below say so.                             *)
+(* It models pipelines that read files or a buffer's outputs as a stream, *)
+(* read buffers whole (build sides), and write to a buffer or the result;  *)
+(* partition owners, an idle worker taking over a partition, recovery from *)
+(* lineage through several pipelines, back to the scans; a Limit's gather  *)
+(* that skips its producer's pending splits once it holds Enough tokens;   *)
+(* and runtime filters, by their effect only: a scan with one may get      *)
+(* fewer file splits than it has files.                                    *)
 (***************************************************************************)
 EXTENDS Integers, Sequences, FiniteSets, TLC
 
@@ -85,9 +86,18 @@ ASSUME \A b \in Buffers : \A c \in Buffers :
          Bufs[b].partitioning = Bufs[c].partitioning => Bufs[b].n = Bufs[c].n
 \* A buffer read whole is read by the pipeline it is read whole in.
 ASSUME \A p \in Pipelines : \A wi \in Pipes[p].wholeInputs : p \in Bufs[wi.buffer].consumers
-\* Not in this slice yet: a Limit's Enough, runtime filters.
-ASSUME \A p \in Pipelines : ~Pipes[p].filtered
-ASSUME \A b \in Buffers : Bufs[b].enough = NoLimit
+\* A Limit's Enough is on a gather (the code puts it on the gather a Limit
+\* reads), and a plan has one Limit at most, so that EnoughRows can name it.
+ASSUME \A b \in Buffers : Bufs[b].enough # NoLimit =>
+         Bufs[b].mode = "gather" /\ Bufs[b].enough \in Nat \ {0}
+ASSUME Cardinality({b \in Buffers : Bufs[b].enough # NoLimit}) <= 1
+\* The model's instances put a Limit over a scan, so that TokensInto can
+\* leave out the files of skipped splits simply. (The code also allows a
+\* Limit over a join; such an instance would need TokensInto to follow
+\* skipped buffer splits too.)
+ASSUME \A b \in Buffers : Bufs[b].enough # NoLimit => ReadsFiles(Bufs[b].producer)
+\* A runtime filter rules out files: only a scan has one.
+ASSUME \A p \in Pipelines : Pipes[p].filtered => ReadsFiles(p)
 
 VARIABLES
     workerUp,    \* the infrastructure: whether each worker's node is up
@@ -202,6 +212,10 @@ WholeKeys(s) == UNION {OutputsOf(wi.buffer, WholePart(s, wi)) : wi \in Pipes[s.p
 \* A pending split is blocked (Coordinator.blocked) when an output it reads
 \* is not available, or a buffer it reads whole is being made (its producer
 \* is not done) or has an output of its partition that is not available.
+\* The output check on a buffer read whole is a second guard: the producer
+\* check implies it, because Recover runs a lost or released output's
+\* producer again in the step that finds it, so its producer is not done
+\* while it is not available (WholeReadsWait checks this).
 Blocked(i) ==
     LET s == splits[i]
     IN \/ \E k \in s.reads : outputs[k].status # "available"
@@ -254,11 +268,25 @@ BufferSplits(p, part, last) ==
           IN [i \in 1..Len(groups) |-> NewSplit(p, "", part, groups[i])] \o rest :
             g \in GroupsOf(p, part), rest \in BufferSplits(p, part + 1, last)}
 
+\* The numbers of set S of numbers, in increasing order.
+Sorted(S) == CHOOSE f \in [1..Cardinality(S) -> S] : \A i, j \in DOMAIN f : i < j => f[i] < f[j]
+
+\* The files of scan p that may be made into splits: all of them, or, when p
+\* has a runtime filter, any of them (the filter's keys rule out the files
+\* whose min and max cannot hold one; the model leaves the keys out, so any
+\* file may be ruled out, all of them too), in the order of the plan.
+KeptFiles(p) ==
+    LET files == Pipes[p].source.files
+    IN IF Pipes[p].filtered
+       THEN {[i \in 1..Cardinality(S) |-> files[Sorted(S)[i]]] : S \in SUBSET DOMAIN files}
+       ELSE {files}
+
 \* The possible splits of a pipeline when it becomes ready
-\* (Coordinator.makeSplits): one per file, or cut from its input's outputs.
+\* (Coordinator.makeSplits): one per file a runtime filter does not rule
+\* out, or cut from its input's outputs.
 SplitChoices(p) ==
     IF ReadsFiles(p)
-    THEN {[i \in DOMAIN Pipes[p].source.files |-> NewSplit(p, Pipes[p].source.files[i], 0, {})]}
+    THEN {[i \in DOMAIN kept |-> NewSplit(p, kept[i], 0, {})] : kept \in KeptFiles(p)}
     ELSE BufferSplits(p, 0, Bufs[SourceBuffer(p)].n - 1)
 
 \* Who still needs output k (Coordinator.needed), given the splits sp: a
@@ -468,20 +496,41 @@ Current(e) == /\ splits[e.split].status = "queued"
               /\ splits[e.split].worker = e.worker
               /\ splits[e.split].attempt = e.attempt
 
+\* The sum of the sizes of the token sets f[k] for k in S (rows add up the
+\* same way in the code).
+RECURSIVE SumTokens(_, _)
+SumTokens(f, S) ==
+    IF S = {} THEN 0
+    ELSE LET k == CHOOSE x \in S : TRUE
+         IN Cardinality(f[k].tokens) + SumTokens(f, S \ {k})
+
+\* Enough (Coordinator.enough): after a SplitDone of p, whose sink is a
+\* Limit's gather, the gather's available outputs (in outs) hold at least
+\* Enough tokens, so every pending split of p (in sp) is skipped. The queued
+\* ones still run.
+SkipForEnough(p, sp, outs) ==
+    LET b == Pipes[p].sink
+        held == SumTokens(outs, {k \in DOMAIN outs : outs[k].buffer = b /\ outs[k].status = "available"})
+    IN IF b # NoBuffer /\ Bufs[b].enough # NoLimit /\ held >= Bufs[b].enough
+       THEN [j \in DOMAIN sp |-> IF sp[j].pipeline = p /\ sp[j].status = "pending"
+                                 THEN [sp[j] EXCEPT !.status = "skipped"] ELSE sp[j]]
+       ELSE sp
+
 \* The coordinator takes a SplitDone of the current attempt
 \* (Coordinator.splitDone): the split is done, its outputs are available on
-\* its worker, the result's tokens are kept; when every split of the
-\* pipeline is done, the pipeline is done.
+\* its worker, the result's tokens are kept; when its sink is a Limit's
+\* gather that holds enough, the pipeline's pending splits are skipped; when
+\* every split of the pipeline is done or skipped, the pipeline is done.
 AcceptDone(e) ==
     LET i == e.split
         p == splits[i].pipeline
         b == Pipes[p].sink
-        sp == [splits EXCEPT ![i].status = "done"]
         keys == {<<i, o.part>> : o \in e.outs}
         made == [k \in keys |-> [buffer |-> b, status |-> "available", worker |-> e.worker,
                                  attempt |-> e.attempt,
                                  tokens |-> (CHOOSE o \in e.outs : o.part = k[2]).tokens]]
         outs == made @@ outputs
+        sp == SkipForEnough(p, [splits EXCEPT ![i].status = "done"], outs)
         bs == IF b # NoBuffer /\ bufStatus[b] = "empty" THEN [bufStatus EXCEPT ![b] = "filling"] ELSE bufStatus
     IN /\ splits' = sp
        /\ result' = IF p = Root THEN result \cup {[split |-> i, attempt |-> e.attempt, tokens |-> e.result]}
@@ -637,13 +686,31 @@ Streams(p) == IF Pipes[p].sink = NoBuffer THEN TRUE
 Expected == {splits[i].file : i \in {j \in SplitIds : ReadsFiles(splits[j].pipeline)
                                                      /\ Streams(splits[j].pipeline)}}
 
-\* When the query is done, the result holds every token of its scans
-\* exactly once. Catches lost data (an output lost and never made again, a
-\* split skipped) and duplicated data (an output made twice and read twice).
+\* The plan has a Limit: a buffer with Enough.
+Limited == \E b \in Buffers : Bufs[b].enough # NoLimit
+
+\* When the query is done and its plan has no Limit, the result holds every
+\* token of its scans exactly once. Catches lost data (an output lost and
+\* never made again, a split skipped) and duplicated data (an output made
+\* twice and read twice). With a Limit, splits may be skipped on purpose:
+\* EnoughRows says what must hold then.
 ExactlyOnce ==
-    query = "done" =>
+    query = "done" /\ ~Limited =>
         /\ UNION {r.tokens : r \in result} = Expected
         /\ NoDuplicateResult
+
+\* When the query is done and its plan has a Limit, the result holds no
+\* token twice, only tokens of its scans, and at least Enough of them (or all
+\* of them, when there are fewer). The tokens stand for rows, so the
+\* Limit gets enough rows to cut from. Catches a gather that skips splits
+\* before it holds enough (it counts too many tokens, or counts too early).
+EnoughRows ==
+    query = "done" /\ Limited =>
+        LET got == UNION {r.tokens : r \in result}
+            enough == Bufs[CHOOSE b \in Buffers : Bufs[b].enough # NoLimit].enough
+        IN /\ NoDuplicateResult
+           /\ got \subseteq Expected
+           /\ Cardinality(got) >= IF enough < Cardinality(Expected) THEN enough ELSE Cardinality(Expected)
 
 \* A split is sent to a worker (AddSplits) only when every output it reads,
 \* as a stream or whole, is available, and every buffer it reads whole is
@@ -670,11 +737,13 @@ SentReadsAvailable ==
 ReadsAvailable == [][SentReadsAvailable]_vars
 
 \* The tokens that flow into buffer b: those its producer reads as a stream,
-\* back to the files of a scan.
+\* back to the files of a scan that were made into splits (a runtime filter
+\* may rule some out) and not skipped (for a Limit).
 RECURSIVE TokensInto(_)
 TokensInto(b) ==
     LET p == Bufs[b].producer
-    IN IF ReadsFiles(p) THEN Range(Pipes[p].source.files)
+    IN IF ReadsFiles(p)
+       THEN {splits[i].file : i \in {j \in SplitIds : splits[j].pipeline = p /\ splits[j].status # "skipped"}}
        ELSE TokensInto(SourceBuffer(p))
 
 \* Every split a worker was sent that reads a buffer whole was given all of
@@ -703,6 +772,21 @@ ReleasedNotNeeded ==
         \A k \in DOMAIN outputs :
             outputs[k].status # "available" /\ Needed(k, splits) =>
                 splits[k[1]].status \in {"pending", "queued"}
+
+\* A pending split that reads a buffer whole, whose producer is done, finds
+\* every output of the partition it reads available. So in Blocked the
+\* check of those outputs is a second guard, implied by the check of the
+\* producer: Recover runs the producer of a lost or released output again
+\* in the step that finds it (when it is still needed, as it is here). A
+\* mutation of the output check alone can't be caught for this reason;
+\* this invariant states it, so that TLC checks it instead of an argument.
+WholeReadsWait ==
+    \A i \in SplitIds :
+        splits[i].status = "pending" =>
+            \A wi \in Pipes[splits[i].pipeline].wholeInputs :
+                pipeStatus[Bufs[wi.buffer].producer] = "done" =>
+                    \A k \in OutputsOf(wi.buffer, WholePart(splits[i], wi)) :
+                        outputs[k].status = "available"
 
 \* Partition y of partitioning x is in use: a split of it is pending or
 \* queued.

@@ -41,7 +41,13 @@ const MIN_JAVA = 17;
  * is the name TLC reports (an invariant, a temporal property, or "Deadlock"); `bug`
  * is one line, with the details in tla/KNOWN.md.
  */
-const KNOWN = [];
+const KNOWN = [
+  {
+    config: "MCLimit",
+    property: "ReleasedNotNeeded",
+    bug: "a Limit's gather skips a split that runs again for a lost output, so the output is never made again and the reader is blocked forever",
+  },
+];
 
 class Failure extends Error {}
 
@@ -89,13 +95,13 @@ async function ensureJar() {
 
 /** The names a configuration lists under a section: `keyword` is "INVARIANT" or
  * "PROPERTY" (each also has a plural form). A section runs until the next keyword,
- * a word in capitals at the start of a line. */
+ * a word in capitals (or with underscores, as CHECK_DEADLOCK) at the start of a line. */
 function listed(cfg, keyword) {
   const head = new RegExp(`^${keyword === "PROPERTY" ? "PROPERT(Y|IES)" : "INVARIANTS?"}\\b`);
   const names = [];
   let inside = false;
   for (const line of cfg.split("\n").map((l) => l.replace(/\\\*.*$/, "").trim())) {
-    if (/^[A-Z]+(\s|$)/.test(line)) inside = head.test(line);
+    if (/^[A-Z_]+(\s|$)/.test(line)) inside = head.test(line);
     if (inside) names.push(...line.replace(head, "").split(/\s+/).filter(Boolean));
   }
   return names;
