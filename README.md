@@ -961,8 +961,8 @@ failed.
   only multiply the states). Events of an old attempt, or from a worker that is
   gone, change nothing. A `SplitDone` makes the outputs available and keeps the
   result's tokens. If the pipeline writes to a Limit's gather whose available outputs
-  now hold `Enough` tokens, its pending splits are **skipped** (the queued ones still
-  run). When every split is done or skipped the pipeline is done (its buffer sealed,
+  now hold `Enough` tokens, its pending splits never sent are **skipped** (the queued
+  ones, and the pending ones sent before, still run). When every split is done or skipped the pipeline is done (its buffer sealed,
   buffers no reader needs released, the query done when every pipeline is). A
   `SplitFailed` with a lost piece puts the split back to pending; with an error the
   query fails.
@@ -1194,9 +1194,9 @@ definition for the broken one (`Dispatch <- QueueTooDeepDispatch`; TLC lets a
 configuration replace any definition this way), and a comment line
 `\* Expect: <property>`. To add one, copy a mutation, pick an instance where the
 broken rule is reached and where nothing else breaks first (TLC stops at the first
-violation; a known bug would hide it), and run it. When another
-property breaks first because it is a shorter path to the same bug, leave that
-property out of the `.cfg`, or change the instance, and say why in a comment. A
+violation; a known bug would hide it), and run it. When another property breaks
+first because it is a shorter path to the same bug, leave that property out of the
+`.cfg`, or change the instance, and say why in a comment. A
 mutation's step is a copy: when a step of `KostkaProtocol.tla` changes, change the
 mutations' copies of it (`Dispatch`, `HandleGone`, `AcceptDone`, `StopNode`,
 `Receive`, `SkipForEnough`) the same way, or a copy drifts from the model and still

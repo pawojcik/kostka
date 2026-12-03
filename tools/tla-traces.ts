@@ -536,7 +536,7 @@ export function describeStep(s: ModelStep): string {
     case "dispatch": return `Dispatch or Move: split ${s.split} (the code's ${s.split - 1}), attempt ${s.attempt}, to W${s.worker}`;
     case "run": return `Run: W${s.worker} runs split ${s.split} (the code's ${s.split - 1}) of P${s.pipeline}, attempt ${s.attempt}, and it ends ${s.outcome}`;
     case "receive": return s.type === "WorkerGone" ? `Receive: WorkerGone of W${s.worker}` : `Receive: ${s.type} of split ${s.split} (the code's ${s.split - 1}), attempt ${s.attempt}, from W${s.worker}`;
-    case "check": return `a check that ${s.what === "pipeline_done" ? `P${s.pipeline} is done` : s.what === "enough" ? `P${s.pipeline}'s pending splits are skipped` : `the query is ${s.what}`}`;
+    case "check": return `a check that ${s.what === "pipeline_done" ? `P${s.pipeline} is done` : s.what === "enough" ? `P${s.pipeline}'s pending splits never sent are skipped` : `the query is ${s.what}`}`;
     default: {
       const never: never = s;
       throw new Error(`a step of an unknown kind: ${JSON.stringify(never)}`);

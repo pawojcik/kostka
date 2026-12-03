@@ -614,8 +614,9 @@ SkipForEnough(p, sp, outs) ==
 \* The coordinator takes a SplitDone of the current attempt
 \* (Coordinator.splitDone): the split is done, its outputs are available on
 \* its worker, the result's tokens are kept; when its sink is a Limit's
-\* gather that holds enough, the pipeline's pending splits are skipped; when
-\* every split of the pipeline is done or skipped, the pipeline is done.
+\* gather that holds enough, the pipeline's pending splits never sent are
+\* skipped (SkipForEnough); when every split of the pipeline is done or
+\* skipped, the pipeline is done.
 AcceptDone(e) ==
     LET i == e.split
         p == splits[i].pipeline

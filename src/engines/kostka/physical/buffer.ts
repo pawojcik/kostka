@@ -37,7 +37,7 @@ export class OutputBuffer {
   producer = -1;
   readonly consumers: number[] = [];
   /** Its readers need only this many rows (a Limit's gather): once it holds them,
-   * the producer's other splits are skipped. */
+   * the producer's splits never sent are skipped. */
   enough: number | null = null;
 
   constructor(index: number, mode: BufferMode, n: number, columns: readonly Field[], label: string) {
