@@ -29,10 +29,11 @@ workbench). `npm test` runs the local tier of the tests (under a minute),
 `npm run test:changed` only the test files a change reaches, `npm run test:full` every
 test (see [Tests](#tests-test)), `npm run typecheck` the type
 checker, `npm run build` builds the workbench into `docs/`. On every push to `main`,
-GitHub Actions (`.github/workflows/deploy.yml`) runs the type check and every test, and
-if they pass, builds the workbench and deploys `docs/` to GitHub Pages. On a push to a
-task branch (`task/**`) it runs the same checks, without building or deploying. The
-built files are not committed.
+GitHub Actions (`.github/workflows/deploy.yml`) runs the type check and the full tiers
+of the tests and of the model checks, as parallel jobs, and if they pass, builds the
+workbench and deploys `docs/` to GitHub Pages. On a push to a task branch (`task/**`)
+it runs the same checks, without building or deploying. The built files are not
+committed.
 
 ## Layout
 
@@ -94,8 +95,9 @@ tools/tla.mjs   npm run tla: model-checks tla/ with TLC (a pinned tla2tools.jar)
 tools/tla-traces.ts  runs queries and turns their traces into the model's steps
 tools/test.mjs  npm test: the local test tier, in 4 groups side by side
 tools/affected-tests.ts  npm run test:changed: only the test files a change reaches
+tools/ci.ts     CI's parallel jobs: groups of test files, one job per model check
 tla/            the TLA+ model of kostka's coordinator protocol (KostkaProtocol.tla),
-                its small instances (MC*.tla, MC*.cfg), its known bugs (KNOWN.md),
+                its instances (MC*.tla, MC*.cfg), its known bugs (KNOWN.md),
                 mutations/: copies with one rule broken, that TLC must catch, trace
                 validation (KostkaTrace.tla), and bad-traces/: runs edited into
                 ones the model must reject
@@ -1047,9 +1049,14 @@ stateDiagram-v2
 **Instances.** Each `tla/MC<name>.tla` gives the constants (the plan's pipelines and
 buffers, the workers and the node each is on), and `tla/MC<name>.cfg` sets
 `QueueDepth`, `MaxStops` (how many nodes may stop) and `Errors` (whether a split may
-fail with an error), and names the properties to check. The plans are kept small on
-purpose: the states grow fast with splits and workers, and each instance must finish
-in under 5 minutes on a Raspberry Pi.
+fail with an error), and names the properties to check. The states grow fast with
+splits and workers, so the instances come in two **tiers**, as the tests do:
+
+- **local**: small instances, each under 5 minutes on a Raspberry Pi, for a quick
+  check while working on the model. Every instance below is in the local tier.
+- **full**: larger instances, checked on CI (see Running it, below). A configuration
+  is in the full tier when its `.cfg` has the line `\* Tier: full`; one with no Tier
+  line is in the local tier. There are none yet.
 
 - `MCScan`: a scan of 3 files into a gather, then the result pipeline reading it, on
   2 workers on 2 nodes, with `QueueDepth` 2 (as the code) and 1 stop.
@@ -1101,16 +1108,52 @@ so a state and the same state with the workers swapped (keeping who shares a nod
 are checked once. That divides its states by up to 8. Symmetry is not sound for
 liveness, which is one more reason it checks safety only.
 
-**Running it.** `npm run tla` checks every configuration, then the traces (below);
-`npm run tla -- MCScan` checks one configuration, and `npm run tla -- --traces` only
-the traces. It needs Java 17 or newer on `PATH` (Temurin from
-https://adoptium.net), and downloads a pinned `tla2tools.jar` into `.cache/tla/` once,
-checking its SHA-256 (it refuses a jar that does not match: delete it, and it is
-downloaded again). For each configuration it prints the distinct states and the time.
-On a failure it stops and prints TLC's output: the property violated and a
-counterexample, the states step by step from the start. TLC's output of each
-configuration is also in `.cache/tla/<name>.out`, written as it runs. CI runs it as
-its own job (`tla`), and a failure blocks the deploy; `npm test` does not need Java.
+**Running it.** `npm run tla` checks every configuration of the local tier, then the
+traces (below); `npm run tla -- --full` checks those of both tiers, then the traces;
+`npm run tla -- MCScan` checks one configuration, of either tier, and
+`npm run tla -- --traces` only the traces. It needs Java 17 or newer on `PATH`
+(Temurin from https://adoptium.net), and downloads a pinned `tla2tools.jar` into
+`.cache/tla/` once, checking its SHA-256 (it refuses a jar that does not match: delete
+it, and it is downloaded again). For each configuration it prints the distinct states
+and the time. On a failure it stops and prints TLC's output: the property violated and
+a counterexample, the states step by step from the start. TLC's output of each
+configuration is also in `.cache/tla/<name>.out`, written as it runs. `npm test` does
+not need Java.
+
+**On CI**, every configuration of both tiers is a job of its own (`tla (MCScan)`,
+...), and so are the traces (`tla (--traces)`) and the mutations
+(`tla (--mutations)`): they run side by side, so the model checks take about as long
+as the slowest of them, and a failure in any blocks the deploy. `tools/ci.ts` makes
+the list from the `tla/MC*.cfg` files, so a new configuration is checked on CI with
+no other change. Each job prints its peak memory and time after the check (GNU
+`time`); a check that runs past its limit is stopped, and the job prints the end of
+TLC's output, with its progress so far.
+
+**TLC on a GitHub runner** (`ubuntu-latest`: 4 cores, 16 GB of memory), measured on
+larger instances made for it (CI run 47213659397):
+
+- **Safety properties only:** about 300,000 to 350,000 distinct states a minute, the
+  same from the first minute to the thirtieth (a shuffle join on 3 workers on 3
+  nodes with 2 stops found 11 million states in 30 minutes, and was not done). A
+  run of a few hundred thousand states takes under a minute.
+- **With a liveness property (`Terminates`):** the search itself is as fast, but
+  TLC checks the property on the whole graph of states, at the end and every few
+  minutes on the way, and that takes longer the larger the graph. End to end, about
+  70,000 distinct states a minute: `MCShuffleJoin` with a fourth file found 342,709
+  states, in 49 s with the safety properties and in 5 min 7 s with `Terminates` too.
+- **Memory:** a check's peak memory was 1.6 to 2.6 GB for 100,000 to 350,000 states
+  (Java takes a heap of a quarter of the machine's memory, 4 GB, and TLC keeps the
+  states it has yet to explore on disk); the runs of 7 and 11 million states ran for
+  30 minutes without running out.
+- About 20 s of each job go to starting it and installing Java, before TLC starts.
+
+So **CI's budget for one configuration of the full tier is 15 minutes**: a task's
+push then gets its answer within about a quarter of an hour, whatever the model
+checks. That is about 4 million distinct states with the safety properties only, and
+about 500,000 with `Terminates` (keep a liveness instance at a few hundred thousand
+states, since its last check grows faster than its states). A check is stopped at 30
+minutes, twice the budget: then the job fails and prints TLC's progress. A
+configuration of the full tier says in its comment how long it took on CI.
 
 **Known bugs.** The model follows the code as it is. When TLC finds a real bug (a
 behaviour the code can take that breaks a property), it is recorded and not fixed in
@@ -1168,7 +1211,8 @@ The mutation keeps those events in flight, as a real network may, and drops the
 coordinator's two checks (the worker is up, and the event is from the current
 attempt), since either one alone drops a late event. With only the first change,
 every safety property holds. `npm run tla -- --mutations` takes about 7 minutes on a
-Raspberry Pi 4 (most of it `OldAttempt`), and CI runs it in the `tla` job.
+Raspberry Pi 4 (most of it `OldAttempt`), and CI runs it in the `tla (--mutations)`
+job.
 
 **The trace of a run** (`engines/kostka/trace.ts`). The model checks the design; a
 **trace** ties it to the code. `exportTrace(execution)` returns a run of kostka's
@@ -1574,6 +1618,12 @@ and copies `sqlite3.wasm`, the stylesheet and `index.html`.
   a small, fixed part of their cases. It takes under a minute on that small machine.
   Run it while you work; CI runs the full tier.
 
+What runs where: on the Pi, while you work, the local tiers (`npm run test:changed`,
+`npm test`, and `npm run tla` when the model changes); on CI, on every push, the type
+check and the full tiers (of the tests, and of the model checks: see
+[The model](#the-model-tla)). Read a failure on CI with
+`gh run view <run-id> --log-failed` rather than running the full tier on the Pi.
+
 A test picks its cases with `pick(cases, local)` from `test/helpers/tier.ts`: all of
 them in the full tier (`KOSTKA_TESTS=full`), and only the ones `local` names in the
 local tier, so the choice is written next to the cases, and is the same on every run.
@@ -1623,12 +1673,19 @@ side by side; every file, as `npm test` does, when everything is selected), and 
 1 when a test fails. Use it while you work; run `npm test` before you push.
 
 **CI on task branches:** `.github/workflows/deploy.yml` runs on pushes to `main` and to
-`task/**`, and on pull requests. Its `test` job runs the type check and
-`npm run test:full`, and its `tla` job `npm run tla`; `build` and `deploy` run only on
-`main`. A task of a project in `work/` pushes its branch to `task/<project>/<task-id>`
-at checkpoints and goes on working; a newer push to a task branch cancels the run
-before it, since only the last commit counts. The task merges into `main` only when
-the run on its last commit passed.
+`task/**`, and on pull requests. Its checks run as parallel jobs: `typecheck`; the
+full tier of the tests as one `test` job per group of test files (`test (spark)`,
+`test (loaders)`, `test (kostka-and-the-rest)`); and the model checks, one `tla` job
+per configuration of both tiers, the traces and the mutations. A first job, `lists`,
+makes the two lists with `tools/ci.ts`: the groups are written out in `TEST_GROUPS`,
+by folder or file, and it fails when a test file is in no group or in two, so a new
+test file must be placed in a group (its folder may already be one) before CI runs
+it. `node tools/ci.ts test <group>` runs one group's full tier, as its job does.
+`build` and `deploy` need every check, and run only on `main`. A task of a project
+in `work/` pushes its branch to `task/<project>/<task-id>` at checkpoints and goes on
+working; a newer push to a task branch cancels the run before it, since only the last
+commit counts. The task merges into `main` only when the run on its last commit
+passed.
 
 Its limit: most test files import `src/node.ts`, which reaches both engines, so a
 change in `src/core/`, `src/sql/` or an engine still runs most of them, and then it
@@ -1662,10 +1719,11 @@ Session, where the Nodes tab's charts put each value of a node's series, and the
 time a worker's or an executor's units took.
 
 `npm run tla` is a separate check, with no part in `npm test`: TLC checks the model
-of the coordinator protocol (`tla/`) on every configuration (`MCScan`,
-`MCScanErrors`, `MCShuffleJoin`, `MCShuffleJoinLive`, `MCBroadcast`, `MCLimit`,
-`MCLimitSafety`, `MCLimitLive` and `MCTwoPerNode`), and fails on any property
-violated except a known bug (see [The model](#the-model-tla)); then it checks that
-traces of real runs (the recovery test's queries, with nodes stopped) are behaviours
-of the model, and that the bad traces in `tla/bad-traces/` are rejected. And
-`npm run tla -- --mutations` checks that each property catches the bug it is for.
+of the coordinator protocol (`tla/`) on every configuration of the local tier
+(`MCScan`, `MCScanErrors`, `MCShuffleJoin`, `MCShuffleJoinLive`, `MCBroadcast`,
+`MCLimit`, `MCLimitSafety`, `MCLimitLive` and `MCTwoPerNode`; `npm run tla -- --full`
+and CI check the full tier's too), and fails on any property violated except a known
+bug (see [The model](#the-model-tla)); then it checks that traces of real runs (the
+recovery test's queries, with nodes stopped) are behaviours of the model, and that
+the bad traces in `tla/bad-traces/` are rejected. And `npm run tla -- --mutations`
+checks that each property catches the bug it is for.

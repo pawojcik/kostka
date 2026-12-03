@@ -115,6 +115,7 @@ jobs:
           distribution: temurin
           java-version: 21
       - name: Model check
+        # twice CI's budget of 15 minutes for one configuration (README.md, The model)
         timeout-minutes: 30
         run: |
           /usr/bin/time -f "peak memory: %M KB (the largest process, TLC's java), in %e s" npm run tla -- ${{ matrix.check }}
