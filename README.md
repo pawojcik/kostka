@@ -91,11 +91,14 @@ src/
 test/           mirrors src/; results are checked against SQLite (node:sqlite)
 tools/build.mjs builds the workbench (esbuild) into docs/
 tools/tla.mjs   npm run tla: model-checks tla/ with TLC (a pinned tla2tools.jar)
+tools/tla-traces.ts  runs queries and turns their traces into the model's steps
 tools/test.mjs  npm test: the local test tier, in 4 groups side by side
 tools/affected-tests.ts  npm run test:changed: only the test files a change reaches
 tla/            the TLA+ model of kostka's coordinator protocol (KostkaProtocol.tla),
                 its small instances (MC*.tla, MC*.cfg), its known bugs (KNOWN.md),
-                and mutations/: copies with one rule broken, that TLC must catch
+                mutations/: copies with one rule broken, that TLC must catch, trace
+                validation (KostkaTrace.tla), and bad-traces/: runs edited into
+                ones the model must reject
 docs/           GitHub Pages: the built workbench (not committed), plus the taxi data,
                 engine-comparison.html and spark-job-lab.html
 .github/        the workflow that tests, builds and deploys to GitHub Pages
@@ -899,8 +902,10 @@ worker holding it, the attempt that made it and its tokens; each buffer's status
 `owners`, the owner worker of each partition of each partitioning; each worker's
 queue per pipeline, where each split it was sent carries where the outputs it reads
 were then (`refs` for what it reads as a stream, `whole` for the buffers it reads
-whole), and the pieces it holds; the coordinator's `inbox` of events; the `result`
-(the tokens each result split reported); and the query: running, done or failed.
+whole), the pieces it holds, and the build sides it read whole and keeps as hash
+tables (`cache`, as the worker's cache); the coordinator's `inbox` of events; the
+`result` (the tokens each result split reported); and the query: running, done or
+failed.
 
 **The steps**, each one action as the code takes it:
 
@@ -919,14 +924,21 @@ whole), and the pieces it holds; the coordinator's `inbox` of events; the `resul
   guard: recovery runs a lost output's producer again in the same step, so its
   producer is not done while the output is missing (`WholeReadsWait`). It runs with
   attempt + 1; `AddSplits` reaches `w` at once, with where the outputs it reads (as a
-  stream and whole) are now.
+  stream and whole) are now. The coordinator dispatches when nothing urgent waits,
+  and also part way through a node's stop (`MidStop`): the simulation hands it the
+  `WorkerGone` of a node's workers one at a time, and it decides after each. So it may
+  send a split to a worker of the stopped node it does not know is gone yet; that
+  worker ignores it, and the split goes back to pending with the worker's `WorkerGone`.
 - `Move(p, y, w)`: worker `w` is up and has nothing of `p` to do (none queued, none it
   may get), and partition `y` has splits of `p`, none of which went out yet. The
   partition moves to `w` from its owner, and one of its splits goes to `w` at once, as
   `Coordinator.fill` does right after the move. Which partition moves is free; the
   code takes the last one of the owner with the most waiting.
-- `Run(w, p)`: worker `w` runs the head of its queue. If a piece it reads, as a stream
-  or whole, is on a worker that is gone, it sends `SplitFailed` (lost); otherwise
+- `Run(w, p)`: worker `w` runs the head of its queue. A build side it read whole for
+  an earlier split of the same pipeline and partition is in its `cache`, as a hash
+  table, until its buffer is released or its node stops; it does not read that build
+  side's pieces again. If a piece it reads, as a stream or whole, is on a worker that
+  is gone, it sends `SplitFailed` (lost); otherwise
   `SplitDone` with its outputs' tokens, by partition (`Part` for a shuffle; a
   broadcast or a gather has one partition). Only the tokens it reads as a stream go
   on: a build side is read, not passed on. `RunFails(w, p)`: the split fails with an
@@ -934,8 +946,9 @@ whole), and the pieces it holds; the coordinator's `inbox` of events; the `resul
 - `Receive(e)`: the coordinator takes an event from its inbox and handles it as
   `Coordinator.on` does. Any event may come first, since the simulation delivers
   events in the order of their simulated time, not the order they were sent. Two
-  kinds are **urgent**, handled before anything else happens: a `WorkerGone`, which
-  the simulation hands over at once, and a `SplitFailed` with an error, which fails
+  kinds are **urgent**, handled before anything else happens (but for the decisions
+  between one node's `WorkerGone`s: see `Dispatch`): a `WorkerGone`, which the
+  simulation hands over at once, and a `SplitFailed` with an error, which fails
   the query (until it arrives, the state is the same as with the split's `SplitDone`
   on its way, which the model has anyway; letting other steps happen first would
   only multiply the states). Events of an old attempt, or from a worker that is
@@ -1001,7 +1014,9 @@ stateDiagram-v2
   and the attempt that made it. So a split that runs reads only outputs of their
   latest attempt, or fails with lost. It is an **action property**: a rule about the
   step that sends a split, not about one state. It catches a dispatch of a blocked
-  split, and one that gives a split the old place of an output made again.
+  split, and one that gives a split the old place of an output made again. A split
+  sent to a worker that is down (part way through a node's stop) is left out: the
+  worker never queues it.
 - `WholeInputsComplete`: every split a worker was sent that reads a buffer whole was
   given all of the partition it reads: the outputs it was sent hold exactly the
   tokens the buffer's producer sends there. It catches a build side read before it
@@ -1084,8 +1099,9 @@ so a state and the same state with the workers swapped (keeping who shares a nod
 are checked once. That divides its states by up to 8. Symmetry is not sound for
 liveness, which is one more reason it checks safety only.
 
-**Running it.** `npm run tla` checks every configuration; `npm run tla -- MCScan`
-checks one. It needs Java 17 or newer on `PATH` (Temurin from
+**Running it.** `npm run tla` checks every configuration, then the traces (below);
+`npm run tla -- MCScan` checks one configuration, and `npm run tla -- --traces` only
+the traces. It needs Java 17 or newer on `PATH` (Temurin from
 https://adoptium.net), and downloads a pinned `tla2tools.jar` into `.cache/tla/` once,
 checking its SHA-256 (it refuses a jar that does not match: delete it, and it is
 downloaded again). For each configuration it prints the distinct states and the time.
@@ -1167,6 +1183,69 @@ what each reads, and the partition owners right after it. `sim.ts` keeps each st
 messages as values for it, beside their text, and asserts that every event the
 coordinator takes makes a step, so no event is missing from a trace. The coordinator
 and the workers know nothing of traces.
+
+**Trace validation** (`tla/KostkaTrace.tla`, `tools/tla-traces.ts`). TLC checks that
+real runs are behaviours of the model: that the model, making the choices the code
+made, can take every step the code took. `npm run tla -- --traces` runs the 3 queries
+of the recovery test (a shuffle join with aggregates, a broadcast join with a
+`Limit`, a count), each with no stop and with a node stopped after every third step
+(one run per stop), and the runtime filter query, all with 2 workers per node. It
+first checks that the runs show what they are for (each of the 3 queries has a run
+with a stopped node, and some split ran again), and fails if they do not.
+
+Each record of a run's trace becomes one or more steps of the model: a split a
+worker ran is a `Run`, a node stopped is a `StopNode`, a pipeline made ready is a
+`Ready` with the splits the code made (numbered from 1: split `s` of the code is `s +
+1` in the model), and any other decision of the coordinator is a `Receive` of the
+event it handled, then a `Dispatch` (or a `Move`) per split its `AddSplits` sent. A
+pipeline done and the query done are checks of the model's state. Each step is the
+model's own action, with the record's choices put in, followed by a check that it did
+what the code did: the split is queued on that worker with that attempt, the pieces
+it reads are where the code said, the worker sent a `SplitDone` (or a `SplitFailed`
+for a lost piece), the events a stopped node lost are the ones the code lost, and
+after the record's last step the partition owners are the code's. The runner writes
+the steps, with the plan as the model's constants, into
+`.cache/tla/traces/Trace_<query>_<n>.tla` (a few runs per module, since TLC's parser
+needs memory for every value written out), and TLC follows each trace one step at a
+time. It also checks the properties that do not depend on tokens (`OneOwner`,
+`QueuesBounded`, `ReleasedNotNeeded`, `WholeReadsWait`) on every state of a trace.
+
+Two things the model needed to follow the code, found by the traces: a stopped
+node's second `WorkerGone` comes after the coordinator's decisions on the first, so
+the coordinator may dispatch (`MidStop`), even to a worker of the stopped node it
+does not know is gone yet, which ignores the split; and a worker keeps the hash table
+of a build side it read (`cache`), so a later split of the same partition does not
+read the build side's pieces again, and does not fail when their worker is gone.
+In a trace, which partitions a split writes come from the code (`TraceOuts` replaces
+`Outs`): a file's rows go to several partitions, and which ones depends on the rows.
+So a trace's tokens say nothing of the data, and the properties about tokens are
+checked on the instances only. In the same way, the partition owners a step gives
+come from the record (`TraceOwnerChoices` replaces `OwnerChoices`): the model could
+give 8 partitions to 4 workers in 65,536 ways, too many to try at each step.
+
+**Reading a rejected trace.** TLC prints `<<"took", tr, l>>` for each step it takes
+and `<<"accepted", tr>>` when it took them all. When no action of the model can take
+a step, the trace stops there: it is rejected at the step after the last one taken.
+To say why, the runner checks the trace again up to that step, with the step marked
+`diagnose`: TLC does not take it, but prints what the model has then. The runner
+prints the run (the query and its stop), the record's index and its text from the
+history, the model's step it expected (`Dispatch or Move: split 24 (the code's 23),
+attempt 1, to W1`), and what the model had (the split's status and whether it is
+blocked, the worker's queue, the events in the inbox). To read it, run the same
+query with the same stop in the workbench and find the record in the history: its
+step number is the record's index. Then ask which side is wrong. If the code did
+something the protocol forbids (sent a blocked split, took an event of an old
+attempt), it is a bug in the code: it is recorded in `tla/KNOWN.md` and in
+`KNOWN_TRACES` in `tools/tla.mjs` (by query and stop), and the run then passes only
+while the model rejects it. If the code did something right that the model does not
+allow, the model is missing a part of the protocol, and the model changes.
+
+**Bad traces.** `tla/bad-traces/` holds runs edited into ones the model must reject,
+to show that trace validation can fail: `dispatch-lost.ts` moves the record that
+sends a split to right after the stop that lost an output it reads, and
+`old-attempt.ts` puts in a copy of a split's first `SplitDone` after the split was
+sent again. `npm run tla -- --traces` passes only when each is rejected at the record
+it names.
 
 **Changing the protocol** (`engines/kostka/protocol.ts`, the coordinator or the
 workers) changes the model in the same change, and `npm run tla` passes.
@@ -1581,5 +1660,7 @@ time a worker's or an executor's units took.
 of the coordinator protocol (`tla/`) on every configuration (`MCScan`,
 `MCScanErrors`, `MCShuffleJoin`, `MCShuffleJoinLive`, `MCBroadcast`, `MCLimit`,
 `MCLimitSafety`, `MCLimitLive` and `MCTwoPerNode`), and fails on any property
-violated except a known bug (see [The model](#the-model-tla)). And
+violated except a known bug (see [The model](#the-model-tla)); then it checks that
+traces of real runs (the recovery test's queries, with nodes stopped) are behaviours
+of the model, and that the bad traces in `tla/bad-traces/` are rejected. And
 `npm run tla -- --mutations` checks that each property catches the bug it is for.

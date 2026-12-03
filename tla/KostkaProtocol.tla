@@ -112,6 +112,8 @@ VARIABLES
     owners,      \* partitioning -> partition -> its owner worker (or NoWorker)
     queue,       \* worker -> pipeline -> the splits it was sent, in order
     store,       \* worker -> the pieces it holds: [buffer, key, attempt, tokens]
+    cache,       \* worker -> the build sides it read whole and keeps as hash
+                 \* tables: [pipeline, buffer, part] (WorkerNode's cache)
     inbox,       \* the events sent to the coordinator and not handled yet
     result,      \* the result pipeline's reports the coordinator took: a set of
                  \* [split, attempt, tokens] (a set, not a sequence: the order
@@ -122,7 +124,7 @@ VARIABLES
                  \* piece a split read was not there), or "no worker"
 
 vars == <<workerUp, cluster, stops, pipeStatus, splits, outputs, bufStatus,
-          owners, queue, store, inbox, result, query, failure>>
+          owners, queue, store, cache, inbox, result, query, failure>>
 
 -----------------------------------------------------------------------------
 (* Shapes, for TypeOK. *)
@@ -188,6 +190,20 @@ ReadyPending == \E p \in Pipelines : CanReady(p)
 \* Steps other than Ready and Receive happen only when the coordinator has
 \* nothing urgent and no pipeline to make ready.
 Idle == Acting /\ ~ReadyPending
+
+\* The coordinator is part way through a node's stop: it took the WorkerGone
+\* of some of the node's workers, and the others' are still in the inbox.
+\* sim.ts hands a stopped node's WorkerGone events to Coordinator.on one at a
+\* time, and after each the coordinator decides (it dispatches, and may move
+\* a partition) before it takes the next. It may even send splits to a
+\* worker of the stopped node it does not know is gone yet.
+MidStop == \A e \in inbox :
+             Urgent(e) => /\ e.type = "WorkerGone"
+                          /\ \E v \in Workers : NodeOf[v] = NodeOf[e.worker] /\ cluster[v] = "gone"
+
+\* The coordinator may decide (Dispatch, Move) when it would be idle, and
+\* also part way through a node's stop. Workers act only when it is idle.
+Deciding == query = "running" /\ MidStop /\ ~ReadyPending
 
 \* The splits of p queued on w, as the coordinator counts them: a split whose
 \* SplitDone is on its way still counts.
@@ -289,6 +305,42 @@ SplitChoices(p) ==
     THEN {[i \in DOMAIN kept |-> NewSplit(p, kept[i], 0, {})] : kept \in KeptFiles(p)}
     ELSE BufferSplits(p, 0, Bufs[SourceBuffer(p)].n - 1)
 
+\* The ways to give each partition in todo (pairs <<partitioning,
+\* partition>>) an owner among the workers in up: any of them. Trace
+\* validation replaces it (KostkaTrace.tla, TraceOwnerChoices) with the one
+\* the code chose: with 8 partitions and 4 workers there are 65,536 ways,
+\* too many to try at each step of a trace.
+OwnerChoices(todo, up) == [todo -> up]
+
+\* The place of token t in sequence s of distinct tokens.
+IndexOf(s, t) == CHOOSE i \in DOMAIN s : s[i] = t
+
+\* new \in SplitChoices(p), said without listing SplitChoices(p): trace
+\* validation (KostkaTrace.tla) checks the splits the code made, and with 16
+\* files or outputs, SplitChoices has too many members to list. File splits:
+\* the scan's files in the plan's order, maybe fewer with a runtime filter.
+\* Buffer splits: by partition, in order, each partition's groups as
+\* GroupsOf allows (a set of groups is checked as a member of Cuts without
+\* listing Cuts).
+IsSplitChoice(p, new) ==
+    IF ReadsFiles(p)
+    THEN LET files == Pipes[p].source.files
+             kept == [i \in DOMAIN new |-> new[i].file]
+         IN /\ \A i \in DOMAIN new : new[i] = NewSplit(p, kept[i], 0, {})
+            /\ IF Pipes[p].filtered
+               THEN /\ Range(kept) \subseteq Range(files)
+                    /\ \A i, j \in DOMAIN kept : i < j => IndexOf(files, kept[i]) < IndexOf(files, kept[j])
+               ELSE kept = files
+    ELSE LET n == Bufs[SourceBuffer(p)].n
+         IN /\ \A i \in DOMAIN new : new[i].partition \in 0..(n - 1)
+                                     /\ new[i] = NewSplit(p, "", new[i].partition, new[i].reads)
+            /\ \A i, j \in DOMAIN new : i < j => new[i].partition <= new[j].partition
+            /\ \A part \in 0..(n - 1) :
+                 LET ids == {i \in DOMAIN new : new[i].partition = part}
+                     groups == {new[i].reads : i \in ids}
+                 IN /\ Cardinality(groups) = Cardinality(ids)
+                    /\ groups \in GroupsOf(p, part)
+
 \* Who still needs output k (Coordinator.needed), given the splits sp: a
 \* reader that has not started, or a pending or queued split that reads it,
 \* as a stream or whole (any split for a buffer read all whole, a split of
@@ -327,6 +379,10 @@ Complete(p, ps, bs, outs) ==
        /\ store' = [w \in Workers |->
                       IF cluster[w] = "up" THEN {x \in store[w] : x.buffer \notin rel}
                       ELSE store[w]]
+       \* ReleaseBuffer drops the hash tables built from the buffer too
+       /\ cache' = [w \in Workers |->
+                      IF cluster[w] = "up" THEN {c \in cache[w] : c.buffer \notin rel}
+                      ELSE cache[w]]
        /\ query' = IF \A q \in Pipelines : ps2[q] = "done" THEN "done" ELSE query
 
 \* The query fails (Coordinator.splitFailed, workerGone).
@@ -347,59 +403,69 @@ Init ==
     /\ owners = [x \in Partitionings |-> [i \in PartitionsOf(x) |-> NoWorker]]
     /\ queue = [w \in Workers |-> [p \in Pipelines |-> <<>>]]
     /\ store = [w \in Workers |-> {}]
+    /\ cache = [w \in Workers |-> {}]
     /\ inbox = {}
     /\ result = {}
     /\ query = "running"
     /\ failure = "none"
 
-\* Ready(p): the pipelines p depends on are done; its splits are made, and
-\* partitions of its input with no live owner get one (any worker up). With
-\* no splits, it is done at once.
+\* ReadyWith(p, new): pipeline p is made ready with the splits new (one of
+\* SplitChoices(p)), and partitions of its input with no live owner get one
+\* (any worker up). With no splits, it is done at once. Its callers check
+\* first that p can be made ready (Acting /\ CanReady(p)).
+ReadyWith(p, new) ==
+    /\ splits' = splits \o new
+    /\ IF ReadsFiles(p) THEN UNCHANGED owners
+       ELSE LET x == Bufs[SourceBuffer(p)].partitioning
+                parts == {new[i].partition : i \in DOMAIN new}
+                todo == {y \in parts : owners[x][y] = NoWorker \/ cluster[owners[x][y]] # "up"}
+            IN \E f \in OwnerChoices({<<x, y>> : y \in todo}, UpWorkers) :
+                 owners' = [owners EXCEPT ![x] = [y \in DOMAIN owners[x] |-> IF y \in todo THEN f[<<x, y>>] ELSE owners[x][y]]]
+    /\ IF new = <<>>
+       THEN Complete(p, pipeStatus, bufStatus, outputs)
+       ELSE /\ pipeStatus' = [pipeStatus EXCEPT ![p] = "running"]
+            /\ UNCHANGED <<bufStatus, outputs, store, cache, query>>
+    /\ UNCHANGED <<workerUp, cluster, stops, queue, inbox, result, failure>>
+
+\* Ready(p): p is made ready with any splits the rules allow. The check
+\* that p can be made ready comes first: SplitChoices tries every way to
+\* group outputs into splits, too slow to compute in every state.
 Ready(p) ==
     /\ Acting
-    /\ pipeStatus[p] = "waiting"
-    /\ \A d \in Pipes[p].dependsOn : pipeStatus[d] = "done"
-    /\ \E new \in SplitChoices(p) :
-         /\ splits' = splits \o new
-         /\ IF ReadsFiles(p) THEN UNCHANGED owners
-            ELSE LET x == Bufs[SourceBuffer(p)].partitioning
-                     parts == {new[i].partition : i \in DOMAIN new}
-                     todo == {y \in parts : owners[x][y] = NoWorker \/ cluster[owners[x][y]] # "up"}
-                 IN \E f \in [todo -> UpWorkers] :
-                      owners' = [owners EXCEPT ![x] = [y \in DOMAIN owners[x] |-> IF y \in todo THEN f[y] ELSE owners[x][y]]]
-         /\ IF new = <<>>
-            THEN Complete(p, pipeStatus, bufStatus, outputs)
-            ELSE /\ pipeStatus' = [pipeStatus EXCEPT ![p] = "running"]
-                 /\ UNCHANGED <<bufStatus, outputs, store, query>>
-    /\ UNCHANGED <<workerUp, cluster, stops, queue, inbox, result, failure>>
+    /\ CanReady(p)
+    /\ \E new \in SplitChoices(p) : ReadyWith(p, new)
 
 \* Where output k is now: the worker holding it and the attempt that made it
 \* (Coordinator.piecesOf, inputsOf).
 Ref(k) == [key |-> k, holder |-> outputs[k].worker, attempt |-> outputs[k].attempt]
 
 \* Split i goes to worker w with attempt + 1: AddSplits reaches w at once,
-\* with where the outputs it reads, as a stream and whole, are now.
+\* with where the outputs it reads, as a stream and whole, are now. A worker
+\* whose node stopped ignores it (WorkerNode.handle): the coordinator sends
+\* it only part way through the node's stop (MidStop), before it takes the
+\* worker's WorkerGone, which puts the split back to pending.
 SendSplit(i, w) ==
     LET s == splits[i]
     IN /\ splits' = [splits EXCEPT ![i].status = "queued", ![i].worker = w,
                                    ![i].attempt = @ + 1]
-       /\ queue' = [queue EXCEPT ![w][s.pipeline] = Append(@,
-                      [split |-> i, attempt |-> s.attempt + 1,
-                       refs |-> {Ref(k) : k \in s.reads},
-                       whole |-> {Ref(k) : k \in WholeKeys(s)}])]
+       /\ queue' = IF ~workerUp[w] THEN queue
+                   ELSE [queue EXCEPT ![w][s.pipeline] = Append(@,
+                          [split |-> i, attempt |-> s.attempt + 1,
+                           refs |-> {Ref(k) : k \in s.reads},
+                           whole |-> {Ref(k) : k \in WholeKeys(s)}])]
 
 \* Dispatch(i, w): split i is pending and not blocked; w is up, owns its
 \* partition (or i reads a file), and has room.
 Dispatch(i, w) ==
     LET p == splits[i].pipeline
-    IN /\ Idle
+    IN /\ Deciding
        /\ cluster[w] = "up"
        /\ pipeStatus[p] = "running"
        /\ MayGet(i, w)
        /\ Cardinality(QueuedOn(p, w)) < QueueDepth
        /\ SendSplit(i, w)
        /\ UNCHANGED <<workerUp, cluster, stops, pipeStatus, outputs, bufStatus,
-                      owners, store, inbox, result, query, failure>>
+                      owners, store, cache, inbox, result, query, failure>>
 
 \* Move(p, y, w): worker w is up and has nothing of p to do (none queued,
 \* none it may get), and partition y of p's input has splits, none of which
@@ -410,7 +476,7 @@ Dispatch(i, w) ==
 Move(p, y, w) ==
     LET x == Bufs[SourceBuffer(p)].partitioning
         mine == {i \in SplitIds : splits[i].pipeline = p /\ splits[i].partition = y}
-    IN /\ Idle
+    IN /\ Deciding
        /\ ~ReadsFiles(p)
        /\ pipeStatus[p] = "running"
        /\ cluster[w] = "up"
@@ -424,14 +490,25 @@ Move(p, y, w) ==
        /\ owners' = [owners EXCEPT ![x][y] = w]
        /\ \E i \in mine : SendSplit(i, w)
        /\ UNCHANGED <<workerUp, cluster, stops, pipeStatus, outputs, bufStatus,
-                      store, inbox, result, query, failure>>
+                      store, cache, inbox, result, query, failure>>
+
+\* The outputs attempt a of split i writes to buffer b (none for the
+\* result), by partition: each token it read as a stream goes to the
+\* partition Part gives it. Trace validation replaces this definition
+\* (KostkaTrace.tla, TraceOuts): in the code, a file's rows go to several
+\* partitions, and which ones depends on the rows, which the model leaves out.
+Outs(b, i, a, tokens) ==
+    IF b = NoBuffer THEN {}
+    ELSE {[part |-> x, tokens |-> {t \in tokens : PartOf(b, t) = x}] :
+            x \in {PartOf(b, t) : t \in tokens}}
 
 \* Run(w, p): worker w runs the head of its queue for p. If a piece it reads,
 \* as a stream or whole, is on a worker that is gone, it sends SplitFailed
 \* (lost). Otherwise it sends SplitDone with its outputs' tokens, by
-\* partition, and keeps them as pieces. Only the tokens it reads as a stream
-\* go on: a build side read whole is not passed on (WholeInputsComplete
-\* checks that the split was given all of it).
+\* partition, and keeps them as pieces, and the build sides it read whole
+\* as hash tables. Only the tokens it reads as a stream go on: a build side
+\* read whole is not passed on (WholeInputsComplete checks that the split
+\* was given all of it).
 Run(w, p) ==
     /\ Idle
     /\ workerUp[w]
@@ -442,23 +519,31 @@ Run(w, p) ==
            tokens == IF ReadsFiles(p) THEN {s.file}
                      ELSE UNION {x.tokens : x \in UNION {found(r) : r \in e.refs}}
            b == Pipes[p].sink
-           outs == IF b = NoBuffer THEN {}
-                   ELSE {[part |-> x, tokens |-> {t \in tokens : PartOf(b, t) = x}] :
-                           x \in {PartOf(b, t) : t \in tokens}}
+           outs == Outs(b, e.split, e.attempt, tokens)
+           \* the build sides it reads whole, as the worker's cache keys them
+           tables == {[pipeline |-> p, buffer |-> wi.buffer, part |-> WholePart(s, wi)] :
+                        wi \in Pipes[p].wholeInputs}
+           \* the pieces it reads: those it reads as a stream, and those of a
+           \* build side it has no hash table of yet (a table built by an
+           \* earlier split of the partition is kept, and its pieces are not
+           \* read again, even if their worker is gone since)
+           reads == e.refs \cup {r \in e.whole : [pipeline |-> p, buffer |-> outputs[r.key].buffer,
+                                                   part |-> r.key[2]] \notin cache[w]}
        IN /\ queue' = [queue EXCEPT ![w][p] = Tail(@)]
-          /\ CASE \E r \in e.refs \cup e.whole : ~workerUp[r.holder] ->
+          /\ CASE \E r \in reads : ~workerUp[r.holder] ->
                     /\ inbox' = inbox \cup {SplitFailed(w, e.split, e.attempt, "lost")}
-                    /\ UNCHANGED store
-               [] \E r \in e.refs \cup e.whole : found(r) = {} ->
+                    /\ UNCHANGED <<store, cache>>
+               [] \E r \in reads : found(r) = {} ->
                     \* a piece was freed while a split still reads it
                     /\ inbox' = inbox \cup {SplitFailed(w, e.split, e.attempt, "missing")}
-                    /\ UNCHANGED store
+                    /\ UNCHANGED <<store, cache>>
                [] OTHER ->
                     /\ inbox' = inbox \cup {SplitDone(w, e.split, e.attempt, outs,
                                               IF b = NoBuffer THEN tokens ELSE {})}
                     /\ store' = [store EXCEPT ![w] = @ \cup
                                    {[buffer |-> b, key |-> <<e.split, o.part>>,
                                      attempt |-> e.attempt, tokens |-> o.tokens] : o \in outs}]
+                    /\ cache' = [cache EXCEPT ![w] = @ \cup tables]
     /\ UNCHANGED <<workerUp, cluster, stops, pipeStatus, splits, outputs,
                    bufStatus, owners, result, query, failure>>
 
@@ -473,7 +558,7 @@ RunFails(w, p) ==
        IN /\ queue' = [queue EXCEPT ![w][p] = Tail(@)]
           /\ inbox' = inbox \cup {SplitFailed(w, e.split, e.attempt, "error")}
     /\ UNCHANGED <<workerUp, cluster, stops, pipeStatus, splits, outputs,
-                   bufStatus, owners, store, result, query, failure>>
+                   bufStatus, owners, store, cache, result, query, failure>>
 
 \* StopNode(n): node n stops, at most MaxStops times, while the query runs.
 \* Its workers lose their queues and pieces, the events they sent that are
@@ -487,6 +572,7 @@ StopNode(n) ==
        /\ workerUp' = [w \in Workers |-> IF w \in gone THEN FALSE ELSE workerUp[w]]
        /\ queue' = [w \in Workers |-> IF w \in gone THEN [p \in Pipelines |-> <<>>] ELSE queue[w]]
        /\ store' = [w \in Workers |-> IF w \in gone THEN {} ELSE store[w]]
+       /\ cache' = [w \in Workers |-> IF w \in gone THEN {} ELSE cache[w]]
        /\ inbox' = {e \in inbox : e.worker \notin gone} \cup {WorkerGone(w) : w \in gone}
        /\ UNCHANGED <<cluster, pipeStatus, splits, outputs, bufStatus, owners,
                       result, query, failure>>
@@ -539,7 +625,7 @@ AcceptDone(e) ==
           THEN Complete(p, pipeStatus, bs, outs)
           ELSE /\ outputs' = outs
                /\ bufStatus' = bs
-               /\ UNCHANGED <<pipeStatus, store, query>>
+               /\ UNCHANGED <<pipeStatus, store, cache, query>>
        /\ UNCHANGED <<workerUp, cluster, stops, owners, queue, failure>>
 
 \* The coordinator takes a SplitFailed of the current attempt: with a lost
@@ -552,7 +638,7 @@ AcceptFailed(e) ==
        ELSE /\ splits' = [splits EXCEPT ![e.split].status = "failed"]
             /\ Fail(IF e.error = "missing" THEN "missing" ELSE "error")
     /\ UNCHANGED <<workerUp, cluster, stops, pipeStatus, outputs, bufStatus,
-                   owners, queue, store, result>>
+                   owners, queue, store, cache, result>>
 
 \* Recovery from lineage (Coordinator.recover): every done split that made
 \* an output that is not available and still needed runs again, and so on to
@@ -595,11 +681,11 @@ HandleGone(w) ==
                IN /\ splits' = r.splits
                   /\ pipeStatus' = r.pipes
                   /\ bufStatus' = r.bufs
-                  /\ \E to \in [mine -> up] :
+                  /\ \E to \in OwnerChoices(mine, up) :
                        owners' = [x \in Partitionings |-> [y \in DOMAIN owners[x] |->
                                     IF <<x, y>> \in mine THEN to[<<x, y>>] ELSE owners[x][y]]]
                   /\ UNCHANGED <<query, failure>>
-       /\ UNCHANGED <<workerUp, stops, queue, store, result>>
+       /\ UNCHANGED <<workerUp, stops, queue, store, cache, result>>
 
 \* Receive(e): the coordinator takes an event from its inbox (any of them:
 \* the simulation delivers events in the order of their simulated time, not
@@ -614,7 +700,7 @@ Receive(e) ==
          [] e.type = "SplitDone" /\ cluster[e.worker] = "up" /\ Current(e) -> AcceptDone(e)
          [] e.type = "SplitFailed" /\ cluster[e.worker] = "up" /\ Current(e) -> AcceptFailed(e)
          [] OTHER -> UNCHANGED <<workerUp, cluster, stops, pipeStatus, splits, outputs,
-                                 bufStatus, owners, queue, store, result, query, failure>>
+                                 bufStatus, owners, queue, store, cache, result, query, failure>>
 
 \* The query is over, done or failed: nothing more happens, as SimExecution
 \* stops stepping. (What is still queued or in the inbox does not matter.)
@@ -627,11 +713,12 @@ Over ==
 Progress ==
     \/ \E p \in Pipelines : Ready(p)
     \/ \E e \in inbox : Receive(e)
-    \* Idle is in each of these steps too; asking it once first only saves TLC
-    \* from trying each of them when the coordinator has something to do first.
-    \/ /\ Idle
-       /\ \/ \E w \in Workers, p \in Pipelines : Run(w, p)
-          \/ \E i \in SplitIds, w \in Workers : Dispatch(i, w)
+    \* Idle and Deciding are in each of these steps too; asking them once first
+    \* only saves TLC from trying each step when the coordinator has something
+    \* to do first.
+    \/ Idle /\ \E w \in Workers, p \in Pipelines : Run(w, p)
+    \/ /\ Deciding
+       /\ \/ \E i \in SplitIds, w \in Workers : Dispatch(i, w)
           \/ \E p \in Pipelines, w \in Workers :
                /\ ~ReadsFiles(p)
                /\ \E y \in PartitionsOf(Bufs[SourceBuffer(p)].partitioning) : Move(p, y, w)
@@ -660,6 +747,7 @@ TypeOK ==
     /\ \A x \in Partitionings : owners[x] \in [PartitionsOf(x) -> Workers \cup {NoWorker}]
     /\ queue \in [Workers -> [Pipelines -> Seq(Entries)]]
     /\ store \in [Workers -> SUBSET Pieces]
+    /\ cache \in [Workers -> SUBSET [pipeline : Pipelines, buffer : Buffers, part : Nat]]
     /\ inbox \subseteq Events
     /\ result \subseteq [split : Nat \ {0}, attempt : Nat \ {0}, tokens : SUBSET FileTokens]
     /\ query \in {"running", "done", "failed"}
@@ -719,9 +807,11 @@ EnoughRows ==
 \* reads only outputs of their latest attempt, or fails with lost. Catches a
 \* dispatch of a blocked split, and one that gives a split an old place of an
 \* output made again. An action property: it is about the step that sends.
+\* A split sent to a worker that is down (MidStop) is not queued there, and
+\* never runs: the property is about the splits a worker queues.
 SentReadsAvailable ==
     \A i \in SplitIds :
-        splits[i].status = "pending" /\ splits'[i].status = "queued" =>
+        (splits[i].status = "pending" /\ splits'[i].status = "queued" /\ workerUp[splits'[i].worker]) =>
             LET s == splits[i]
                 q == queue'[splits'[i].worker][s.pipeline]
                 e == q[Len(q)]

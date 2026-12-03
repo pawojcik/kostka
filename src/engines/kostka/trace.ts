@@ -12,11 +12,12 @@
 // - the file tokens: one per file split a scan made, named by that split (`f3` for
 //   split 3), so a file a runtime filter ruled out has no token; the scan names it
 //   among its skipped files;
-// - one record per step of the history, in order: the step's commands and events as
-//   values (AddSplits, ReleaseBuffer, SplitDone, SplitFailed, WorkerGone), with no
-//   rows, metrics, filter keys or piece sizes; the events lost with a stopped node;
-//   the node that stopped just before the step; the splits made at the step, with what each reads;
-//   and the partition owners right after it.
+// - one record per step of the history, in order: the pipeline it is about, if any;
+//   the step's commands and events as values (AddSplits, ReleaseBuffer, SplitDone,
+//   SplitFailed, WorkerGone), with no rows, metrics, filter keys or piece sizes; the
+//   events lost with a stopped node; the node that stopped just before the step; the
+//   splits made at the step, with what each reads; and the partition owners right
+//   after it.
 //
 // The coordinator and the workers know nothing of it: it reads the simulation's
 // history (sim.ts keeps every message as a value) and the coordinator's QueryState
@@ -174,6 +175,8 @@ export interface TraceRecord {
   readonly node: number | null;
   /** The worker that ran a split ("process"), else null. */
   readonly worker: number | null;
+  /** The pipeline it is about (made ready, done, a split of it ran...), or null. */
+  readonly pipeline: number | null;
   /** The node that stopped just before this step, or null. */
   readonly stopped: number | null;
   /** Its messages, one to one with the step's log. */
@@ -303,7 +306,7 @@ export function exportTrace(e: SimExecution): Trace {
     });
     const ran = step.kind === "process" ? messages.find((m) => m.message.type === "SplitDone" || m.message.type === "SplitFailed") : undefined;
     return {
-      seq, kind: step.kind, text: step.text, node: step.node, worker: ran ? ran.message.worker : null,
+      seq, kind: step.kind, text: step.text, node: step.node, worker: ran ? ran.message.worker : null, pipeline: step.refs.pipeline ?? null,
       stopped: stopped.get(seq) ?? null, messages,
       made: madeAt(e, seq), owners: ownersAt(e, seq),
     };

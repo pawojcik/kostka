@@ -30,6 +30,6 @@ OwnersStayHandleGone(w) ==
                   /\ bufStatus' = r.bufs
                   /\ UNCHANGED owners   \* was: w's partitions move to workers up
                   /\ UNCHANGED <<query, failure>>
-       /\ UNCHANGED <<workerUp, stops, queue, store, result>>
+       /\ UNCHANGED <<workerUp, stops, queue, store, cache, result>>
 
 =============================================================================

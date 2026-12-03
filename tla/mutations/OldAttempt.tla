@@ -31,6 +31,7 @@ OldAttemptStopNode(n) ==
        /\ workerUp' = [w \in Workers |-> IF w \in gone THEN FALSE ELSE workerUp[w]]
        /\ queue' = [w \in Workers |-> IF w \in gone THEN [p \in Pipelines |-> <<>>] ELSE queue[w]]
        /\ store' = [w \in Workers |-> IF w \in gone THEN {} ELSE store[w]]
+       /\ cache' = [w \in Workers |-> IF w \in gone THEN {} ELSE cache[w]]
        /\ inbox' = inbox \cup {WorkerGone(w) : w \in gone}   \* was: {e \in inbox : e.worker \notin gone} \cup ...
        /\ UNCHANGED <<cluster, pipeStatus, splits, outputs, bufStatus, owners,
                       result, query, failure>>
@@ -44,6 +45,6 @@ OldAttemptReceive(e) ==
          [] e.type = "SplitDone" -> AcceptDone(e)   \* was: /\ cluster[e.worker] = "up" /\ Current(e)
          [] e.type = "SplitFailed" /\ cluster[e.worker] = "up" /\ Current(e) -> AcceptFailed(e)
          [] OTHER -> UNCHANGED <<workerUp, cluster, stops, pipeStatus, splits, outputs,
-                                 bufStatus, owners, queue, store, result, query, failure>>
+                                 bufStatus, owners, queue, store, cache, result, query, failure>>
 
 =============================================================================

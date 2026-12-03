@@ -24,7 +24,7 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { basename, join } from "node:path";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -152,9 +152,9 @@ function duration(ms) {
  * modules it extends. Returns the configuration's text, TLC's output and exit code,
  * the property TLC reports as violated (see `violation`), and the first words of a
  * report: the name, the states and the time. */
-function runTLC(rel) {
+function runTLC(rel, dir = tlaDir) {
   const name = basename(rel);
-  const cfg = readFileSync(join(tlaDir, `${rel}.cfg`), "utf8");
+  const cfg = readFileSync(join(dir, `${rel}.cfg`), "utf8");
   // TLC writes into a file as it goes, so that a long run can be followed with
   // `tail -f .cache/tla/<name>.out`
   const outPath = join(cacheDir, `${name}.out`);
@@ -163,11 +163,13 @@ function runTLC(rel) {
   const r = spawnSync("java", [
     // English number formats whatever the machine's locale, for the counts read below
     "-Duser.language=en", "-Duser.country=US",
+    // a module elsewhere (a trace in .cache/tla/traces/) finds the model's modules
+    `-DTLA-Library=${tlaDir}`,
     "-XX:+UseParallelGC", "-cp", jarPath, "tlc2.TLC",
     "-config", `${rel}.cfg`, "-workers", "auto", "-cleanup",
     "-metadir", join(cacheDir, "states", name),
     `${rel}.tla`,
-  ], { cwd: tlaDir, stdio: ["ignore", fd, fd] });
+  ], { cwd: dir, stdio: ["ignore", fd, fd] });
   const ms = performance.now() - start;
   closeSync(fd);
   if (r.error) fail(`could not run TLC on ${rel}: ${r.error.message}`);
@@ -233,15 +235,136 @@ function checkMutation(name) {
   return false;
 }
 
+// --- traces ---------------------------------------------------------------------
+
+/**
+ * Runs the model rejects because of a known bug in the code, recorded in
+ * tla/KNOWN.md: { query, stop, bug }, where `query` is a name in TRACE_QUERIES
+ * (tools/tla-traces.ts) and `stop` the steps after which a node stopped (null: no
+ * stop). Such a run passes only when the model rejects it.
+ */
+const KNOWN_TRACES = [];
+
+const tracesDir = join(cacheDir, "traces");
+const badTracesDir = join(tlaDir, "bad-traces");
+
+/** Writes a trace module into .cache/tla/traces/ and runs TLC on it. Returns TLC's
+ * run (see `runTLC`) and the verdict on each trace, by its number (1, 2...). */
+function checkModule(t, name, plan, traces, maxStops) {
+  const { tla, cfg } = t.traceModule(name, plan, traces, maxStops);
+  writeFileSync(join(tracesDir, `${name}.tla`), tla);
+  writeFileSync(join(tracesDir, `${name}.cfg`), cfg);
+  const run = runTLC(name, tracesDir);
+  if (run.found !== null) {
+    const why = run.found === undefined ? `TLC failed (exit ${run.exit})` : `${run.found} is violated by a run of the code`;
+    console.log(`${run.head}: ${why}. TLC's output is below and in .cache/tla/${name}.out.\n\n${run.out}`);
+    return null;
+  }
+  return { ...run, verdicts: t.parseVerdicts(run.out, traces.length) };
+}
+
+/** Where a trace was rejected, for people: the record of the history, the model's
+ * step, and what the model had then. For that, TLC checks the trace again up to the
+ * step, with the step marked diagnose (KostkaTrace prints the model's state at it). */
+function rejection(t, name, trace, steps, verdict) {
+  const step = steps[verdict.step - 1];
+  if (!step) return `rejected at step ${verdict.step}, which the trace does not have`;
+  const record = trace.records[step.rec];
+  const why = checkModule(t, `${name}_why`, trace, [{ name: `${name}, up to step ${verdict.step}`, steps: steps.slice(0, verdict.step), diagnose: true }], 1);
+  return [
+    `rejected at record ${step.rec} of its history: "${record.text}"`,
+    `  the model's step: ${t.describeStep(step)}`,
+    `  the model had: ${(why && t.parseWhy(why.out)) ?? `(TLC printed nothing: see .cache/tla/${name}_why.out)`}`,
+  ].join("\n");
+}
+
+/** Runs the queries, checks their traces against the model, and checks that each bad
+ * trace is rejected at its record. Returns true when all is as it should be. */
+async function checkTraces() {
+  const start = performance.now();
+  const t = await import("./tla-traces.ts");
+  const runs = await t.runTraces(await t.traceDatabase(), t.TRACE_QUERIES);
+  const problems = t.coverageProblems(runs, t.TRACE_QUERIES);
+  if (problems.length) {
+    console.log(`traces: they do not show what trace validation is for: ${problems.join("; ")}. Check TRACE_QUERIES and the stops in tools/tla-traces.ts.`);
+    return false;
+  }
+  for (const k of KNOWN_TRACES) {
+    if (!runs.some((r) => r.query === k.query && (r.stop?.afterSteps ?? null) === k.stop)) fail(`the known bug "${k.bug}" in tools/tla.mjs is for a run of ${k.query} with stop ${k.stop}, and there is no such run. Fix or remove the entry.`);
+  }
+  mkdirSync(tracesDir, { recursive: true });
+  let ok = true;
+  const groups = t.byPlan(runs);
+  for (const [g, group] of groups.entries()) {
+    const query = group[0].query;
+    const name = `Trace_${query}${groups.filter((x) => x[0].query === query).length > 1 ? `_${g}` : ""}`;
+    const traces = group.map((r) => ({ name: t.runName(r), steps: t.modelSteps(r.trace) }));
+    const maxStops = Math.max(...group.map((r) => (r.stop ? 1 : 0)));
+    const checked = checkModule(t, name, group[0].trace, traces, maxStops);
+    if (!checked) return false;
+    let accepted = 0;
+    const lines = [];
+    group.forEach((run, i) => {
+      const v = checked.verdicts.get(i + 1);
+      const known = KNOWN_TRACES.find((k) => k.query === run.query && (run.stop?.afterSteps ?? null) === k.stop);
+      if (v.accepted && !known) {
+        accepted++;
+      } else if (v.accepted) {
+        lines.push(`  ${traces[i].name}: the known bug (${known.bug}) no longer happens. If it was fixed, remove its entry from KNOWN_TRACES in tools/tla.mjs and from tla/KNOWN.md.`);
+        ok = false;
+      } else if (known) {
+        lines.push(`  ${traces[i].name}: known bug: ${known.bug} (tla/KNOWN.md); ${rejection(t, `${name}_${i + 1}`, run.trace, traces[i].steps, v)}`);
+      } else {
+        lines.push(`  ${traces[i].name}: ${rejection(t, `${name}_${i + 1}`, run.trace, traces[i].steps, v)}`);
+        ok = false;
+      }
+    });
+    console.log(`${checked.head}: ${accepted} of ${group.length} traces accepted${lines.length ? `\n${lines.join("\n")}` : ""}`);
+  }
+  // bad traces: each must be rejected at its record
+  const fixtures = existsSync(badTracesDir) ? readdirSync(badTracesDir).filter((f) => f.endsWith(".ts")).sort() : [];
+  if (!fixtures.length) {
+    console.log(`traces: there are no bad traces in tla/bad-traces/, and trace validation must show that it rejects them`);
+    return false;
+  }
+  for (const f of fixtures) {
+    const name = basename(f, ".ts").replace(/\W/g, "_");
+    const { badTrace: bad } = await import(pathToFileURL(join(badTracesDir, f)).href);
+    const run = runs.find((r) => r.query === bad.query && (r.stop?.afterSteps ?? null) === (bad.stop?.afterSteps ?? null) && (r.stop?.node ?? null) === (bad.stop?.node ?? null));
+    if (!run) fail(`tla/bad-traces/${f} edits a run of ${bad.query} (${t.runName(bad)}), and there is no such run. Pick one of TRACE_QUERIES and its stops.`);
+    const { trace, at } = bad.edit(run.trace);
+    const steps = t.modelSteps(trace);
+    const checked = checkModule(t, `Bad_${name}`, trace, [{ name: `bad trace ${name}`, steps }], 1);
+    if (!checked) return false;
+    const v = checked.verdicts.get(1);
+    const record = trace.records[at];
+    if (!v.accepted && steps[v.step - 1]?.rec === at) {
+      console.log(`${checked.head}: ${bad.what}: ${rejection(t, `Bad_${name}`, trace, steps, v)}, as expected`);
+    } else {
+      console.log(`${checked.head}: ${bad.what}: it should be rejected at record ${at} ("${record?.text}"), and it was ${v.accepted ? "accepted" : rejection(t, `Bad_${name}`, trace, steps, v)}`);
+      ok = false;
+    }
+  }
+  console.log(`traces: ${runs.length} runs of ${t.TRACE_QUERIES.length} queries and ${fixtures.length} bad traces checked in ${duration(performance.now() - start)}`);
+  return ok;
+}
+
 // --- main -----------------------------------------------------------------------
 
-const USAGE = "Usage: npm run tla [-- <configuration>...], or npm run tla -- --mutations [<mutation>...]";
+const USAGE = "Usage: npm run tla [-- <configuration>...], npm run tla -- --mutations [<mutation>...], or npm run tla -- --traces";
 
 /** The names of the `<name>.cfg` files in a folder that match `pattern`, sorted. */
 const configs = (dir, pattern) => readdirSync(dir).filter((f) => pattern.test(f)).map((f) => f.slice(0, -4)).sort();
 
 async function main() {
   const args = process.argv.slice(2);
+  if (args[0] === "--traces") {
+    if (args.length > 1) fail(`--traces runs every trace, and takes no names. ${USAGE}.`);
+    checkJava();
+    await ensureJar();
+    if (!(await checkTraces())) process.exitCode = 1;
+    return;
+  }
   const mutations = args[0] === "--mutations";
   const names = mutations ? args.slice(1) : args;
   const all = mutations ? configs(join(tlaDir, "mutations"), /^\w+\.cfg$/) : configs(tlaDir, /^MC\w*\.cfg$/);
@@ -263,6 +386,8 @@ async function main() {
         return;
       }
     }
+    // with no names, the traces too
+    if (!names.length && !(await checkTraces())) process.exitCode = 1;
     return;
   }
   // every mutation runs, so that one run names all the ones that are not caught

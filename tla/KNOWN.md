@@ -8,6 +8,11 @@ same change. `npm run tla` then passes and prints the known bug, as long as TLC
 reports exactly that violation, and fails when the violation is gone or another
 property breaks.
 
+A run of the code that trace validation rejects because of a bug in the code (not a
+gap in the model) is recorded the same way, by its query and stop, and listed in
+`KNOWN_TRACES` in `tools/tla.mjs`. There is none so far: every trace
+`npm run tla -- --traces` checks is accepted.
+
 Each entry says:
 
 - the property violated, and the configuration (`MC*.cfg`) that shows it;

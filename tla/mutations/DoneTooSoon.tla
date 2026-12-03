@@ -30,7 +30,7 @@ DoneTooSoonAcceptDone(e) ==
           THEN Complete(p, pipeStatus, bs, outs)
           ELSE /\ outputs' = outs
                /\ bufStatus' = bs
-               /\ UNCHANGED <<pipeStatus, store, query>>
+               /\ UNCHANGED <<pipeStatus, store, cache, query>>
        /\ UNCHANGED <<workerUp, cluster, stops, owners, queue, failure>>
 
 =============================================================================

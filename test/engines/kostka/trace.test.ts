@@ -68,6 +68,7 @@ describe("exportTrace", () => {
       assert.equal(r.kind, step.kind);
       assert.equal(r.text, step.text);
       assert.equal(r.node, step.node);
+      assert.equal(r.pipeline, step.refs.pipeline ?? null);
       assert.equal(r.messages.length, step.messages.length, `step ${i}: as many values as logged messages`);
       r.messages.forEach((m, j) => {
         const logged = step.messages[j]!;
@@ -153,6 +154,7 @@ describe("exportTrace", () => {
     const made = trace.records.flatMap((r) => r.made.map((s) => ({ ...s, seq: r.seq, step: r.kind })));
     assert.equal(made.length, e.coordinator.state.splits.length, "every split, made once");
     assert.ok(made.every((s) => s.step === "plan"), "splits are made only at plan steps");
+    for (const r of trace.records.filter((x) => x.kind === "plan")) assert.ok(r.pipeline !== null && r.made.every((s) => s.pipeline === r.pipeline), `step ${r.seq} names the pipeline it makes ready`);
     assert.deepEqual(made.map((s) => s.split), e.coordinator.state.splits.map((s) => s.split.id));
     for (const s of made) {
       const x = e.coordinator.state.split(s.split).split;

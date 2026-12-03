@@ -11,13 +11,13 @@ EXTENDS MCScan
 
 QueueTooDeepDispatch(i, w) ==
     LET p == splits[i].pipeline
-    IN /\ Idle
+    IN /\ Deciding
        /\ cluster[w] = "up"
        /\ pipeStatus[p] = "running"
        /\ MayGet(i, w)
        /\ Cardinality(QueuedOn(p, w)) < QueueDepth + 1   \* was: < QueueDepth
        /\ SendSplit(i, w)
        /\ UNCHANGED <<workerUp, cluster, stops, pipeStatus, outputs, bufStatus,
-                      owners, store, inbox, result, query, failure>>
+                      owners, store, cache, inbox, result, query, failure>>
 
 =============================================================================
