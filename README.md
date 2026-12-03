@@ -74,6 +74,7 @@ src/
       worker/   workers: split queues, their pieces, the cache (domain)
       protocol.ts  commands and events
       sim.ts    SimExecution: the coordinator, and its workers placed on the nodes
+      trace.ts  exportTrace: a run in the terms of the model (tla/)
       unit-context.ts  the context a split runs in: time, IO, fetching pieces
     spark/      the Spark-style engine: engine.ts (its settings and kinds of step)
       physical/   the planner, the Spark operators (operators/), the cut into jobs
@@ -1136,7 +1137,11 @@ configuration replace any definition this way), and a comment line
 broken rule is reached and where nothing else breaks first (TLC stops at the first
 violation; a known bug, as in `MCLimit`, would hide it), and run it. When another
 property breaks first because it is a shorter path to the same bug, leave that
-property out of the `.cfg`, or change the instance, and say why in a comment.
+property out of the `.cfg`, or change the instance, and say why in a comment. A
+mutation's step is a copy: when a step of `KostkaProtocol.tla` changes, change the
+mutations' copies of it (`Dispatch`, `HandleGone`, `AcceptDone`, `StopNode`,
+`Receive`, `SkipForEnough`) the same way, or a copy drifts from the model and still
+passes `--mutations`.
 
 `OldAttempt` changes two steps: in the model, as in `sim.ts`, a stopped node's
 events are lost with it, and no other step sends a split again while its
@@ -1145,6 +1150,22 @@ The mutation keeps those events in flight, as a real network may, and drops the
 coordinator's check. With only the first change, every safety property holds.
 `npm run tla -- --mutations` takes about 7 minutes on a Raspberry Pi 4 (most of it
 `OldAttempt`), and CI runs it in the `tla` job.
+
+**The trace of a run** (`engines/kostka/trace.ts`). The model checks the design; a
+**trace** ties it to the code. `exportTrace(execution)` returns a run of kostka's
+engine in the model's terms, as plain data (it survives `JSON.stringify`): the
+plan's shape (the workers and the node each is on, the pipelines, the buffers and
+the queue depth, as the model's constants); the **file tokens**, one per file split a
+scan made, named by its split (`f3` for split 3), so a file a runtime filter ruled
+out has no token and is named among the scan's skipped files; and one **record** per
+step of the history, in order. A record holds the step's commands and events as
+values (`AddSplits`, `ReleaseBuffer`, `SplitDone`, `SplitFailed`, `WorkerGone`,
+without rows, metrics, filter keys or piece sizes), the events lost with a stopped
+node, the node that stopped just before the step, the splits made at the step with
+what each reads, and the partition owners right after it. `sim.ts` keeps each step's
+messages as values for it, beside their text, and the events the coordinator took
+and ignored (an old attempt's, a gone worker's; no step shows them). The coordinator
+and the workers know nothing of traces.
 
 **Changing the protocol** (`engines/kostka/protocol.ts`, the coordinator or the
 workers) changes the model in the same change, and `npm run tla` passes.

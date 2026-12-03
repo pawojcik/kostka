@@ -12,6 +12,13 @@
 (* network may. With only that change, the model is right (the checks    *)
 (* above drop the late events); with only the Receive change, no old     *)
 (* event ever comes. The two changed lines are marked.                    *)
+(*                                                                         *)
+(* Receive loses two guards, as the code has two: Coordinator.on drops an  *)
+(* event from a worker that is gone, and splitDone drops one that is not   *)
+(* from the split's current attempt on that worker (Current). Each alone   *)
+(* drops a stopped node's late event: its worker is gone, and the split    *)
+(* it ran went back to pending (and maybe out again), so its attempt is    *)
+(* not current. With one guard left, nothing would break.                  *)
 (***************************************************************************)
 EXTENDS MCScan
 

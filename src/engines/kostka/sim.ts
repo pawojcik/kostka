@@ -27,6 +27,11 @@
 // and the frames of the workers on it. The coordinator's QueryState keeps its own
 // history, so `state(at)` puts the two together. In the state, `nodes` are the
 // machines only, and `workers` are kostka's workers, each with the node it is on.
+//
+// Beside each step's text, it keeps the step's commands and events as the values they
+// were (the same objects, by reference), lost events included, and the events the
+// coordinator took and ignored; and which node stopped before which step. trace.ts
+// reads them to export the run in the model's terms (tla/).
 
 import { ExecutionError, internal } from "../../core/errors.ts";
 import { toJson } from "../../core/json.ts";
@@ -44,7 +49,7 @@ import type { OperatorInstance, SourceInstance } from "./physical/operator.ts";
 import type { PhysicalPlan } from "./physical/pipeline.ts";
 import { Coordinator, type Decision, type Refs, type StepKind } from "./coordinator/coordinator.ts";
 import type { SplitState } from "./coordinator/state.ts";
-import { describeMessage, type Command, type CoordinatorEvent, type UnitReport, type WorkerEvent } from "./protocol.ts";
+import { describeMessage, type Command, type CoordinatorEvent, type Message, type UnitReport, type WorkerEvent } from "./protocol.ts";
 import { WorkerNode, type SplitHooks, type Work } from "./worker/worker.ts";
 import { RunContext, timed, timedSource } from "./unit-context.ts";
 
@@ -64,6 +69,27 @@ export interface UnitRecord {
   end: number;
   /** The step it ran in. */
   seq: number;
+}
+
+/** A message of a step as the value it was: what trace.ts reads. */
+export interface SentMessage {
+  /** "ignored": an event the coordinator took after the step and changed nothing
+   * for (it came from a gone worker or an old attempt, or the query was over); no
+   * step of the history shows it. */
+  readonly dir: LoggedMessage["dir"] | "ignored";
+  readonly message: Message;
+}
+
+/** A node stopped just before step `before` (the WorkerGone of its workers). */
+export interface NodeStop {
+  readonly node: number;
+  readonly before: number;
+}
+
+/** A message of the step being made: its line in the log, and its value. */
+interface Noted {
+  readonly logged: LoggedMessage;
+  readonly sent: SentMessage;
 }
 
 /** A split a worker could start: on its worker's thread. */
@@ -115,7 +141,11 @@ export class SimExecution implements Execution {
   /** The optimized plan's node numbers (planIds), for the operators' nodes. */
   private readonly planIds: ReadonlyMap<PlanNode, number>;
   /** The event the coordinator is handling: its decisions log it. */
-  private handling: { event: CoordinatorEvent; at: number; extra: LoggedMessage[] } | null = null;
+  private handling: { event: CoordinatorEvent; at: number; extra: Noted[] } | null = null;
+  /** Each step's messages as values, by step: `sent[seq]`. */
+  private readonly sent: SentMessage[][] = [];
+  /** The nodes stopped, in order. */
+  private readonly nodeStops: NodeStop[] = [];
   /** The error a failed split threw: the step that records the failure throws it. */
   private error: Error | null = null;
   private thrown = false;
@@ -151,7 +181,7 @@ export class SimExecution implements Execution {
       deliver: (event, at) => {
         this.handling = { event, at, extra: [] };
         this.coordinator.on(event, at);
-        this.handling = null;
+        this.ignored();
       },
       runnable: () => this.workers.flatMap((w) => {
         const work = w.next();
@@ -184,7 +214,7 @@ export class SimExecution implements Execution {
   }
 
   /** The node worker `w` is on. */
-  private nodeOf(w: number): number {
+  nodeOf(w: number): number {
     const n = this.placement[w];
     if (n === undefined) throw internal(`there is no worker W${w}`);
     return n;
@@ -208,11 +238,44 @@ export class SimExecution implements Execution {
     return { dir, type: m.type, from: toWorker ? "coordinator" : w, to: toWorker ? w : "coordinator", ms: at / 1e6, text: describeMessage(m) };
   }
 
-  /** Takes what a worker sent: logged in the step, queued for the coordinator. */
-  private drain(w: WorkerNode, into: LoggedMessage[]): WorkerEvent[] {
+  /** A message of the step being made: its line and its value. */
+  private note(m: Message, dir: LoggedMessage["dir"], at: number): Noted {
+    return { logged: this.log(m, dir, at), sent: { dir, message: m } };
+  }
+
+  /** Step `seq`'s commands and events as the values they were, in the order of its
+   * messages (lost events included), then the events the coordinator took after it
+   * and ignored. */
+  messagesAt(seq: number): readonly SentMessage[] {
+    const s = this.sent[seq];
+    if (!s) throw internal(`there is no step ${seq}`);
+    return s;
+  }
+
+  /** The nodes stopped so far, in order. */
+  get stops(): readonly NodeStop[] {
+    return this.nodeStops;
+  }
+
+  /** After the coordinator took an event: if it decided nothing (the event changed
+   * nothing), the event belongs to the last step's values, as ignored. */
+  private ignored(): void {
+    const h = this.handling;
+    this.handling = null;
+    if (!h) return;
+    // the events lost with a node go with the first WorkerGone, which the coordinator
+    // always handles: stopNode refuses a query that is over
+    if (h.extra.length) throw internal(`the coordinator ignored ${describeMessage(h.event)}, which carries ${h.extra.length} lost events`);
+    const last = this.sent[this.sent.length - 1];
+    if (!last) throw internal("the coordinator took an event before the query started");
+    last.push({ dir: "ignored", message: h.event });
+  }
+
+  /** Takes what a worker sent: noted in the step, queued for the coordinator. */
+  private drain(w: WorkerNode, into: Noted[]): WorkerEvent[] {
     const out: WorkerEvent[] = [];
     for (const { at, event } of w.outbox.splice(0)) {
-      into.push(this.log(event, "event", at));
+      into.push(this.note(event, "event", at));
       // sent from its node: lost with it if the node stops before it is delivered
       this.loop.send(at, this.nodeOf(w.id), event);
       out.push(event);
@@ -223,15 +286,15 @@ export class SimExecution implements Execution {
   /** A coordinator decision: the event it handled, and its commands, which reach the
    * workers now; all of it is one step. */
   private decided(d: Decision, now: number): void {
-    const msgs: LoggedMessage[] = [];
+    const msgs: Noted[] = [];
     const touched = new Set<number>();
     if (this.handling) {
-      msgs.push(this.log(this.handling.event, "event", this.handling.at), ...this.handling.extra);
+      msgs.push(this.note(this.handling.event, "event", this.handling.at), ...this.handling.extra);
       if (this.handling.event.type === "WorkerGone") touched.add(this.nodeOf(this.handling.event.worker));
       this.handling = null;
     }
     for (const c of d.commands) {
-      msgs.push(this.log(c, "command", now));
+      msgs.push(this.note(c, "command", now));
       const w = this.workerOf(c.worker);
       w.handle(c, now);
       touched.add(this.nodeOf(c.worker));
@@ -240,8 +303,10 @@ export class SimExecution implements Execution {
     this.record(d.kind, d.text, now, d.refs, msgs, touched);
   }
 
-  private record(kind: StepKind, text: string, now: number, r: Refs, messages: LoggedMessage[], touched: Set<number>): void {
-    this.history.record({ ms: now / 1e6, kind, text, node: r.worker === undefined ? null : this.nodeOf(r.worker), refs: refsOf(r), messages }, touched);
+  private record(kind: StepKind, text: string, now: number, r: Refs, messages: readonly Noted[], touched: Set<number>): void {
+    const s = this.history.record({ ms: now / 1e6, kind, text, node: r.worker === undefined ? null : this.nodeOf(r.worker), refs: refsOf(r), messages: messages.map((m) => m.logged) }, touched);
+    this.sent.push(messages.map((m) => m.sent));
+    if (this.sent.length !== s.seq + 1) throw internal(`step ${s.seq} has the values of ${this.sent.length} steps`);
   }
 
   private frameOf(w: WorkerNode): WorkerFrame {
@@ -253,7 +318,7 @@ export class SimExecution implements Execution {
   private async runUnit(w: WorkerNode, work: Work, start: number): Promise<void> {
     await w.prepare(work);
     const { end, error } = w.run(work, start);
-    const msgs: LoggedMessage[] = [];
+    const msgs: Noted[] = [];
     const out = this.drain(w, msgs);
     const s = work.assigned.split;
     const done = out.find((e): e is Extract<WorkerEvent, { type: "SplitDone" }> => e.type === "SplitDone");
@@ -290,12 +355,13 @@ export class SimExecution implements Execution {
     const gone = this.workersOn(n);
     for (const w of gone) w.gone = true;
     // what they sent and was not delivered is lost with the node
-    const extra = lost.map((q) => ({ ...this.log(q.event, "lost", q.at), text: `lost with node ${n}: ${describeMessage(q.event)}` }));
+    const extra = lost.map((q): Noted => ({ logged: { ...this.log(q.event, "lost", q.at), text: `lost with node ${n}: ${describeMessage(q.event)}` }, sent: { dir: "lost", message: q.event } }));
+    this.nodeStops.push({ node: n, before: this.events.length });
     for (const w of gone) {
       const event: CoordinatorEvent = { type: "WorkerGone", worker: w.id };
       this.handling = { event, at, extra: w === gone[0] ? extra : [] };
       this.coordinator.on(event, at);
-      this.handling = null;
+      this.ignored();
     }
   }
 
