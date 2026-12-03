@@ -1,6 +1,6 @@
 ---
 id: 06-trace-validation
-status: todo
+status: in-progress
 depends_on: [05-trace-export]
 origin: planned
 ---
@@ -29,6 +29,16 @@ reports the last record it reached when it is not).
 Traces: the 3 queries of the recovery test in `test/engines/kostka/execution.test.ts`,
 with 2 workers per node, each with no stop and with a node stopped every 3 steps; and
 the runtime filter query.
+
+From task 05 (its Log has the details):
+- A stopped node's second `WorkerGone` is not in the step right after the first: the
+  coordinator's decisions on the first come between, and they can assign splits to the
+  second worker, which is still up in its view. The model's urgent handling of
+  `WorkerGone` must allow steps in between, or the trace won't match.
+- In the code a file's rows go to several shuffle partitions, and `makeSplits` drops
+  outputs with no rows; the model's `Part[t]` sends each token to one partition.
+- Carried over from review 2 of task 05 (should fix): rewrap the bullet at the top of
+  `src/engines/kostka/trace.ts` (lines 15-19; line 18 is 99 characters).
 
 ## Acceptance criteria
 

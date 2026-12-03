@@ -136,3 +136,30 @@
   the state count at which a violation is found varies between runs, the property does
   not.
 
+### A criterion's setup was never run before it was written
+
+- **Kind:** planning
+- **Seen:** 2026-12-03 (05)
+- **Evidence:** task 05's criterion 1 stopped a node after 10 steps; that run has no
+  `SplitFailed`, so "every kind appears" could not hold. 40 was the first that did.
+- **Do:** when a criterion asks a run to show some events, run that setup while
+  planning and pick the step from what it shows.
+
+### A reviewer's claim about the code can be wrong; check it at the line
+
+- **Kind:** review
+- **Seen:** 2026-12-03 (05)
+- **Evidence:** review 1 of 04 said the coordinator checks only the attempt;
+  `Coordinator.on` also drops events from a gone worker (task 05, confirmed by its
+  review).
+- **Do:** a finding about what the code does cites the file and line.
+
+### Code kept for a case that never happens
+
+- **Kind:** review
+- **Seen:** 2026-12-03 (05)
+- **Evidence:** review 1 of 05: an `ignored` path and field in the trace that no run
+  reached, found with a throwing probe.
+- **Do:** when a path seems unreachable, put a throwing probe in it and run the full
+  tier of the tests that reach the module; if it never fires, make it an assertion.
+

@@ -6,7 +6,8 @@
 | 02-buffers-owners-lineage | planned | approved | 2 | 350k | 219k | 173 | 177 |
 | 03-limit-and-filters | planned | approved | 2 | 194k | 172k | 48 | 48 |
 | 04-mutations | planned | approved | 1 | 161k | 98k | 58 | 59 |
-| **total** | 0 ad hoc | 4 approved | 6 | 969k | 599k | 358 | 364 |
+| 05-trace-export | planned | approved | 2 | 190k | 138k | 26 | 28 |
+| **total** | 0 ad hoc | 5 approved | 8 | 1159k | 737k | 384 | 392 |
 
 - **Project:** started 2026-12-01 21:34, not finished yet.
-- **Criteria changed:** 2 tasks (01, 02). **Blocked:** 0.
+- **Criteria changed:** 3 tasks (01, 02, 05). **Blocked:** 0.
