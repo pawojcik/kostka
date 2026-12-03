@@ -873,34 +873,56 @@ outputs are cut into splits and who owns a partition are **free** in the model, 
 choice the rules allow. The code's choice (least loaded first, most bytes held
 first) is one of them, so the model checks every policy at once.
 
-**Not modeled yet.** The model has pipelines that read files or a buffer's outputs
-and write to a buffer or the result. Build sides read whole, an idle worker taking
-over a partition, a Limit's `Enough` and runtime filters have room in the constants
-(the plan's shape), but not yet steps: an `ASSUME` in the model refuses an instance
-that uses them.
+**The plan's shape.** The constants describe a plan the way the coordinator sees
+it. Each pipeline has the pipelines it depends on, its source (files, or a buffer:
+read whole, one split per partition, or cut freely), the buffers it reads **whole**
+(`wholeInputs`: a join's build side, per partition for a shuffle join or all of it
+for a broadcast join), and its sink (a buffer, or the result). Each buffer has its
+mode (shuffle, broadcast, gather), its partitions, its **partitioning** (buffers that
+share one have the same partition owners, so partition `y` of a join's build and
+probe sides meets on one worker), its producer and its readers. `Part[t]` is the
+partition a token goes to in a shuffle: a fixed function, as the code's hash is.
+
+**Not modeled yet.** A Limit's `Enough` and runtime filters have room in the
+constants, but not yet steps: an `ASSUME` in the model refuses an instance that uses
+them.
 
 **The state.** `workerUp` (whether each worker's node is up) and `cluster` (the
 coordinator's view: up or gone); each pipeline's status; the splits, each with what
-it reads (a file, or outputs), its status, worker and attempt; the outputs, keyed
-`(split, partition)`, each available, lost or released, with the worker holding it,
-the attempt that made it and its tokens; each buffer's status; partition owners; each
-worker's queue per pipeline and the pieces it holds; the coordinator's `inbox` of
-events; the `result` (the tokens each result split reported); and the query: running,
-done or failed.
+it reads (a file, or outputs), its partition, status, worker and attempt; the
+outputs, keyed `(split, partition)`, each available, lost or released, with the
+worker holding it, the attempt that made it and its tokens; each buffer's status;
+`owners`, the owner worker of each partition of each partitioning; each worker's
+queue per pipeline, where each split it was sent carries where the outputs it reads
+were then (`refs` for what it reads as a stream, `whole` for the buffers it reads
+whole), and the pieces it holds; the coordinator's `inbox` of events; the `result`
+(the tokens each result split reported); and the query: running, done or failed.
 
 **The steps**, each one action as the code takes it:
 
 - `Ready(p)`: the pipelines `p` depends on are done; its splits are made, one per
   file, or any cut of each partition's outputs into groups (one group when it reads
-  them whole). Partitions without a live owner get one.
-- `Dispatch(i, w)`: split `i` is pending and not blocked, `w` is up, owns the split's
-  partition (or the split reads a file), and has room: fewer than `QueueDepth` splits
-  of the pipeline queued. It runs with attempt + 1; `AddSplits` reaches `w` at once,
-  with where the outputs it reads are.
-- `Run(w, p)`: worker `w` runs the head of its queue. If a piece it reads is on a
-  worker that is gone it sends `SplitFailed` (lost); otherwise `SplitDone` with its
-  outputs' tokens, by partition. `RunFails(w, p)`: the split fails with an error
-  instead (out of memory), when the instance allows errors (`Errors`).
+  them whole). Partitions without a live owner get one: any worker up. The coordinator
+  makes a pipeline ready in the same step as the event that finished what it depends
+  on, so in the model it happens before anything else (as an urgent event does).
+- `Dispatch(i, w)`: split `i` is pending and not **blocked**, `w` is up, owns the
+  split's partition (or the split reads a file), and has room: fewer than `QueueDepth`
+  splits of the pipeline queued. A split is blocked while an output it reads is not
+  available, or a buffer it reads whole is not complete: its producer is not done, or
+  an output of the partition it reads is not available. It runs with attempt + 1;
+  `AddSplits` reaches `w` at once, with where the outputs it reads (as a stream and
+  whole) are now.
+- `Move(p, y, w)`: worker `w` is up and has nothing of `p` to do (none queued, none it
+  may get), and partition `y` has splits of `p`, none of which went out yet. The
+  partition moves to `w` from its owner, and one of its splits goes to `w` at once, as
+  `Coordinator.fill` does right after the move. Which partition moves is free; the
+  code takes the last one of the owner with the most waiting.
+- `Run(w, p)`: worker `w` runs the head of its queue. If a piece it reads, as a stream
+  or whole, is on a worker that is gone, it sends `SplitFailed` (lost); otherwise
+  `SplitDone` with its outputs' tokens, by partition (`Part` for a shuffle; a
+  broadcast or a gather has one partition). Only the tokens it reads as a stream go
+  on: a build side is read, not passed on. `RunFails(w, p)`: the split fails with an
+  error instead (out of memory), when the instance allows errors (`Errors`).
 - `Receive(e)`: the coordinator takes an event from its inbox and handles it as
   `Coordinator.on` does. Any event may come first, since the simulation delivers
   events in the order of their simulated time, not the order they were sent. Two
@@ -916,10 +938,16 @@ done or failed.
   puts the split back to pending; with an error the query fails.
 - `StopNode(n)`: at most `MaxStops` times. The node's workers lose their queues and
   pieces, the events they sent that are still in the inbox are lost, and a
-  `WorkerGone` per worker is sent. Handling it is recovery, in the four parts of
-  `Coordinator.workerGone`: requeue, lose outputs, move partitions, and run again the
-  done splits whose lost outputs are still needed, back to the scans. With no worker
-  left the query fails.
+  `WorkerGone` per worker is sent (two workers on one node make two). Handling it is
+  recovery, in the four parts of `Coordinator.workerGone`: the splits queued on the
+  worker go back to pending; the outputs it held are lost; its partitions move to
+  workers up (any of them); and `Recover` runs again every done split that made an
+  output that is not available (lost, or **released** because its buffer's readers were
+  done) and still **needed** (a reader has not started, or a pending or queued split
+  reads it, as a stream or whole). A split that runs again needs its own inputs, so
+  `Recover` goes on to a fixpoint, through several pipelines back to the scans: a done
+  pipeline with a split to run again is running again, and its buffer is filling
+  again. With no worker left the query fails.
 - Once the query is done or failed nothing more happens, as the simulation stops
   stepping it.
 
@@ -928,7 +956,7 @@ A split's states:
 ```mermaid
 stateDiagram-v2
   [*] --> pending: pipeline ready (splits made)
-  pending --> queued: Dispatch (inputs available, owner or file, room in queue)
+  pending --> queued: Dispatch (not blocked, owner or file, room), or Move
   queued --> done: SplitDone (same worker and attempt)
   queued --> pending: WorkerGone (queued there), or SplitFailed lost
   queued --> failed: SplitFailed (an error): the query fails
@@ -944,8 +972,32 @@ stateDiagram-v2
   twice. It catches a coordinator that takes a `SplitDone` it should ignore (from an
   old attempt, or a gone worker), or runs a result split again.
 - `ExactlyOnce`: when the query is done, the result holds every token of the scans
-  on its stream path exactly once. It catches lost data (an output lost and never
-  made again) and duplicated data (an output read twice).
+  on its stream path exactly once: the scans whose rows reach the result through the
+  buffers read as a stream (a join's probe side, not its build side). It catches lost
+  data (an output lost and never made again, a shuffle output read by no split) and
+  duplicated data (an output read twice, or made twice and read both times).
+- `ReadsAvailable`: a split is sent to a worker only when every output it reads, as a
+  stream or whole, is available and every buffer it reads whole is complete (its
+  producer is done), and it is sent where each output is now: the worker holding it
+  and the attempt that made it. So a split that runs reads only outputs of their
+  latest attempt, or fails with lost. It is an **action property**: a rule about the
+  step that sends a split, not about one state. It catches a dispatch of a blocked
+  split, and one that gives a split the old place of an output made again.
+- `WholeInputsComplete`: every split a worker was sent that reads a buffer whole was
+  given all of the partition it reads: the outputs it was sent hold exactly the
+  tokens the buffer's producer sends there. It catches a build side read before it
+  is complete (a hash table built from part of it, so the join would miss matches),
+  and a split given another partition's outputs.
+- `ReleasedNotNeeded`: while the query runs, an output that is not available (lost,
+  or released) and that someone still needs is being made again: the split that made
+  it is pending or queued. It catches a buffer released while a reader still runs
+  (its pieces would be freed under it), and a recovery that stops short (a split run
+  again whose input was released, with nothing making that input again).
+- `OneOwner`: while the query runs, every partition in use (a split of it is pending
+  or queued) has one owner, a worker the coordinator sees up, and its queued splits
+  are on that owner. It catches a gone worker's partitions left with it (their splits
+  could never run), and a partition run on two workers at once (a partition moved
+  after it started, so that each would build its own hash table).
 - `QueuesBounded`: no worker ever holds more than `QueueDepth` splits of one pipeline,
   in its queue or as the coordinator counts them. It catches a dispatch that forgets
   what is already queued.
@@ -967,6 +1019,31 @@ in under 5 minutes on a Raspberry Pi.
   2 workers on 2 nodes, with `QueueDepth` 2 (as the code) and 1 stop.
 - `MCScanErrors`: the same plan with errors and no stop. An error can come at any
   step, so with stops too it would triple the states; the two are checked apart.
+- `MCShuffleJoin`: a shuffle join, as in `SELECT count(*) FROM a JOIN b ON a.k =
+  b.k`. The build scan (one file) and the probe scan (two files, one per partition)
+  shuffle into 2 partitions that share a partitioning; the join reads the probe side
+  as a stream and the build side whole, per partition, and writes to a gather that
+  the result pipeline reads whole. 2 workers on 2 nodes, `QueueDepth` 2, 1 stop. It
+  is where a partition moves, a split fails with lost, a done pipeline runs again,
+  and a released output is needed again (the join runs again after its buffers were
+  released, so the scans run again too).
+- `MCBroadcast`: a broadcast join: every split of the probe scan reads the build
+  side's broadcast buffer whole, so the probe scan waits for the build scan. 2
+  workers on 2 nodes, 1 stop.
+- `MCTwoPerNode`: `MCShuffleJoin` with one probe file and 2 workers on each of 2
+  nodes, so that worker and node ids differ and one stop makes two `WorkerGone`.
+
+`Terminates` is a **liveness** property: TLC checks it on the graph of every state
+and step, which takes about four times as long as the safety properties. So
+`MCShuffleJoin` and `MCTwoPerNode` check the safety properties only, and
+`Terminates` is checked on `MCScan`, `MCScanErrors` and `MCBroadcast`. A query stuck
+in the other two still shows as a **deadlock** (no step can happen), unless stopping
+a node would get it going again.
+`MCTwoPerNode`'s workers are TLC **model values**, not numbers, so that TLC can use
+their **symmetry**: nothing in the protocol tells two workers apart but their node,
+so a state and the same state with the workers swapped (keeping who shares a node)
+are checked once. That divides its states by up to 8. Symmetry is not sound for
+liveness, which is one more reason it checks safety only.
 
 **Running it.** `npm run tla` checks every configuration; `npm run tla -- MCScan`
 checks one. It needs Java 17 or newer on `PATH` (Temurin from
@@ -1396,7 +1473,7 @@ Session, where the Nodes tab's charts put each value of a node's series, and the
 time a worker's or an executor's units took.
 
 `npm run tla` is a separate check, with no part in `npm test`: TLC checks the model
-of the coordinator protocol (`tla/`) on every configuration (`MCScan` and
-`MCScanErrors` for now), and
-fails on any property violated except a known bug (see
+of the coordinator protocol (`tla/`) on every configuration (`MCScan`,
+`MCScanErrors`, `MCShuffleJoin`, `MCBroadcast` and `MCTwoPerNode`), and fails on any
+property violated except a known bug (see
 [The model](#the-model-tla)).

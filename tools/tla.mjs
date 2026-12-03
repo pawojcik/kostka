@@ -101,6 +101,15 @@ function listed(cfg, keyword) {
   return names;
 }
 
+/** The names the modules in tla/ define as action properties: `Name == [][...]_vars`. */
+function actionProperties() {
+  const names = new Set();
+  for (const f of readdirSync(tlaDir).filter((x) => x.endsWith(".tla"))) {
+    for (const m of readFileSync(join(tlaDir, f), "utf8").matchAll(/^(\w+) == \[\]\[/gm)) names.add(m[1]);
+  }
+  return names;
+}
+
 /** The property TLC reports as violated, null when it found none, or undefined when
  * TLC failed for another reason (a parse error, a failed ASSUME, an evaluation error). */
 function violation(out, code, cfg) {
@@ -112,7 +121,8 @@ function violation(out, code, cfg) {
   if (/Error: Deadlock reached/.test(out)) return "Deadlock";
   if (/Error: Temporal properties were violated/.test(out)) {
     // TLC does not say which one: it is the one, when the configuration has one
-    const names = listed(cfg, "PROPERTY");
+    // besides its action properties (`Name == [][...]_vars`), which TLC names
+    const names = listed(cfg, "PROPERTY").filter((n) => !actionProperties().has(n));
     return names.length === 1 ? names[0] : `one of the temporal properties (${names.join(", ")})`;
   }
   return undefined;
