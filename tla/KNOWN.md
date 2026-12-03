@@ -24,7 +24,10 @@ A fix removes its entry here and in `tools/tla.mjs`.
   gather with `Enough` 2, then the result pipeline reading it whole; 2 workers, 1
   stop). The query then never ends, so `Terminates` would fail too, and TLC would
   report a deadlock. `MCLimitSafety` checks the other safety properties on the same
-  plan, with the deadlock check off; it is removed when this is fixed.
+  plan, with the deadlock check off; it is removed when this is fixed. While the bug
+  stands, `MCLimit` stops at its first `ReleasedNotNeeded` violation, so any other
+  way to break `ReleasedNotNeeded` (or `Terminates`) after a stop is hidden behind
+  it: whoever fixes it should expect other violations to show up.
 - **What happens** (TLC's counterexample, 13 states):
   1. P0 is ready with splits 1, 2 and 3 (files f1, f2, f3). Splits 1 and 2 go to
      W0, split 3 to W1.

@@ -1061,6 +1061,9 @@ in under 5 minutes on a Raspberry Pi.
   bug breaks. TLC stops at the first violation, so this is where `EnoughRows` is
   checked on every state, those after the bug too. The bug leaves the query stuck,
   so its deadlock check is off.
+- `MCLimitLive`: `MCLimit`'s plan with no stop, and every property. The known bug
+  needs a stop, so here nothing is violated, and `Terminates` and the deadlock check
+  run on a Limit that skips splits.
 - `MCTwoPerNode`: `MCShuffleJoin` with one probe file and 2 workers on each of 2
   nodes, so that worker and node ids differ and one stop makes two `WorkerGone`.
 
@@ -1068,8 +1071,10 @@ in under 5 minutes on a Raspberry Pi.
 and step, which takes about four times as long as the safety properties. So
 `MCShuffleJoin` (two partitions in use) and `MCTwoPerNode` check the safety
 properties only, and `MCShuffleJoinLive` checks `Terminates` on a shuffle join with
-partition owners and `Move`, as `MCScan`, `MCScanErrors`, `MCBroadcast` and
-`MCLimit` do on their plans.
+partition owners and `Move`, as `MCScan`, `MCScanErrors` and `MCBroadcast` do on
+their plans. On the Limit's plan, `MCLimitLive` checks `Terminates` with no stop;
+with a stop it is not checked until the known bug is fixed (`MCLimit` stops at the
+bug, and `MCLimitSafety` leaves `Terminates` out).
 
 `MCTwoPerNode`'s workers are TLC **model values**, not numbers, so that TLC can use
 their **symmetry**: nothing in the protocol tells two workers apart but their node,
@@ -1513,5 +1518,5 @@ time a worker's or an executor's units took.
 `npm run tla` is a separate check, with no part in `npm test`: TLC checks the model
 of the coordinator protocol (`tla/`) on every configuration (`MCScan`,
 `MCScanErrors`, `MCShuffleJoin`, `MCShuffleJoinLive`, `MCBroadcast`, `MCLimit`,
-`MCLimitSafety` and `MCTwoPerNode`), and fails on any property violated except a
-known bug (see [The model](#the-model-tla)).
+`MCLimitSafety`, `MCLimitLive` and `MCTwoPerNode`), and fails on any property
+violated except a known bug (see [The model](#the-model-tla)).
