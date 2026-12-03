@@ -1,4 +1,8 @@
 ---- MODULE MCMeasureLive ----
-\* Temporary: MCScan with 2 stops, to measure TLC with a liveness property on a GitHub runner.
+\* Temporary: larger instances, to measure TLC with a liveness property on a GitHub runner.
 EXTENDS MCScan
+
+\* 3 workers on 3 nodes
+MCWorkers3 == {0, 1, 2}
+MCNodeOf3 == (0 :> 0) @@ (1 :> 1) @@ (2 :> 2)
 ====
