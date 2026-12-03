@@ -96,9 +96,10 @@ read the ones that concern it.
 
 ## Commands
 
-- `npm test`: the local tier of the tests, under a minute (`tools/test.mjs`; TypeScript
-  run directly by Node 24+). `npm run test:full`: every case of every test, as CI runs
-  them (see `README.md`, Tests); about 6 minutes here, so leave it to CI.
+- `npm test`: the local tier of the tests, about 43 s here, under a minute
+  (`tools/test.ts`; TypeScript run directly by Node 24+). `npm run test:full`: every
+  case of every test, as CI runs them (see `README.md`, Tests); about 6 minutes here,
+  so leave it to CI.
 - `npm run test:changed` (`-- <commit>` to compare with one other than `HEAD`): only
   the test files whose imports reach a changed file, in the local tier. Run it while
   you work; run `npm test` before you push.

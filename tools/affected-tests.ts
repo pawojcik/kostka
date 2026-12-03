@@ -12,7 +12,7 @@
 // - A test that reads a folder as text instead of importing it (READS_AS_TEXT:
 //   test/architecture.test.ts reads all of `src/`) is selected by any change in it.
 // - A few files change how every test is installed, compiled or run (RUNS_EVERY_TEST:
-//   package.json, package-lock.json, tsconfig.json, tools/test.mjs): a change to one
+//   package.json, package-lock.json, tsconfig.json, tools/test.ts): a change to one
 //   runs every test file.
 // - A changed file in `test/helpers/` that no test reaches may be a helper not yet
 //   imported: the graph cannot place it, so it runs every test file too.
@@ -23,7 +23,7 @@
 // from disk. The script around them (run when this file is the program) takes the
 // changed files from git: staged, unstaged and untracked since HEAD, or since the
 // commit given as its argument. It prints which test files it runs and why, runs them
-// with the local tier's runner, tools/test.mjs (every file as `npm test` does, or the
+// with the local tier's runner, tools/test.ts (every file as `npm test` does, or the
 // selected ones in the same side-by-side groups), and exits with its code: 1 when a
 // test failed.
 
@@ -31,8 +31,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import { posix } from "node:path";
 
 /** Files whose change can affect every test: how the tests are installed, compiled or
- * run (tools/test.mjs is the local tier's runner). */
-export const RUNS_EVERY_TEST: readonly string[] = ["package.json", "package-lock.json", "tsconfig.json", "tools/test.mjs"];
+ * run (tools/test.ts is the local tier's runner). */
+export const RUNS_EVERY_TEST: readonly string[] = ["package.json", "package-lock.json", "tsconfig.json", "tools/test.ts"];
 
 /** Tests that read a folder's files as text, not through imports, and that folder: any
  * change in it selects the test. */
@@ -196,6 +196,6 @@ async function main(): Promise<void> {
   // runner, on those files only.
   const files = affected.kind === "every" ? [] : affected.tests.map((s) => s.test);
   console.log("");
-  const result = spawnSync(process.execPath, [posix.join(root, "tools/test.mjs"), ...files], { cwd: root, stdio: "inherit" });
+  const result = spawnSync(process.execPath, [posix.join(root, "tools/test.ts"), ...files], { cwd: root, stdio: "inherit" });
   process.exit(result.status ?? 1);
 }

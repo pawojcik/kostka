@@ -12,9 +12,9 @@
 // - executors per node and slots per executor (nodes-as-machines, task 06): where the
 //   executors are, their slots and the default shuffle partitions; a node stopped
 //   with 2 executors on it; each task's memory share; more slots than cores.
-// The local test tier runs stages as barriers on one of the configurations
-// (sql-cases.ts), stops a node at one step of revenue per city only, and at one step
-// of the query on 2 executors per node.
+// The local test tier runs stages as barriers on the queries with a join, on one of
+// the configurations (sql-cases.ts), stops a node at one step of revenue per city
+// only, and at one step of the query on 2 executors per node.
 import assert from "node:assert/strict";
 import { before, describe, test } from "node:test";
 import type { DatabaseSync } from "node:sqlite";
@@ -57,8 +57,11 @@ describe("Spark-style: stages are barriers", () => {
   });
 
   test("no task of a stage starts before every task of its parents has finished", async () => {
+    // the local tier runs the queries with a join only: the ones with the most stages,
+    // and the only ones with broadcast jobs (sql-vs-sqlite runs every query there)
+    const queries = pick([...SORTED, ...UNSORTED], (sql) => / join |, orders o, /.test(sql));
     let checked = 0, runs = 0;
-    for (const sql of [...SORTED, ...UNSORTED]) {
+    for (const sql of queries) {
       for (const o of configs) {
         runs++;
         const e = spark(db, sql, o);
@@ -76,7 +79,7 @@ describe("Spark-style: stages are barriers", () => {
         }
       }
     }
-    assert.equal(runs, (SORTED.length + UNSORTED.length) * configs.length, "every query on every configuration picked");
+    assert.equal(runs, queries.length * configs.length, "every query picked on every configuration picked");
     // the check is not empty: a run checks more than one stage on average (660 stages
     // in 405 runs in the full tier)
     assert.ok(checked > runs, `checked ${checked} stages in ${runs} runs`);

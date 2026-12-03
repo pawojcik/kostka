@@ -93,7 +93,7 @@ describe("affectedTests on a small graph", () => {
     assert.deepEqual(affectedTests(files, []), { kind: "some", tests: [] });
   });
 
-  const runsEvery = ["package.json", "package-lock.json", "tsconfig.json", "tools/test.mjs"];
+  const runsEvery = ["package.json", "package-lock.json", "tsconfig.json", "tools/test.ts"];
   test("the files that run every test are exactly these", () => {
     assert.deepEqual(RUNS_EVERY_TEST, runsEvery);
   });

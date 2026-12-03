@@ -25,10 +25,10 @@ const r = await db.query("select a + b as c from foo where a > 10");
 TypeScript run directly by Node (type stripping, Node 24 or later). Dependencies:
 `hyparquet` / `hyparquet-writer` (Parquet), `@sqlite.org/sqlite-wasm` (the catalog in
 the browser; Node uses the built-in `node:sqlite`), Preact and CodeMirror 6 (the
-workbench). `npm test` runs the local tier of the tests (under a minute),
-`npm run test:changed` only the test files a change reaches, `npm run test:full` every
-test (see [Tests](#tests-test)), `npm run typecheck` the type
-checker, `npm run build` builds the workbench into `docs/`. On every push to `main`,
+workbench). `npm test` runs the local tier of the tests (about 43 s on a Raspberry
+Pi), `npm run test:changed` only the test files a change reaches, `npm run test:full`
+every test (see [Tests](#tests-test)), `npm run typecheck` the type checker,
+`npm run build` builds the workbench into `docs/`. On every push to `main`,
 GitHub Actions (`.github/workflows/deploy.yml`) runs the type check and the full tiers
 of the tests and of the model checks, as parallel jobs, and if they pass, builds the
 workbench and deploys `docs/` to GitHub Pages. On a push to a task branch (`task/**`)
@@ -93,7 +93,7 @@ test/           mirrors src/; results are checked against SQLite (node:sqlite)
 tools/build.mjs builds the workbench (esbuild) into docs/
 tools/tla.mjs   npm run tla: model-checks tla/ with TLC (a pinned tla2tools.jar)
 tools/tla-traces.ts  runs queries and turns their traces into the model's steps
-tools/test.mjs  npm test: the local test tier, in 4 groups side by side
+tools/test.ts   npm test: the local test tier, in 2 groups side by side
 tools/affected-tests.ts  npm run test:changed: only the test files a change reaches
 tools/ci.ts     CI's parallel jobs: groups of test files, one job per model check
 tla/            the TLA+ model of kostka's coordinator protocol (KostkaProtocol.tla),
@@ -1615,8 +1615,8 @@ and copies `sqlite3.wasm`, the stylesheet and `index.html`.
   test, each file in its own process. It takes about 30 s on CI, and about 6 minutes on
   a small machine (a Raspberry Pi with 4 cores and 1 GB of memory).
 - **The local tier** (`npm test`): every test file, but the large matrices of cases run
-  a small, fixed part of their cases. It takes under a minute on that small machine.
-  Run it while you work; CI runs the full tier.
+  a small, fixed part of their cases. It takes about 43 s on that small machine, under
+  its limit of a minute. Run it while you work; CI runs the full tier.
 
 What runs where: on the Pi, while you work, the local tiers (`npm run test:changed`,
 `npm test`, and `npm run tla` when the model changes); on CI, on every push, the type
@@ -1634,7 +1634,8 @@ What the local tier cuts:
 
 - SQL against SQLite: every query, on one kostka configuration (3 workers on each of
   2 nodes) and one Spark-style one (2 executors of 3 slots on each of 2 nodes), not
-  all 20. Spark-style stages as barriers: every query on that one configuration.
+  all 20. Spark-style stages as barriers: the queries with a join, on that one
+  configuration.
 - The golden fixture: every query on 4 nodes with 1 core, not on 1, 3 and 4 nodes
   with 1 and 2 cores.
 - Recovery: a worker or a node is stopped at one step of each query, not at every
@@ -1648,10 +1649,17 @@ What the local tier cuts:
   `test/loaders/ssb.test.ts` (about 13 s) and `test/loaders/taxi.test.ts` (about 15 s).
 
 Starting a Node process for each test file costs about a second of CPU, so
-`tools/test.mjs` runs the local tier as 4 groups of files side by side, each group in
-one process (`node --test --test-isolation=none --test-shard=i/4`), and keeps Node's
-compile cache in `.cache/node`. Test files in a group share a process, so a test keeps
-its state in its own objects, not in globals.
+`tools/test.ts` runs the local tier as 2 groups of files side by side, each group in one
+process (`node --test --test-isolation=none <files>`), and keeps Node's compile cache in
+`.cache/node`. Test files in a group share a process, so a test keeps its state in its
+own objects, not in globals. Memory sets the number of groups: a group's process grows
+to 150-210 MB, and the Pi has 906 MB, so 4 groups swap (55-87 s) where 2 take about
+43 s. The run ends with its slowest group, so the groups are balanced by time:
+`SLOW_FILES` in `tools/test.ts` lists the test files that take far longer than the
+rest, with their seconds as measured on the Pi, and the files are handed out slowest
+first, each to the group with the fewest seconds so far. Each group's line in the
+output gives the seconds it was counted as; when the groups' times drift apart, measure
+the slow files again.
 
 **Only the affected tests** (`npm run test:changed`, or `npm run test:changed -- main`
 to compare with a commit other than `HEAD`): `tools/affected-tests.ts` takes the files
@@ -1665,10 +1673,10 @@ never fewer. `test/architecture.test.ts` reads the files of `src/` as text inste
 importing them (it checks the layers' imports), so any change under `src/` runs it;
 that rule is written out in `READS_AS_TEXT`, for a new test that reads files the same
 way. A change to `package.json`, `package-lock.json`, `tsconfig.json` or
-`tools/test.mjs`, or to a file in `test/helpers/` that no test imports (yet), runs
+`tools/test.ts`, or to a file in `test/helpers/` that no test imports (yet), runs
 every test file. A change no test reaches (the README, a skill) runs nothing, and says
 so. It prints each test file it runs and the changed files that file reaches, runs
-them with the local tier's runner (`tools/test.mjs`, given the files: up to 4 groups
+them with the local tier's runner (`tools/test.ts`, given the files: up to 2 groups
 side by side; every file, as `npm test` does, when everything is selected), and exits
 1 when a test fails. Use it while you work; run `npm test` before you push.
 

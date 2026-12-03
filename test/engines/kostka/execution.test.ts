@@ -285,11 +285,13 @@ describe("execution: a coordinator and workers", () => {
   test("a join that multiplies rows emits them in batches of at most batchRows", async () => {
     // without filter_pushdown the join condition stays in a Filter above a cross join
     const rules = ["file_pruning", "join_reorder", "projection_pushdown", "topn"];
-    const { state, rows } = await run("select count(*) from f, d where f.k = d.k", { rules, cluster: { nodes: 2, batchRows: 1000 } });
-    assert.deepEqual(rows, [[4000]]);
+    // s1's 100 rows fit in one batch, and each meets all 500 rows of d: one batch in
+    // makes 50,000 rows, 500 times batchRows
+    const { state, rows } = await run("select count(*) from s1, d where s1.k = d.k", { rules, cluster: { nodes: 2, batchRows: 100 } });
+    assert.deepEqual(rows, [[100]]);
     const probe = state.pipelines.flatMap((p: any) => p.ops).find((o: any) => o.label.startsWith("HashProbe(cross"));
-    assert.equal(probe.metrics.rows_out, 4000 * 500);
-    assert.ok(probe.metrics.batches_out >= (4000 * 500) / 1000, `${probe.metrics.batches_out} batches`);
+    assert.equal(probe.metrics.rows_out, 100 * 500);
+    assert.ok(probe.metrics.batches_out >= (100 * 500) / 100, `${probe.metrics.batches_out} batches`);
   });
 
   test("the coordinator refuses a plan estimated to produce more than a billion rows", async () => {
