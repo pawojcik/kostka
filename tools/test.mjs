@@ -1,7 +1,8 @@
 // Runs the local test tier (`npm test`): every test file, with the small part of the
 // large matrices of cases that the local tier keeps (test/helpers/tier.ts), in under a
-// minute on a small machine. The full tier (`npm run test:full`, and CI) is a plain
-// `node --test`, each file in its own process.
+// minute on a small machine. The full tier (`npm run test:full`) is a plain
+// `node --test`, each file in its own process; CI runs it in groups of test files, one
+// job each (tools/ci.ts).
 //
 // Starting a Node process and warming it up for kostka's code costs about a second of
 // CPU per test file, and a small machine has few cores. So the local tier splits the

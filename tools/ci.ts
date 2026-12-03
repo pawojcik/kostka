@@ -129,6 +129,7 @@ async function main(): Promise<void> {
     console.log(`The full tier of the group ${group}: ${files.length} test files.`);
     const result = spawnSync(process.execPath, ["--test", ...files], {
       cwd: root,
+      // the full tier's environment: keep it the same as test:full's in package.json
       env: { ...process.env, KOSTKA_TESTS: "full", NODE_COMPILE_CACHE: ".cache/node" },
       stdio: "inherit",
     });
