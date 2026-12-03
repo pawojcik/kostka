@@ -1,6 +1,6 @@
 ---
 id: 05-trace-export
-status: todo
+status: in-progress
 depends_on: [03-limit-and-filters]
 origin: planned
 ---
@@ -25,6 +25,14 @@ as task 03 left it: the next task reads this trace in TLA+.
 `sim.ts` keeps each step's commands and events (lost events included) as values, by
 reference, beside the text it keeps now. `trace.ts` is a pure function over the
 execution: the coordinator and the workers do not change.
+
+Carried over from the review of task 04 (should fix and a note): in `README.md`'s
+paragraph "A mutation is two files", say that when a step of `KostkaProtocol.tla`
+changes, the mutations' copies of that step (`Dispatch`, `HandleGone`, `AcceptDone`,
+`StopNode`, `Receive`, `SkipForEnough`) change the same way, or a copy drifts and still
+passes `--mutations`. In the header of `tla/mutations/OldAttempt.tla`, say that the code
+checks only `Current` (`coordinator.ts`, `splitDone`), and that the model's extra
+"worker up" check drops the same late events, so both guards are removed.
 
 ## Acceptance criteria
 

@@ -118,3 +118,21 @@
 - **Do:** for each new property, break the step it guards in a scratch copy and check
   that some configuration reports it.
 
+### A TLC configuration can override one definition, so a mutation needs no copy
+
+- **Kind:** gotcha
+- **Seen:** 2026-12-03 (04)
+- **Evidence:** the report of 04, round 1.
+- **Do:** write a mutation as a module that EXTENDS an instance and defines the broken
+  step, with `Step <- MutStep` in its .cfg; run TLC from `tla/`. A step the model never
+  takes (an old attempt's event after a stop) needs a second change that lets it happen.
+
+### Run one TLC at a time on this Pi
+
+- **Kind:** gotcha
+- **Seen:** 2026-12-03 (04)
+- **Evidence:** the report of 04, round 1 (906 MB of RAM).
+- **Do:** never run TLC and `npm test` together, nor two TLC runs; with `-workers auto`
+  the state count at which a violation is found varies between runs, the property does
+  not.
+
