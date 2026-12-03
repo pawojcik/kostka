@@ -1,6 +1,6 @@
 ---
 id: 02-buffers-owners-lineage
-status: in-review
+status: changes-needed
 depends_on: [01-runner-and-scan-model]
 origin: planned
 ---
@@ -135,8 +135,106 @@ and still covers what it is for: two workers per node, a stop making two
 - The worktree agent cannot edit the task file in the main checkout (the guard
   refuses it), as `LEARNINGS.md` says: this entry is in the scratchpad.
 
+### Round 1: review of a59893a (2026-12-03)
+
+**Verdict:** Changes needed (2 blocking)
+
+**CI:** https://github.com/pawojcik/kostka/actions/runs/47011146908 on a59893a: passed
+(`test` and `tla`; `MCShuffleJoin` 8 s and `MCTwoPerNode` 4 s there).
+
+Here: the type check passes; `npm test` 355 passed (46.5 s); `npm run build` succeeds;
+`npm run test:changed -- main` reaches no test file (the change is in `tla/`,
+`tools/tla.mjs` and `README.md` only).
+
+#### Acceptance criteria
+
+| # | criterion (short) | verdict | evidence |
+|---|---|---|---|
+| 1 | `npm run tla` passes on the four instances, each under 5 min | Met as changed, but see findings 1 and 2 | CI run above; the Log's local times (all under 5 min). The change to `MCTwoPerNode` holds (finding 3); the two other departures break G1 |
+| 2 | each new step and property is reached | Met, tested | I re-ran two of the temporary invariants on `MCShuffleJoin` with `-continue`: `NeverLost` (no `SplitFailed` lost in the inbox) and `NeverReleasedNeeded` (no released output is `Needed`) are both violated (2,782 and 60 times). The Log names the other three |
+| 3 | known bugs in `tla/KNOWN.md` and `tools/tla.mjs` | Met (nothing to add) | no violation was found, so `KNOWN.md` and `KNOWN` are unchanged |
+| 4 | README explains the new state, steps and each new property by name | Met | `README.md`, the model section: `Move`, blocked, `Recover` to a fixpoint, `ReadsAvailable`, `WholeInputsComplete`, `ReleasedNotNeeded`, `OneOwner`, each with the bug it catches. See finding 5 for the wrap |
+| 5 | type check, `npm test`, build | Met, tested | run here, see above |
+
+#### Domain concepts
+
+No change in `src/`. The model's new concepts (`WholePart`, `WholeKeys`, `Blocked`,
+`Move`, `Needed`, `Recover`, `owners`, the `refs`/`whole` of a sent split) each have a
+comment that says what they are and which code they follow. I checked `Blocked`,
+`Move`, `Needed` and `Recover` against `Coordinator.blocked`, `move`, `needed` and
+`recover`: they match. `Move` sends one split where `fill` sends up to its room; the
+others follow by `Dispatch`, so the model allows the code's behaviour (note, no
+change needed).
+
+#### Findings
+
+1. **Blocking**: `tla/MCShuffleJoin.cfg:1-5`, `tla/MCTwoPerNode.cfg`, `README.md`
+   (the `Terminates` paragraph after the instances)
+   - **What:** `Terminates` is checked on no instance that has shuffle partitions,
+     partition owners or `Move`. `MCScan`, `MCScanErrors` and `MCBroadcast` have one
+     partition and no move. So the liveness of everything this task adds to owners is
+     unchecked: a partition left with no owner that can run it, a split blocked
+     forever, a `Move` that leads nowhere. The README's fallback ("a stuck query still
+     shows as a deadlock") does not hold before the stop: while `stops < MaxStops`,
+     `StopNode` is always enabled, so TLC never reports a deadlock in a state with no
+     stop yet, whatever is stuck.
+   - **Why:** G1 says the model states the safety **and liveness** properties and TLC
+     checks them; exit criterion 1 asks for no violation of any property in
+     **Properties** on these instances. The 5-minute limit does not force the gap: a
+     smaller shuffle-join instance fits.
+   - **Do:** check `Terminates` on a shuffle join with 2 workers (numbers, no
+     symmetry). I measured two shapes here, both with every safety property and
+     `Terminates`, and no violation: `MCShuffleJoin` with probe files `<<"a1">>` only:
+     3,589 states, 38 s; and with build files `<<"b1", "b2">>`, probe `<<"a1">>`, all
+     to partition 0: 22,701 states, 3 min 3 s. Either add such an instance (for
+     example `MCShuffleJoinLive`, `EXTENDS MCShuffleJoin`, with its own `MCPipes` and
+     `MCPart`) or make `MCShuffleJoin` that shape, and keep `MCTwoPerNode` safety-only
+     (symmetry). Rewrite the README paragraph: which instance checks `Terminates` for
+     the shuffle join, and drop the deadlock claim, or say exactly when it holds.
+2. **Blocking**: `tla/MCShuffleJoin.tla:11-12, 27`, `tla/MCBroadcast.tla:16-17`
+   - **What:** in every instance, a buffer read whole has at most one output in the
+     partition a split reads (`MCShuffleJoin`: only `b1`; `MCBroadcast`: only `b1`;
+     `MCTwoPerNode`: only `b1`). With one output, "every output is available" and
+     "some output is available" are the same thing, so `WholeInputsComplete` ("saw
+     every output of its partition") and the second half of `Blocked` ("an output of
+     the partition is not available") cannot catch the bug they are for: a split
+     dispatched with part of a build side, after only one of its outputs was lost.
+     Changing `\E k ... # "available"` to `\A k ...` in `Blocked` (line 210) would
+     pass every instance.
+   - **Why:** the goal's "buffers read whole (build sides, per partition or all)" and
+     `WholeInputsComplete`'s promise; a check that can never fail breaks a goal
+     (`LEARNINGS.md`, "Reviewers approve with should-fix findings that break a goal").
+     The one-build-file departure is what loses this case.
+   - **Do:** give at least one instance two outputs in a partition read whole, and
+     one in each mode: `MCBroadcast` with build files `<<"b1", "b2">>` and probe
+     `<<"a1">>` (I measured 1,870 states, 34 s, every property holds), and a shuffle
+     join with two build files in one partition (the second shape of finding 1 does
+     both). Then check that the `\A` mutation above is caught (by
+     `WholeInputsComplete` or `ReadsAvailable`), and say so in the Log.
+3. **Note**: `tla/MCTwoPerNode.tla`: the change to criterion 1 holds. With one probe
+   file it still has two workers per node, worker and node ids that differ, and one
+   stop making two `WorkerGone` (criterion 2). Only partition 0 is in use there, so it
+   says nothing about two partitions; `MCShuffleJoin` covers that for safety.
+4. **Should fix**: `tla/MCScan.cfg:12-18`
+   - **What:** `MCScan` checks only the old properties, not `ReadsAvailable`,
+     `ReleasedNotNeeded` and `OneOwner`, which apply to it (a gather read as a stream,
+     cut freely into splits; an owner of its one partition; a released buffer).
+   - **Why:** exit criterion 1 asks for no violation of any property on each
+     instance; `MCScan` is the only instance with a free cut of more than one output.
+   - **Do:** add them to `MCScan.cfg` (and `MCScanErrors.cfg`) if `MCScan` stays under
+     5 minutes here; if not, say why in the `.cfg` comment.
+5. **Should fix**: `README.md`, the paragraph that starts "`Terminates` is a
+   **liveness** property"
+   - **What:** it ends with a short line ("a node would get it going again.") and the
+     next paragraph ("`MCTwoPerNode`'s workers are TLC **model values**") follows with
+     no blank line, so Markdown joins them into one paragraph.
+   - **Why:** `LEARNINGS.md`, "Edited paragraphs are left wrapped badly".
+   - **Do:** when rewriting it for finding 1, put a blank line between the two
+     paragraphs and rewrap each to the file's width.
+
 ## Stats
 
 | round | role | started | minutes | tokens |
 |---|---|---|---|---|
 | 1 | implement | 2026-12-03 00:21 | 123 | 305k |
+| 1 | review | 2026-12-03 02:25 | 13 | 118k |
