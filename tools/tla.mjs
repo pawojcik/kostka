@@ -1,8 +1,17 @@
 // Runs the model checks of the TLA+ model in tla/ (`npm run tla`): TLC, the TLA+
-// model checker, on every tla/MC*.cfg (each with the MC*.tla of the same name), or on
-// the ones named (`npm run tla -- MCScan`). It prints, for each configuration, the
-// distinct states TLC explored and the time it took, and stops at the first failure
-// with TLC's output, which has the counterexample.
+// model checker, on every tla/MC*.cfg of the local tier (each with the MC*.tla of the
+// same name), then the traces; or on the ones named (`npm run tla -- MCScan`, of
+// either tier). It prints, for each configuration, the distinct states TLC explored
+// and the time it took, and stops at the first failure with TLC's output, which has
+// the counterexample.
+//
+// Tiers, as the tests have: a configuration is in the full tier when its .cfg has a
+// line `\* Tier: full`, and in the local tier when it has no Tier line. The local
+// tier's instances are small, each under 5 minutes on a Raspberry Pi, for a quick
+// check while working on the model. `npm run tla -- --full` runs both tiers, then the
+// traces. CI runs every configuration of both tiers, each in a job of its own
+// (tools/ci.ts), so a full-tier instance may take as long as CI's budget for one
+// configuration (README.md, The model).
 //
 // TLC is in tla2tools.jar. This script downloads the pinned release into .cache/tla/
 // once, checks its SHA-256, and refuses a jar that does not match. It needs `java`
@@ -351,10 +360,31 @@ async function checkTraces() {
 
 // --- main -----------------------------------------------------------------------
 
-const USAGE = "Usage: npm run tla [-- <configuration>...], npm run tla -- --mutations [<mutation>...], or npm run tla -- --traces";
+const USAGE = "Usage: npm run tla [-- --full], npm run tla -- <configuration>..., npm run tla -- --mutations [<mutation>...], or npm run tla -- --traces";
 
 /** The names of the `<name>.cfg` files in a folder that match `pattern`, sorted. */
 const configs = (dir, pattern) => readdirSync(dir).filter((f) => pattern.test(f)).map((f) => f.slice(0, -4)).sort();
+
+/** The tier of configuration `name`: "full" when its .cfg has the line
+ * `\* Tier: full`, "local" when it has no Tier line. */
+function tier(name) {
+  const m = /^\\\* Tier:(.*)$/m.exec(readFileSync(join(tlaDir, `${name}.cfg`), "utf8"));
+  if (!m) return "local";
+  if (m[1].trim() !== "full") fail(`tla/${name}.cfg has the line "\\* Tier:${m[1]}", and the only tier a configuration names is full ("\\* Tier: full"). A configuration of the local tier has no Tier line.`);
+  return "full";
+}
+
+/** Checks the configurations named, in order, and stops at the first that fails.
+ * Returns true when every one passed, and sets the exit code to 1 when one did not. */
+function checkConfigs(names) {
+  for (const name of names) {
+    if (!check(name)) {
+      process.exitCode = 1;
+      return false;
+    }
+  }
+  return true;
+}
 
 async function main() {
   const args = process.argv.slice(2);
@@ -366,7 +396,9 @@ async function main() {
     return;
   }
   const mutations = args[0] === "--mutations";
-  const names = mutations ? args.slice(1) : args;
+  const full = args[0] === "--full";
+  if (full && args.length > 1) fail(`--full checks every configuration of both tiers and then the traces, and takes no names. ${USAGE}.`);
+  const names = mutations || full ? args.slice(1) : args;
   const all = mutations ? configs(join(tlaDir, "mutations"), /^\w+\.cfg$/) : configs(tlaDir, /^MC\w*\.cfg$/);
   const what = mutations ? "mutation" : "configuration";
   for (const a of names) {
@@ -376,20 +408,22 @@ async function main() {
   for (const k of KNOWN) {
     if (!configs(tlaDir, /^MC\w*\.cfg$/).includes(k.config)) fail(`the known bug "${k.bug}" in tools/tla.mjs is for ${k.config}, and there is no tla/${k.config}.cfg. Fix or remove the entry.`);
   }
+  // every configuration's Tier line is read on every run, so that a wrong one fails
+  const tiers = new Map(configs(tlaDir, /^MC\w*\.cfg$/).map((name) => [name, tier(name)]));
   checkJava();
   await ensureJar();
-  const todo = names.length ? names : all;
   if (!mutations) {
-    for (const name of todo) {
-      if (!check(name)) {
-        process.exitCode = 1;
-        return;
-      }
+    if (names.length) {
+      checkConfigs(names);
+      return;
     }
-    // with no names, the traces too
-    if (!names.length && !(await checkTraces())) process.exitCode = 1;
+    const left = full ? [] : all.filter((name) => tiers.get(name) === "full");
+    if (left.length) console.log(`the local tier: ${left.length} configurations of the full tier are left out (${left.join(", ")}); npm run tla -- --full checks them too`);
+    // with no names, the traces too, once every configuration passed
+    if (checkConfigs(all.filter((name) => !left.includes(name))) && !(await checkTraces())) process.exitCode = 1;
     return;
   }
+  const todo = names.length ? names : all;
   // every mutation runs, so that one run names all the ones that are not caught
   const missed = todo.filter((name) => !checkMutation(name));
   if (missed.length) {

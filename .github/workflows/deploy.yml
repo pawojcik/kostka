@@ -1,9 +1,14 @@
 # Tests kostka, and model-checks its coordinator protocol (npm run tla), on every
 # push to main or to a task branch (task/<project>/<task-id>), and on every pull
-# request. On a push to main, when both pass, it builds the workbench into docs/
-# and deploys docs/ to GitHub Pages. A task branch is only checked, never built
-# or deployed: a task merges into main only when this run passed on its last
+# request. On a push to main, when every check passes, it builds the workbench into
+# docs/ and deploys docs/ to GitHub Pages. A task branch is only checked, never
+# built or deployed: a task merges into main only when this run passed on its last
 # commit.
+# The checks run as parallel jobs, so a run takes about as long as its slowest
+# job: the type check; the full tier of the tests in a few groups of test files;
+# and the model checks, one configuration per job (of the local tier and of the
+# full tier), the traces and the mutations. tools/ci.ts makes the lists of jobs
+# (the `jobs` job) and fails when a test file is in no group or in two.
 # The built files (app.js, worker.js, sqlite3.wasm, style.css, index.html) are
 # not committed: this workflow makes them.
 
@@ -26,50 +31,100 @@ permissions:
   contents: read
 
 jobs:
-  test:
+  # The lists the test and tla matrices run, from tools/ci.ts: the groups of test
+  # files, and every tla/MC*.cfg with --traces and --mutations. It needs only Node.
+  jobs:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tests: ${{ steps.lists.outputs.tests }}
+      tla: ${{ steps.lists.outputs.tla }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          # Node 24 runs the TypeScript tests directly.
+          # Node 24 runs TypeScript directly.
+          node-version: 24
+      - id: lists
+        run: node tools/ci.ts matrix >> "$GITHUB_OUTPUT"
+
+  typecheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
           node-version: 24
           cache: npm
       - run: npm ci
       - name: Type check
         run: npx tsc --noEmit -p . --noUnusedLocals --noUnusedParameters
-      # Every case of every test: the full tier (npm test runs the local tier).
-      - name: Tests
-        run: npm run test:full
 
-  # The model checks of the coordinator protocol's TLA+ model (tla/), with TLC.
-  # tools/tla.mjs downloads the pinned tla2tools.jar; TLC needs Java 17 or newer.
-  tla:
+  # Every case of every test (the full tier; npm test runs the local tier), one
+  # group of test files per job.
+  test:
+    needs: jobs
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      # every group runs to its end, so that one run shows every failing group
+      fail-fast: false
+      matrix:
+        group: ${{ fromJSON(needs.jobs.outputs.tests) }}
+    name: test (${{ matrix.group }})
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
-      # The trace check (after the configurations) runs queries on the engine,
-      # which reads Parquet with the app's dependencies.
       - run: npm ci
+      - name: Tests
+        run: node tools/ci.ts test ${{ matrix.group }}
+
+  # The model checks of the coordinator protocol's TLA+ model (tla/), with TLC, one
+  # per job: a configuration (npm run tla -- <name>), the traces (--traces), or the
+  # mutations (--mutations). tools/tla.mjs downloads the pinned tla2tools.jar; TLC
+  # needs Java 17 or newer. GNU time prints the check's peak memory (that of its
+  # largest process, TLC's java) and its time, to size the instances of the full
+  # tier. A check that runs past its limit is stopped, and the next step prints
+  # TLC's progress so far: how many states it had found, and how fast.
+  tla:
+    needs: jobs
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        check: ${{ fromJSON(needs.jobs.outputs.tla) }}
+    name: tla (${{ matrix.check }})
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          # only the trace check installs the app's dependencies (below)
+          cache: ${{ matrix.check == '--traces' && 'npm' || '' }}
+      # The trace check runs queries on the engine, which reads Parquet with the
+      # app's dependencies; a configuration or a mutation needs none.
+      - if: matrix.check == '--traces'
+        run: npm ci
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 21
-      - name: Model checks
-        run: npm run tla
-      # Each property catches the bug it is for: every copy of the model in
-      # tla/mutations/, with one rule broken, must break the property it names.
-      - name: Mutations
-        run: npm run tla -- --mutations
+      - name: Model check
+        timeout-minutes: 30
+        run: /usr/bin/time -f "peak memory: %M KB (the largest process, TLC's java), in %e s" npm run tla -- ${{ matrix.check }}
+      - name: TLC's progress, when the check did not finish
+        if: failure() || cancelled()
+        run: tail -n 40 .cache/tla/*.out
 
   build:
-    # Only after the tests and the model checks pass, and only for main: a pull
-    # request or a task branch skips build, and so deploy (which needs it).
-    needs: [test, tla]
+    # Only after every check passes, and only for main: a pull request or a task
+    # branch skips build, and so deploy (which needs it).
+    needs: [typecheck, test, tla]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
