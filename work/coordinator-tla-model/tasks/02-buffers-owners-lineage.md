@@ -1,6 +1,6 @@
 ---
 id: 02-buffers-owners-lineage
-status: in-review
+status: approved
 depends_on: [01-runner-and-scan-model]
 origin: planned
 ---
@@ -309,10 +309,89 @@ minutes from the rounded seconds as well.
   dropped, a split can fail with lost and be sent again forever, with a new attempt
   each time. Keep `ReadsAvailable` in, or set a timeout.
 
+### Round 2: review of a59893a..fba44f7 (2026-12-03)
+
+**Verdict:** Approved
+
+**CI:** https://github.com/pawojcik/kostka/actions/runs/47016707690 on fba44f7: passed.
+
+Here: the type check passes; `npm test` 355 passed (44.8 s); `npm run build`
+succeeds; `npm run test:changed -- main` reaches no test file (the change is in
+`tla/`, `tools/tla.mjs` and `README.md` only).
+
+#### Review 1's findings
+
+1. **Resolved.** `tla/MCShuffleJoinLive.tla` and `.cfg` check `Terminates` and every
+   safety property on a shuffle join with owners and `Move` (integer workers, no
+   symmetry); CI ran it. The README drops the deadlock claim and names the instance
+   that checks liveness.
+2. **Resolved.** `MCBroadcast` and `MCShuffleJoinLive` now have two outputs in the
+   partition a split reads whole. I checked the implementor's claim and the
+   mutations it ran instead (scratchpad copies of `tla/`, not committed):
+   - **The claim holds.** I added a temporary invariant, "a pending split whose
+     whole input's producer is done finds every output of its partition
+     available". It holds on `MCBroadcast` (1,870 states), `MCShuffleJoinLive`
+     (22,701) and `MCTwoPerNode` (18,267). So the second half of `Blocked` is implied
+     by the first in every reachable state: `HandleGone` marks outputs lost and
+     `Recover` sets the producer running in the same step, and `ToRelease` waits for
+     every reader. `Coordinator.blocked` has the same two checks, and its
+     `workerGone` calls `recover` in the same call. The `\E` to `\A` mutation alone
+     passes both instances here as well, as expected.
+   - **Mutation (a) shows the instances can catch a partial build side.** With the
+     producer check dropped and `\A` at line 210, `ReadsAvailable` is violated on
+     `MCBroadcast` and on `MCShuffleJoinLive`. The `MCBroadcast` counterexample is
+     the case finding 2 was about: a node stops, b1's output is lost, b2's output is
+     still available, and the probe split is sent. I did not re-run mutation (b);
+     (a) and the invariant above are enough.
+3. Note, nothing to do.
+4. **Resolved.** `MCScan.cfg` and `MCScanErrors.cfg` check `ReleasedNotNeeded`,
+   `OneOwner` and `ReadsAvailable`; `MCScan.cfg` says why `WholeInputsComplete` is
+   left out.
+5. **Resolved.** The two README paragraphs are separate and rewrapped.
+
+#### Acceptance criteria
+
+| # | criterion (short) | verdict | evidence |
+|---|---|---|---|
+| 1 | `npm run tla` passes on every instance, each under 5 min | Met, tested | CI run above; the Log's local times (all under 5 min; `MCShuffleJoinLive` 3 min 25 s, `MCScan` 3 min 40 s). The changed criterion holds (review 1, finding 3) |
+| 2 | each new step and property is reached | Met, tested | review 1 (temporary invariants violated); unchanged by this round |
+| 3 | known bugs in `tla/KNOWN.md` and `tools/tla.mjs` | Met (nothing to add) | no violation found |
+| 4 | README explains the new state, steps and properties | Met | `README.md`, the model section; the instance list and the Tests section name `MCShuffleJoinLive` |
+| 5 | type check, `npm test`, build | Met, tested | run here, see above |
+
+#### Domain concepts
+
+No change in `src/`. New in this round: the instance `MCShuffleJoinLive`, whose
+header comment says what it is and why it exists (liveness on a shuffle join, two
+build outputs in one partition). The `duration` fix in `tools/tla.mjs` is small and
+commented.
+
+#### Findings
+
+6. **Should fix**: `tla/KostkaProtocol.tla:202-210` (the comment on `Blocked`) and
+   `README.md:910-912`
+   - **What:** the second half of `Blocked` ("an output of the partition is not
+     available") never decides anything in the model: it is implied by the first
+     half, as this round showed. Nothing in the model or the README says so, so a
+     reader will think that `WholeInputsComplete` guards it, and a later change that
+     drops the producer check (for example to start a build early) will look safe.
+   - **Why:** the claim was argued in the Log, which a reader of the model does not
+     see; "assert what must hold" (`AGENTS.md`).
+   - **Do:** add the claim as an invariant that TLC checks, for example
+     `WholeReadsWait == \A i \in SplitIds : splits[i].status = "pending" => \A wi \in
+     Pipes[splits[i].pipeline].wholeInputs : pipeStatus[Bufs[wi.buffer].producer] =
+     "done" => \A k \in OutputsOf(wi.buffer, WholePart(splits[i], wi)) :
+     outputs[k].status = "available"`, in `MCBroadcast.cfg` and
+     `MCShuffleJoinLive.cfg` (it holds there, and costs no new states). Say in the
+     comment on `Blocked`, and in one sentence of the README, that the output check
+     is a second guard: a lost output's producer runs again in the same step.
+     This can go into a later task of the project if this one is merged now.
+
 ## Stats
 
 | round | role | started | minutes | tokens |
 |---|---|---|---|---|
 | 1 | implement | 2026-12-03 00:21 | 123 | 305k |
 | 1 | review | 2026-12-03 02:25 | 13 | 118k |
-| 2 | implement | 2026-12-03 02:40 | 26 | — |
+| 2 | implement | 2026-12-03 02:40 | 26 | 45k |
+| 2 | review | 2026-12-03 03:08 | 11 | 101k |

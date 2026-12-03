@@ -3,7 +3,8 @@
 | task | origin | status | rounds | implement tokens | review tokens | agent minutes | wall minutes |
 |---|---|---|---|---|---|---|---|
 | 01-runner-and-scan-model | planned | approved | 1 | 264k | 110k | 79 | 80 |
-| **total** | 0 ad hoc | 1 approved | 1 | 264k | 110k | 79 | 80 |
+| 02-buffers-owners-lineage | planned | approved | 2 | 350k | 219k | 173 | 177 |
+| **total** | 0 ad hoc | 2 approved | 3 | 614k | 329k | 252 | 257 |
 
 - **Project:** started 2026-12-01 21:34, not finished yet.
-- **Criteria changed:** 1 task (01). **Blocked:** 0.
+- **Criteria changed:** 2 tasks (01, 02). **Blocked:** 0.

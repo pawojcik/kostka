@@ -45,3 +45,57 @@
 - **Seen:** 2026-12-01 (01)
 - **Evidence:** review of 01 round 1 (finding 2: README's Tests paragraph on `npm run tla`).
 - **Do:** after editing a README paragraph, rewrap it whole to the file's width and read the diff.
+
+### Liveness checking costs 4 to 5 times more per state; size instances by measuring
+
+- **Kind:** planning
+- **Seen:** 2026-12-03 (02)
+- **Evidence:** the report of 02-buffers-owners-lineage, round 1: `MCShuffleJoin` with
+  `Terminates` was at 27,000 of 60,717 states after 8 minutes.
+- **Do:** on this Pi TLC does about 25-35k distinct states a minute for safety and about
+  6k with liveness; a plan names an instance's files and workers only after measuring
+  its states, and keeps one small instance per feature that checks `Terminates`.
+
+### Cutting an instance to fit the time limit lost the case a property is for
+
+- **Kind:** review
+- **Seen:** 2026-12-03 (02)
+- **Evidence:** review 1 of 02: with one build file, every buffer read whole had one
+  output per partition, so the check that a build side is complete could never fail.
+- **Do:** when shrinking an instance, keep at least one instance where each property can
+  fail (two outputs where a check waits for all of them), and show it with a mutation.
+
+### A deadlock check is no fallback for liveness while a stop is enabled
+
+- **Kind:** review
+- **Seen:** 2026-12-03 (02)
+- **Evidence:** review 1 of 02.
+- **Do:** a step that can always happen (a stop below `MaxStops`) hides a deadlock; only
+  `Terminates` shows a stuck query there.
+
+### A temporary invariant can show that a guard is implied by another
+
+- **Kind:** review
+- **Seen:** 2026-12-03 (02)
+- **Evidence:** review 2 of 02: a one-symbol mutation of `Blocked` could not be caught,
+  because `Recover` re-runs the producer in the same step; an invariant showed the
+  output check is implied by the producer check.
+- **Do:** when a mutation survives, state why as an invariant and let TLC check it,
+  instead of arguing it in the Log.
+
+### The orchestrator's commits on main stop a fast-forward merge
+
+- **Kind:** planning
+- **Seen:** 2026-12-03 (02)
+- **Evidence:** task 02: the task file was committed to `main` at each round, so the
+  approved branch had to be rebased and CI run again before `git merge --ff-only`.
+- **Do:** while a task runs, keep its task-file notes uncommitted in the main checkout
+  and commit them with `<project>/<id>: approved` after the merge.
+
+### `(*` inside a TLA+ comment opens a nested comment
+
+- **Kind:** gotcha
+- **Seen:** 2026-12-03 (02)
+- **Evidence:** the report of 02, round 1: `count(*)` made the module unparsable.
+- **Do:** don't write `(*` in TLA+ comments (write `count(star)` or rephrase).
+

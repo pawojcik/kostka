@@ -391,4 +391,13 @@ None.
 
 ## Changes during execution
 
-None.
+- **02-buffers-owners-lineage:** `Terminates` is checked on `MCScan`, `MCScanErrors`,
+  `MCBroadcast` and a new instance, `MCShuffleJoinLive` (2 build files and 1 probe file
+  in one partition), not on `MCShuffleJoin` and `MCTwoPerNode`. Why: liveness checking
+  made TLC 4 to 5 times slower per state on this Pi, and those two would not finish in
+  5 minutes with it; `MCTwoPerNode` uses symmetry, which is not sound for liveness.
+  `MCShuffleJoin` has one build file, and `MCTwoPerNode` one probe file, to fit the
+  time limit. `MCBroadcast` has two build files, so a buffer read whole has more than
+  one output.
+- **02-buffers-owners-lineage:** `Ready` happens in the same step as the event that
+  finished what a pipeline depends on, as the code does (`complete` calls `schedule`).
