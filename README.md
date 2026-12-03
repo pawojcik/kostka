@@ -461,7 +461,7 @@ in time.
   planner makes it two-phase: a local Limit per split, a **gather** buffer that
   needs only n rows (`enough`), and a final Limit in a pipeline that reads the
   gather as one split. Once the gather holds n rows the coordinator gives out no
-  more of the producer's splits.
+  more of the producer's splits, except those recovery put back to run again.
 - **Aggregate**: `PartialAggregateSink` folds a split's rows into groups
   (first-seen order) and at the end of the split writes each group's key and states
   to its partition. `MergeAggregateSource` reads one **whole** partition per split
@@ -635,7 +635,10 @@ either known to be done, with all its outputs, or not done at all.
    (`ReleaseBuffer`); waiting pipelines may become ready. The query is done when
    every pipeline is.
 6. A gather that has **enough** rows for a Limit: the producer's pending splits
-   are skipped. A **failure** (`SplitFailed` with an error) stops the query.
+   that were never sent are skipped. A pending split sent before still runs:
+   recovery may have put it back to make an output a reader still needs, and a
+   skipped split never runs again. A **failure** (`SplitFailed` with an error)
+   stops the query.
 
 ### Recovery
 
@@ -988,7 +991,7 @@ stateDiagram-v2
   queued --> pending: WorkerGone (queued there), or SplitFailed lost
   queued --> failed: SplitFailed (an error): the query fails
   done --> pending: Recover (an output it made is lost or released, and still needed)
-  pending --> skipped: Enough (a Limit's gather holds enough)
+  pending --> skipped: Enough (a Limit's gather holds enough; never sent)
 ```
 
 **The properties.** Each is a definition at the end of `KostkaProtocol.tla`:
@@ -1081,15 +1084,9 @@ splits and workers, so the instances come in two **tiers**, as the tests do:
   split, and the result pipeline reads an empty buffer. 2 workers on 2 nodes, 1 stop.
 - `MCLimit`: a Limit, as in `SELECT * FROM t LIMIT 2`: a scan of 3 files into the
   Limit's gather with `Enough` 2, then the result pipeline reading it whole. Once the
-  gather holds 2 tokens the scan's pending splits are skipped; a node may stop before
-  the skip or after it. 2 workers on 2 nodes, 1 stop. It has a known bug (below).
-- `MCLimitSafety`: `MCLimit`'s plan with every safety property but the one its known
-  bug breaks. TLC stops at the first violation, so this is where `EnoughRows` is
-  checked on every state, those after the bug too. The bug leaves the query stuck,
-  so its deadlock check is off.
-- `MCLimitLive`: `MCLimit`'s plan with no stop, and every property. The known bug
-  needs a stop, so here nothing is violated, and `Terminates` and the deadlock check
-  run on a Limit that skips splits.
+  gather holds 2 tokens the scan's pending splits never sent are skipped; a node may
+  stop before the skip or after it, and then a split recovery put back still runs.
+  2 workers on 2 nodes, 1 stop, every property.
 - `MCTwoPerNode`: `MCShuffleJoin` with one probe file and 2 workers on each of 2
   nodes, so that worker and node ids differ and one stop makes two `WorkerGone`.
 
@@ -1097,10 +1094,8 @@ splits and workers, so the instances come in two **tiers**, as the tests do:
 and step, which takes about four times as long as the safety properties. So
 `MCShuffleJoin` (two partitions in use) and `MCTwoPerNode` check the safety
 properties only, and `MCShuffleJoinLive` checks `Terminates` on a shuffle join with
-partition owners and `Move`, as `MCScan`, `MCScanErrors` and `MCBroadcast` do on
-their plans. On the Limit's plan, `MCLimitLive` checks `Terminates` with no stop;
-with a stop it is not checked until the known bug is fixed (`MCLimit` stops at the
-bug, and `MCLimitSafety` leaves `Terminates` out).
+partition owners and `Move`, as `MCScan`, `MCScanErrors`, `MCBroadcast` and
+`MCLimit` do on their plans.
 
 `MCTwoPerNode`'s workers are TLC **model values**, not numbers, so that TLC can use
 their **symmetry**: nothing in the protocol tells two workers apart but their node,
@@ -1163,11 +1158,13 @@ concerns, and `KNOWN` in `tools/tla.mjs` lists the property and the configuratio
 violation, and fails when the violation is gone (a fix removes the entry) or another
 property breaks.
 
-There is one so far, in `MCLimit`: a node stops after a scan's split was done, so
-`recover` puts the split back to pending to make its lost output again; then the
-Limit's gather holds enough and **skips** that split with the others pending. Its
-output is never made again, and the Limit's reader is blocked forever
-(`ReleasedNotNeeded` is violated, and the query is stuck).
+There is none now. The one TLC found, in `MCLimit`, is fixed: a node stopped after
+a scan's split was done, so `recover` put the split back to pending to make its lost
+output again; then the Limit's gather held enough and **skipped** that split with the
+others pending. Its output was never made again, and the Limit's reader was blocked
+forever (`ReleasedNotNeeded` was violated, and the query was stuck). Now the gather
+skips only the pending splits never sent, and the mutation `SkipSentBefore` brings
+the old rule back.
 
 **Mutations.** A property that holds may also be one that can never fail: it checks
 the wrong thing, or no configuration reaches the case it is for. So each property
@@ -1186,6 +1183,7 @@ the property it names, and no other; it names each one that does not. They are:
 | `OwnersStay` | a gone worker's partitions never move | `OneOwner` |
 | `DoneTooSoon` | a pipeline is done while a split of it is still queued | `ExactlyOnce` |
 | `EnoughTooSoon` | a `Limit`'s gather skips splits one token too soon | `EnoughRows` |
+| `SkipSentBefore` | a `Limit`'s gather skips a split recovery put back (the fixed bug) | `ReleasedNotNeeded` |
 | `WholeOtherPartition` | a split reading a build side whole gets every partition's outputs | `WholeInputsComplete` |
 
 A mutation is two files. `<Name>.tla` extends an instance (`EXTENDS MCScan`) and
@@ -1196,7 +1194,7 @@ definition for the broken one (`Dispatch <- QueueTooDeepDispatch`; TLC lets a
 configuration replace any definition this way), and a comment line
 `\* Expect: <property>`. To add one, copy a mutation, pick an instance where the
 broken rule is reached and where nothing else breaks first (TLC stops at the first
-violation; a known bug, as in `MCLimit`, would hide it), and run it. When another
+violation; a known bug would hide it), and run it. When another
 property breaks first because it is a shorter path to the same bug, leave that
 property out of the `.cfg`, or change the instance, and say why in a comment. A
 mutation's step is a copy: when a step of `KostkaProtocol.tla` changes, change the
@@ -1729,9 +1727,9 @@ time a worker's or an executor's units took.
 `npm run tla` is a separate check, with no part in `npm test`: TLC checks the model
 of the coordinator protocol (`tla/`) on every configuration of the local tier
 (`MCScan`, `MCScanErrors`, `MCShuffleJoin`, `MCShuffleJoinLive`, `MCBroadcast`,
-`MCLimit`, `MCLimitSafety`, `MCLimitLive` and `MCTwoPerNode`; `npm run tla -- --full`
-and CI check the full tier's too), and fails on any property violated except a known
-bug (see [The model](#the-model-tla)); then it checks that traces of real runs (the
+`MCLimit` and `MCTwoPerNode`; `npm run tla -- --full` and CI check the full tier's
+too), and fails on any property violated except a known bug (see
+[The model](#the-model-tla)); then it checks that traces of real runs (the
 recovery test's queries, with nodes stopped) are behaviours of the model, and that
 the bad traces in `tla/bad-traces/` are rejected. And `npm run tla -- --mutations`
 checks that each property catches the bug it is for.

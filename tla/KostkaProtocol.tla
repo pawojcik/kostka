@@ -24,9 +24,9 @@
 (* read buffers whole (build sides), and write to a buffer or the result;  *)
 (* partition owners, an idle worker taking over a partition, recovery from *)
 (* lineage through several pipelines, back to the scans; a Limit's gather  *)
-(* that skips its producer's pending splits once it holds Enough tokens;   *)
-(* and runtime filters, by their effect only: a scan with one may get      *)
-(* fewer file splits than it has files.                                    *)
+(* that skips its producer's pending splits never sent once it holds      *)
+(* Enough tokens; and runtime filters, by their effect only: a scan with  *)
+(* one may get fewer file splits than it has files.                        *)
 (***************************************************************************)
 EXTENDS Integers, Sequences, FiniteSets, TLC
 
@@ -599,13 +599,15 @@ SumTokens(f, S) ==
 
 \* Enough (Coordinator.enough): after a SplitDone of p, whose sink is a
 \* Limit's gather, the gather's available outputs (in outs) hold at least
-\* Enough tokens, so every pending split of p (in sp) is skipped. The queued
-\* ones still run.
+\* Enough tokens, so every pending split of p (in sp) that was never sent
+\* (attempt 0) is skipped. The queued ones still run, and so do the pending
+\* ones sent before: Recover may have put one back to make an output a
+\* reader still needs, and a skipped split is never run again.
 SkipForEnough(p, sp, outs) ==
     LET b == Pipes[p].sink
         held == SumTokens(outs, {k \in DOMAIN outs : outs[k].buffer = b /\ outs[k].status = "available"})
     IN IF b # NoBuffer /\ Bufs[b].enough # NoLimit /\ held >= Bufs[b].enough
-       THEN [j \in DOMAIN sp |-> IF sp[j].pipeline = p /\ sp[j].status = "pending"
+       THEN [j \in DOMAIN sp |-> IF sp[j].pipeline = p /\ sp[j].status = "pending" /\ sp[j].attempt = 0
                                  THEN [sp[j] EXCEPT !.status = "skipped"] ELSE sp[j]]
        ELSE sp
 

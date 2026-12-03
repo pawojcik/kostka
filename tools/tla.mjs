@@ -56,13 +56,7 @@ const MIN_JAVA = 17;
  * is the name TLC reports (an invariant, a temporal property, or "Deadlock"); `bug`
  * is one line, with the details in tla/KNOWN.md.
  */
-const KNOWN = [
-  {
-    config: "MCLimit",
-    property: "ReleasedNotNeeded",
-    bug: "a Limit's gather skips a split that runs again for a lost output, so the output is never made again and the reader is blocked forever",
-  },
-];
+const KNOWN = [];
 
 class Failure extends Error {}
 

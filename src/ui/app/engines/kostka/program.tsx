@@ -57,7 +57,7 @@ export const OP_HELP: Record<string, string> = {
   Scan: "Reads one data file per split: only the scan's columns, after file pruning.",
   Filter: "Keeps the rows whose condition is TRUE.",
   Project: "Computes the output columns.",
-  Limit: "Keeps the first n rows of each split; a Limit that is not alone in its pipeline writes a gather buffer, and once that holds n rows the coordinator skips the pending splits. A second pipeline then keeps n in all.",
+  Limit: "Keeps the first n rows of each split; a Limit that is not alone in its pipeline writes a gather buffer, and once that holds n rows the coordinator skips the pending splits never sent. A second pipeline then keeps n in all.",
   RuntimeFilter: "Drops probe rows whose join key is not among a later join's build keys, right after the scan.",
   HashProbe: "Looks each row up in the hash table built from the other side, on the first split that needs it. The table stays in the worker's cache (a broadcast one per worker, a shuffled one per partition) until the build buffer is released. Its output goes on in batches.",
   Broadcast: "Writes every row to one partition that every worker reads whole (the build side of a broadcast join).",

@@ -60,7 +60,7 @@ export const KOSTKA_STEPS: readonly StepKindInfo[] = [
   { kind: "process", by: "node", label: "split processed", bad: false, doc: "a worker ran a split: the pieces it wrote, hash tables it built or reused, result rows, and SplitDone" },
   { kind: "split_done", by: "scheduler", label: "split reported", bad: false, doc: "the coordinator handles a SplitDone: it records the split's outputs, filter keys and result rows, and refills the worker's queue" },
   { kind: "split_failed", by: "scheduler", label: "split failed", bad: true, doc: "the coordinator handles a SplitFailed: a piece the split read was on a worker that is gone, so it runs again once that output is made again" },
-  { kind: "enough", by: "scheduler", label: "enough rows", bad: false, doc: "a Limit's gather buffer holds enough rows: the coordinator skips the producer's pending splits" },
+  { kind: "enough", by: "scheduler", label: "enough rows", bad: false, doc: "a Limit's gather buffer holds enough rows: the coordinator skips the producer's pending splits that were never sent" },
   { kind: "worker_gone", by: "failure", label: "worker gone", bad: true, doc: "a worker is gone: its queued splits go back to pending, its outputs are lost, its partitions get new owners, and the splits that made lost outputs still needed run again" },
   { kind: "pipeline_done", by: "scheduler", label: "pipeline done", bad: false, doc: "every split is done: its output buffer is sealed, runtime filter keys merged, buffers nobody reads any more released, and pipelines waiting for it may start" },
   { kind: "done", by: "scheduler", label: "done", bad: false, doc: "the query is done" },

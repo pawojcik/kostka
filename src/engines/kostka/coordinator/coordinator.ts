@@ -489,15 +489,19 @@ export class Coordinator {
     else this.dispatch(now);
   }
 
-  /** A gather for a Limit holds enough rows: the producer's pending splits are skipped. */
+  /** A gather for a Limit holds enough rows: the producer's pending splits never sent
+   * (attempt 0) are skipped. A pending split sent before still runs: recovery
+   * may have put it back to make an output a reader still needs (the reader's split
+   * lists every output of the gather, that one too), and a skipped split is never
+   * run again, so skipping it would leave that reader blocked forever. */
   private enough(p: Pipeline, ps: PipelineState, now: number): void {
     const out = p.sink.writes()!;
     const b = this.state.buffers[out.index]!;
     const rows = [...b.outputs.values()].filter((o) => o.available).reduce((a, o) => a + o.now.rows, 0);
-    const pending = ps.splits.filter((s) => s.now.status === "pending");
-    if (rows < out.enough! || !pending.length) return;
-    for (const s of pending) s.set(this.seq, { status: "skipped", reason: `${out.name} already holds ${rows.toLocaleString("en")} rows, enough for the Limit` });
-    this.decide(now, "enough", `${out.name} holds ${plural(rows, "row")}, enough for the Limit of ${out.enough}: the coordinator skips P${p.index}'s ${plural(pending.length, "pending split")} (the queued ones still run)`, [], { pipeline: p.index, buffer: out.index });
+    const fresh = ps.splits.filter((s) => s.now.status === "pending" && s.now.attempt === 0);
+    if (rows < out.enough! || !fresh.length) return;
+    for (const s of fresh) s.set(this.seq, { status: "skipped", reason: `${out.name} already holds ${rows.toLocaleString("en")} rows, enough for the Limit` });
+    this.decide(now, "enough", `${out.name} holds ${plural(rows, "row")}, enough for the Limit of ${out.enough}: the coordinator skips P${p.index}'s ${plural(fresh.length, "pending split")} never sent (the queued ones, and the pending ones sent before, still run)`, [], { pipeline: p.index, buffer: out.index });
   }
 
   private splitFailed(e: Extract<WorkerEvent, { type: "SplitFailed" }>, now: number): void {

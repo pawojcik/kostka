@@ -21,39 +21,13 @@ Each entry says:
   model);
 - the code it concerns.
 
-A fix removes its entry here and in `tools/tla.mjs`.
+A fix removes its entry here and in `tools/tla.mjs`, and adds a mutation in
+`mutations/` that brings the bug back, so that a check shows it stays fixed.
 
-## A Limit skips a split that runs again, and its reader is blocked forever
+There is none now. The last one was fixed in `Coordinator.enough`: a Limit's gather
+that holds enough skipped every pending split of its producer, also one that
+`recover` had put back to make a lost output a reader still needed, so the reader
+was blocked forever. Now it skips only the pending splits never sent (attempt 0).
+The mutation `SkipSentBefore` brings the old rule back, and `MCLimit` catches it
+with `ReleasedNotNeeded`.
 
-- **Property:** `ReleasedNotNeeded`, in `MCLimit` (a scan of 3 files into a Limit's
-  gather with `Enough` 2, then the result pipeline reading it whole; 2 workers, 1
-  stop). The query then never ends, so `Terminates` would fail too, and TLC would
-  report a deadlock. `MCLimitSafety` checks the other safety properties on the same
-  plan, with the deadlock check off; it is removed when this is fixed. While the bug
-  stands, `MCLimit` stops at its first `ReleasedNotNeeded` violation, so any other
-  way to break `ReleasedNotNeeded` (or `Terminates`) after a stop is hidden behind
-  it: whoever fixes it should expect other violations to show up.
-- **What happens** (TLC's counterexample, 13 states):
-  1. P0 is ready with splits 1, 2 and 3 (files f1, f2, f3). Splits 1 and 2 go to
-     W0, split 3 to W1.
-  2. W0 runs split 1 and W1 runs split 3; the coordinator takes both `SplitDone`s.
-     The gather holds 2 tokens, but no split of P0 is pending, so nothing is skipped.
-  3. W0 runs split 2; its `SplitDone` is on its way.
-  4. W1's node stops. Split 3's output is lost, and P1 (not started) still needs it,
-     so `recover` puts split 3 back to pending, to run again.
-  5. The coordinator takes split 2's `SplitDone`. The gather's available outputs
-     hold 2 tokens (f1, f2), enough for the Limit, so `enough` skips P0's pending
-     splits: split 3, the one running again. P0 is done.
-
-  Split 3's output is lost and still needed, but its split is skipped, not done, so
-  nothing makes it again: `recover` runs again only done splits. P1 is then ready,
-  and its split reads every output of the gather, the lost one too; it is blocked
-  forever. In the simulation: the same steps with a node stopped between the
-  `SplitDone`s, and the run ends with "the query is stuck: nothing can happen"
-  (`sim.ts`).
-- **The code:** `Coordinator.enough` skips every pending split, also one that
-  `recover` put back to pending; `Coordinator.makeSplits` puts outputs that are not
-  available into a reader's splits; `Coordinator.recover` runs only done splits.
-  (`src/engines/kostka/coordinator/coordinator.ts`.) A fix could skip only splits
-  that never ran (attempt 0), or leave out of a reader's splits the outputs of
-  skipped splits.

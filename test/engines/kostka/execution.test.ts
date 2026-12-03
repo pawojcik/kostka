@@ -9,7 +9,7 @@ import type { Database } from "../../../src/api/database.ts";
 import type { QueryOptions } from "../../../src/api/query.ts";
 import type { ExecEvent, Execution } from "../../../src/execution/engine.ts";
 import { SimExecution } from "../../../src/engines/kostka/sim.ts";
-import { tables } from "../../helpers/db.ts";
+import { sqliteCopy, tables } from "../../helpers/db.ts";
 import { stepsToDone } from "../../helpers/steps.ts";
 import { pick } from "../../helpers/tier.ts";
 
@@ -398,6 +398,56 @@ describe("execution: fault tolerance", () => {
     const end = e.state() as any;
     assert.ok(end.pipelines.some((p: any) => p.completions > 1), "a done pipeline ran again");
     assert.ok(end.splits.some((s: any) => s.attempt > 1));
+  });
+
+  // tla/MCLimit's case, as the simulation can take it. The scan has 4 files: the
+  // first is large, so its split on W0 is slow, and the Limit's gather has enough
+  // with its rows alone. W1 runs its two small splits, and the coordinator takes
+  // both SplitDones; then node 1 stops while W0's SplitDone is on its way. Recovery
+  // puts W1's two splits back to pending, to make their lost outputs again (the
+  // Limit's reader has not started, so it still needs them); W0 has no room for
+  // them. When the coordinator takes W0's SplitDone, it gives W0 one of them and the
+  // gather has enough: the other one must still run, not be skipped, or the reader
+  // waits forever for its output. (With 3 files W0 has room at once, and the
+  // coordinator sends it the split before the gather has enough.)
+  test("a Limit runs a split recovery put back, even once its gather has enough", async () => {
+    const lim = await tables({ t: { columns: [["k", "int"], ["s", "string"]], rows: [] } }, 10_000);
+    // strings that do not compress, so that the first file takes long to read
+    let x = 1;
+    const noise = () => Array.from({ length: 8 }, () => (x = (x * 1103515245 + 12345) % 2147483648).toString(16).padStart(8, "0")).join("");
+    let k = 0;
+    for (const n of [10_000, 10, 10, 10]) await lim.append("t", Array.from({ length: n }, () => [k++, noise()]), false);
+    const sql = "select * from t limit 15";
+    const o = { cluster: { nodes: 2, cpu: "model" as const, io: "slow" } };
+    const e = kostka(lim.compile(sql, o).start());
+    const ofScan = (kind: string, node: number) => e.events.filter((x) => x.kind === kind && x.refs.pipeline === 0 && x.node === node);
+    // until the coordinator took W1's two SplitDones
+    while (ofScan("split_done", 1).length < 2) {
+      assert.ok(!e.done, "the scan's splits run before the query is done");
+      await e.step();
+    }
+    const scan = e.plan.pipelines[0]!.source.reading();
+    assert.ok(scan.kind === "files");
+    assert.deepEqual(scan.files.map((f) => f.rowCount), [10_000, 10, 10, 10]);
+    assert.equal(ofScan("process", 0).length, 1, "W0 ran its large split");
+    assert.equal(ofScan("split_done", 0).length, 0, "W0's SplitDone is on its way");
+    e.stopNode(1);
+    const got = await e.run();
+    const gone = e.events.findIndex((x) => x.kind === "worker_gone");
+    assert.match(e.events[gone]!.text, /lineage: 2 splits of P0 \(2, 3\) run again/);
+    // W0's SplitDone came after the stop, and the gather then held enough
+    const done = e.events.findIndex((x) => x.kind === "split_done" && x.node === 0);
+    assert.ok(done > gone);
+    assert.match(e.events[done]!.text, /\(15 rows\)/);
+    // both of W1's splits ran again, on W0, and none was skipped
+    const st = e.state() as any;
+    assert.deepEqual(st.splits.filter((s: any) => s.pipeline === 0).map((s: any) => [s.status, s.worker, s.attempt]), [["done", 0, 1], ["done", 0, 1], ["done", 0, 2], ["done", 0, 2]]);
+    // the Limit has no order, so any 15 rows of the table, each once, are SQLite's answer
+    const sqlite = await sqliteCopy(lim);
+    const all = new Set(sqlite.prepare("select * from t").all().map((r) => JSON.stringify(Object.values(r))));
+    assert.equal(got.length, sqlite.prepare(sql).all().length);
+    assert.equal(new Set(got.map((r) => JSON.stringify(r))).size, got.length, "no row twice");
+    assert.ok(got.every((r) => all.has(JSON.stringify(r))), "only rows of the table");
   });
 
   test("two workers stopped in turn; every worker stopped fails the query", async () => {
