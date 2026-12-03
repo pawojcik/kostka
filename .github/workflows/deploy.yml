@@ -116,7 +116,8 @@ jobs:
           java-version: 21
       - name: Model check
         timeout-minutes: 30
-        run: /usr/bin/time -f "peak memory: %M KB (the largest process, TLC's java), in %e s" npm run tla -- ${{ matrix.check }}
+        run: |
+          /usr/bin/time -f "peak memory: %M KB (the largest process, TLC's java), in %e s" npm run tla -- ${{ matrix.check }}
       - name: TLC's progress, when the check did not finish
         if: failure() || cancelled()
         run: tail -n 40 .cache/tla/*.out
