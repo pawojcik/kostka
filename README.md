@@ -1027,18 +1027,24 @@ in under 5 minutes on a Raspberry Pi.
   is where a partition moves, a split fails with lost, a done pipeline runs again,
   and a released output is needed again (the join runs again after its buffers were
   released, so the scans run again too).
+- `MCShuffleJoinLive`: the same shuffle join with two build files and one probe file,
+  all in partition 0. The join's split reads two outputs of the build side whole, so
+  a split sent only part of it breaks `WholeInputsComplete`. Small enough to check
+  `Terminates` too.
 - `MCBroadcast`: a broadcast join: every split of the probe scan reads the build
-  side's broadcast buffer whole, so the probe scan waits for the build scan. 2
-  workers on 2 nodes, 1 stop.
+  side's broadcast buffer whole, so the probe scan waits for the build scan. The
+  build side has two files, so the buffer read whole has two outputs. 2 workers on 2
+  nodes, 1 stop.
 - `MCTwoPerNode`: `MCShuffleJoin` with one probe file and 2 workers on each of 2
   nodes, so that worker and node ids differ and one stop makes two `WorkerGone`.
 
 `Terminates` is a **liveness** property: TLC checks it on the graph of every state
 and step, which takes about four times as long as the safety properties. So
-`MCShuffleJoin` and `MCTwoPerNode` check the safety properties only, and
-`Terminates` is checked on `MCScan`, `MCScanErrors` and `MCBroadcast`. A query stuck
-in the other two still shows as a **deadlock** (no step can happen), unless stopping
-a node would get it going again.
+`MCShuffleJoin` (two partitions in use) and `MCTwoPerNode` check the safety
+properties only, and `MCShuffleJoinLive` checks `Terminates` on a shuffle join with
+partition owners and `Move`, as `MCScan`, `MCScanErrors` and `MCBroadcast` do on
+their plans.
+
 `MCTwoPerNode`'s workers are TLC **model values**, not numbers, so that TLC can use
 their **symmetry**: nothing in the protocol tells two workers apart but their node,
 so a state and the same state with the workers swapped (keeping who shares a node)
@@ -1474,6 +1480,6 @@ time a worker's or an executor's units took.
 
 `npm run tla` is a separate check, with no part in `npm test`: TLC checks the model
 of the coordinator protocol (`tla/`) on every configuration (`MCScan`,
-`MCScanErrors`, `MCShuffleJoin`, `MCBroadcast` and `MCTwoPerNode`), and fails on any
-property violated except a known bug (see
-[The model](#the-model-tla)).
+`MCScanErrors`, `MCShuffleJoin`, `MCShuffleJoinLive`, `MCBroadcast` and
+`MCTwoPerNode`), and fails on any property violated except a known bug (see [The
+model](#the-model-tla)).

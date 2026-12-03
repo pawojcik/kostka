@@ -5,7 +5,8 @@
 (* (B0), and every split of the probe scan (P1) reads all of B0 whole, so *)
 (* P1 waits for P0. P1 writes its partial counts to a gather (B1), which  *)
 (* the result pipeline (P2, the final count) reads whole. 2 workers on 2  *)
-(* nodes, and one node may stop.                                          *)
+(* nodes, and one node may stop. b has two files, so B0 has two outputs: *)
+(* a probe split sent only one of them breaks WholeInputsComplete.        *)
 (***************************************************************************)
 EXTENDS KostkaProtocol
 
@@ -14,10 +15,10 @@ MCNodeOf == (0 :> 0) @@ (1 :> 1)
 
 MCPipes ==
     (0 :> [dependsOn |-> {},
-           source |-> [files |-> <<"b1">>, buffer |-> NoBuffer, whole |-> FALSE, always |-> {}],
+           source |-> [files |-> <<"b1", "b2">>, buffer |-> NoBuffer, whole |-> FALSE, always |-> {}],
            wholeInputs |-> {}, sink |-> 0, filtered |-> FALSE])
  @@ (1 :> [dependsOn |-> {0},
-           source |-> [files |-> <<"a1", "a2">>, buffer |-> NoBuffer, whole |-> FALSE, always |-> {}],
+           source |-> [files |-> <<"a1">>, buffer |-> NoBuffer, whole |-> FALSE, always |-> {}],
            wholeInputs |-> {[buffer |-> 0, per |-> "all"]}, sink |-> 1, filtered |-> FALSE])
  @@ (2 :> [dependsOn |-> {1},
            source |-> [files |-> <<>>, buffer |-> 1, whole |-> TRUE, always |-> {0}],
@@ -30,6 +31,6 @@ MCBufs ==
            consumers |-> {2}, enough |-> NoLimit])
 
 \* A broadcast and a gather have one partition: every token goes to it.
-MCPart == [t \in {"b1", "a1", "a2"} |-> 0]
+MCPart == [t \in {"b1", "b2", "a1"} |-> 0]
 
 =============================================================================

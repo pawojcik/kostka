@@ -128,10 +128,11 @@ function violation(out, code, cfg) {
   return undefined;
 }
 
-const MS_PER_MIN = 60_000;
+const S_PER_MIN = 60;
 function duration(ms) {
+  // minutes from the rounded seconds too, so that 59.6 s reads "1 min 0 s", not "0 min 0 s"
   const s = Math.round(ms / 1000);
-  return s < 60 ? `${s} s` : `${Math.floor(ms / MS_PER_MIN)} min ${s % 60} s`;
+  return s < S_PER_MIN ? `${s} s` : `${Math.floor(s / S_PER_MIN)} min ${s % S_PER_MIN} s`;
 }
 
 /** Runs TLC on one configuration; returns true when it passed. */
