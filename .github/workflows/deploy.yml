@@ -57,6 +57,10 @@ jobs:
           java-version: 21
       - name: Model checks
         run: npm run tla
+      # Each property catches the bug it is for: every copy of the model in
+      # tla/mutations/, with one rule broken, must break the property it names.
+      - name: Mutations
+        run: npm run tla -- --mutations
 
   build:
     # Only after the tests and the model checks pass, and only for main: a pull

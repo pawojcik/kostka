@@ -93,7 +93,8 @@ tools/tla.mjs   npm run tla: model-checks tla/ with TLC (a pinned tla2tools.jar)
 tools/test.mjs  npm test: the local test tier, in 4 groups side by side
 tools/affected-tests.ts  npm run test:changed: only the test files a change reaches
 tla/            the TLA+ model of kostka's coordinator protocol (KostkaProtocol.tla),
-                its small instances (MC*.tla, MC*.cfg) and its known bugs (KNOWN.md)
+                its small instances (MC*.tla, MC*.cfg), its known bugs (KNOWN.md),
+                and mutations/: copies with one rule broken, that TLC must catch
 docs/           GitHub Pages: the built workbench (not committed), plus the taxi data,
                 engine-comparison.html and spark-job-lab.html
 .github/        the workflow that tests, builds and deploys to GitHub Pages
@@ -1106,6 +1107,45 @@ Limit's gather holds enough and **skips** that split with the others pending. It
 output is never made again, and the Limit's reader is blocked forever
 (`ReleasedNotNeeded` is violated, and the query is stuck).
 
+**Mutations.** A property that holds may also be one that can never fail: it checks
+the wrong thing, or no configuration reaches the case it is for. So each property
+has a **mutation** in `tla/mutations/`: a copy of the model with one rule broken,
+which TLC must catch with that property. `npm run tla -- --mutations` runs them all
+(`npm run tla -- --mutations OldAttempt` runs one) and passes only when each breaks
+the property it names, and no other; it names each one that does not. They are:
+
+| Mutation | The rule broken | Caught by |
+|---|---|---|
+| `OldAttempt` | the coordinator takes a `SplitDone` from an old attempt | `NoDuplicateResult` |
+| `DispatchBlocked` | a blocked split is dispatched | `ReadsAvailable` |
+| `ReleaseEarly` | a buffer is released while a reader still needs it | `ReleasedNotNeeded` |
+| `NoRecover` | `Recover` is skipped when a worker is gone | `Terminates` |
+| `QueueTooDeep` | a worker gets `QueueDepth + 1` splits of a pipeline | `QueuesBounded` |
+| `OwnersStay` | a gone worker's partitions never move | `OneOwner` |
+| `DoneTooSoon` | a pipeline is done while a split of it is still queued | `ExactlyOnce` |
+| `EnoughTooSoon` | a `Limit`'s gather skips splits one token too soon | `EnoughRows` |
+| `WholeOtherPartition` | a split reading a build side whole gets every partition's outputs | `WholeInputsComplete` |
+
+A mutation is two files. `<Name>.tla` extends an instance (`EXTENDS MCScan`) and
+defines the broken step under a new name, a copy of the model's with the changed line
+marked `\* was: ...`; its header says what is broken and what must catch it.
+`<Name>.cfg` is the instance's configuration plus one line that swaps the model's
+definition for the broken one (`Dispatch <- QueueTooDeepDispatch`; TLC lets a
+configuration replace any definition this way), and a comment line
+`\* Expect: <property>`. To add one, copy a mutation, pick an instance where the
+broken rule is reached and where nothing else breaks first (TLC stops at the first
+violation; a known bug, as in `MCLimit`, would hide it), and run it. When another
+property breaks first because it is a shorter path to the same bug, leave that
+property out of the `.cfg`, or change the instance, and say why in a comment.
+
+`OldAttempt` changes two steps: in the model, as in `sim.ts`, a stopped node's
+events are lost with it, and no other step sends a split again while its
+`SplitDone` is on its way, so no old attempt's event ever reaches the coordinator.
+The mutation keeps those events in flight, as a real network may, and drops the
+coordinator's check. With only the first change, every safety property holds.
+`npm run tla -- --mutations` takes about 7 minutes on a Raspberry Pi 4 (most of it
+`OldAttempt`), and CI runs it in the `tla` job.
+
 **Changing the protocol** (`engines/kostka/protocol.ts`, the coordinator or the
 workers) changes the model in the same change, and `npm run tla` passes.
 
@@ -1519,4 +1559,5 @@ time a worker's or an executor's units took.
 of the coordinator protocol (`tla/`) on every configuration (`MCScan`,
 `MCScanErrors`, `MCShuffleJoin`, `MCShuffleJoinLive`, `MCBroadcast`, `MCLimit`,
 `MCLimitSafety`, `MCLimitLive` and `MCTwoPerNode`), and fails on any property
-violated except a known bug (see [The model](#the-model-tla)).
+violated except a known bug (see [The model](#the-model-tla)). And
+`npm run tla -- --mutations` checks that each property catches the bug it is for.

@@ -14,12 +14,18 @@
 // that violation, and fails when the violation is gone (a fix must remove the entry)
 // or when another property breaks. TLC stops at the first violation, so a
 // configuration has at most one known bug.
+//
+// Mutations (`npm run tla -- --mutations`, or `-- --mutations <name>...`): each
+// tla/mutations/<name>.cfg checks a copy of the model with one rule broken, and names
+// on a line `\* Expect: <property>` the property TLC must report. It passes only when
+// TLC reports that one; every mutation runs, and the ones that did not are named at
+// the end. They show that each property can fail, and fails for the bug it is for.
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const tlaDir = join(root, "tla");
@@ -141,10 +147,14 @@ function duration(ms) {
   return s < S_PER_MIN ? `${s} s` : `${Math.floor(s / S_PER_MIN)} min ${s % S_PER_MIN} s`;
 }
 
-/** Runs TLC on one configuration; returns true when it passed. */
-function check(name) {
-  const cfgPath = join(tlaDir, `${name}.cfg`);
-  const cfg = readFileSync(cfgPath, "utf8");
+/** Runs TLC on `<rel>.cfg` with `<rel>.tla`, a path under tla/ (`MCScan`, or
+ * `mutations/OldAttempt`), from tla/, so that a module in a folder there finds the
+ * modules it extends. Returns the configuration's text, TLC's output and exit code,
+ * the property TLC reports as violated (see `violation`), and the first words of a
+ * report: the name, the states and the time. */
+function runTLC(rel) {
+  const name = basename(rel);
+  const cfg = readFileSync(join(tlaDir, `${rel}.cfg`), "utf8");
   // TLC writes into a file as it goes, so that a long run can be followed with
   // `tail -f .cache/tla/<name>.out`
   const outPath = join(cacheDir, `${name}.out`);
@@ -154,22 +164,27 @@ function check(name) {
     // English number formats whatever the machine's locale, for the counts read below
     "-Duser.language=en", "-Duser.country=US",
     "-XX:+UseParallelGC", "-cp", jarPath, "tlc2.TLC",
-    "-config", `${name}.cfg`, "-workers", "auto", "-cleanup",
+    "-config", `${rel}.cfg`, "-workers", "auto", "-cleanup",
     "-metadir", join(cacheDir, "states", name),
-    `${name}.tla`,
+    `${rel}.tla`,
   ], { cwd: tlaDir, stdio: ["ignore", fd, fd] });
   const ms = performance.now() - start;
   closeSync(fd);
-  if (r.error) fail(`could not run TLC on ${name}: ${r.error.message}`);
+  if (r.error) fail(`could not run TLC on ${rel}: ${r.error.message}`);
   const out = readFileSync(outPath, "utf8");
   // the last count is the total (the ones before are progress reports)
   const counts = [...out.matchAll(/([\d,]+) distinct states found/g)];
   const states = counts.length ? Number(counts[counts.length - 1][1].replaceAll(",", "")).toLocaleString("en") : "?";
-  const found = violation(out, r.status, cfg);
-  const known = KNOWN.find((k) => k.config === name);
   const head = `${name}: ${states} distinct states, ${duration(ms)}`;
+  return { cfg, out, exit: r.status, found: violation(out, r.status, cfg), head };
+}
+
+/** Runs TLC on one configuration; returns true when it passed. */
+function check(name) {
+  const { cfg, out, exit, found, head } = runTLC(name);
+  const known = KNOWN.find((k) => k.config === name);
   if (found === undefined) {
-    console.log(`${head}: TLC failed (exit ${r.status})\n\n${out}`);
+    console.log(`${head}: TLC failed (exit ${exit})\n\n${out}`);
     return false;
   }
   if (found === null && !known) {
@@ -188,26 +203,75 @@ function check(name) {
   return false;
 }
 
+// --- mutations ------------------------------------------------------------------
+
+/** The property mutation `name` must break: its configuration names it on a comment
+ * line `\* Expect: <property>`, as TLC reports it (see `violation`). */
+function expected(name, cfg) {
+  const m = /^\\\* Expect: (\w+)\s*$/m.exec(cfg);
+  if (!m) fail(`tla/mutations/${name}.cfg does not say which property the mutation must break. Add a line "\\* Expect: <property>", with the name TLC reports (an invariant, a temporal property, or Deadlock).`);
+  return m[1];
+}
+
+/** Runs TLC on one mutation: a copy of the model with one rule broken. It passes
+ * only when TLC reports the property the mutation names, and no other; returns
+ * true when it did. */
+function checkMutation(name) {
+  const { cfg, out, exit, found, head } = runTLC(`mutations/${name}`);
+  const want = expected(name, cfg);
+  if (found === want) {
+    console.log(`${head}: ${want} is violated, as expected`);
+    return true;
+  }
+  if (found === undefined) {
+    console.log(`${head}: TLC failed (exit ${exit}), and ${want} should be violated\n\n${out}`);
+  } else if (found === null) {
+    console.log(`${head}: every property holds, and ${want} should be violated: the broken rule is not caught. Check that the configuration still reaches it, and that ${want} still checks what it is for.`);
+  } else {
+    console.log(`${head}: ${found} is violated, and ${want} should be. TLC's output, with the counterexample, is below and in .cache/tla/${name}.out.\n\n${out}`);
+  }
+  return false;
+}
+
 // --- main -----------------------------------------------------------------------
+
+const USAGE = "Usage: npm run tla [-- <configuration>...], or npm run tla -- --mutations [<mutation>...]";
+
+/** The names of the `<name>.cfg` files in a folder that match `pattern`, sorted. */
+const configs = (dir, pattern) => readdirSync(dir).filter((f) => pattern.test(f)).map((f) => f.slice(0, -4)).sort();
 
 async function main() {
   const args = process.argv.slice(2);
-  const all = readdirSync(tlaDir).filter((f) => /^MC\w*\.cfg$/.test(f)).map((f) => f.slice(0, -4)).sort();
-  for (const a of args) {
-    if (a.startsWith("-")) fail(`unknown option ${a}. Usage: npm run tla [-- <configuration>...], with configurations among ${all.join(", ")}.`);
-    if (!all.includes(a)) fail(`there is no configuration ${a} (tla/${a}.cfg). The configurations are ${all.join(", ")}.`);
+  const mutations = args[0] === "--mutations";
+  const names = mutations ? args.slice(1) : args;
+  const all = mutations ? configs(join(tlaDir, "mutations"), /^\w+\.cfg$/) : configs(tlaDir, /^MC\w*\.cfg$/);
+  const what = mutations ? "mutation" : "configuration";
+  for (const a of names) {
+    if (a.startsWith("-")) fail(`unknown option ${a}. ${USAGE}.`);
+    if (!all.includes(a)) fail(`there is no ${what} ${a} (tla/${mutations ? "mutations/" : ""}${a}.cfg). The ${what}s are ${all.join(", ")}.`);
   }
   for (const k of KNOWN) {
-    if (!all.includes(k.config)) fail(`the known bug "${k.bug}" in tools/tla.mjs is for ${k.config}, and there is no tla/${k.config}.cfg. Fix or remove the entry.`);
+    if (!configs(tlaDir, /^MC\w*\.cfg$/).includes(k.config)) fail(`the known bug "${k.bug}" in tools/tla.mjs is for ${k.config}, and there is no tla/${k.config}.cfg. Fix or remove the entry.`);
   }
   checkJava();
   await ensureJar();
-  const names = args.length ? args : all;
-  for (const name of names) {
-    if (!check(name)) {
-      process.exitCode = 1;
-      return;
+  const todo = names.length ? names : all;
+  if (!mutations) {
+    for (const name of todo) {
+      if (!check(name)) {
+        process.exitCode = 1;
+        return;
+      }
     }
+    return;
+  }
+  // every mutation runs, so that one run names all the ones that are not caught
+  const missed = todo.filter((name) => !checkMutation(name));
+  if (missed.length) {
+    console.log(`\nnpm run tla -- --mutations: ${missed.length} of ${todo.length} mutations did not break the property they name: ${missed.join(", ")}`);
+    process.exitCode = 1;
+  } else {
+    console.log(`\nevery mutation (${todo.length}) broke the property it names`);
   }
 }
 
