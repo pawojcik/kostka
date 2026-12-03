@@ -50,9 +50,10 @@ Every change is planned and run as work in `work/<name>/`:
   small change is a **single task**.
 - `plan-tasks`: split a project's spec into `tasks/NN-<slug>.md`, each with one goal
   and falsifiable acceptance criteria, depending on each other as a DAG.
-- A plan states a number (a count, a time target) or a remedy only after checking
-  how the code derives it, or measuring where the time goes: when a spec sets a
-  target, its first task measures before the plan names the fixes.
+- A plan states a number (a count, a time target, the step at which a run shows an
+  event, the size of a model's instance) or a remedy only after checking how the code
+  derives it, or running and measuring it: when a spec sets a target, its first task
+  measures before the plan names the fixes.
 - `run-project`: the orchestrator. It runs implementors (`implement-task`) in their
   own worktrees and fresh reviewers (`review-task`) until each task is approved, with
   no human approval, and keeps notes in the task files, `stats.md` and
@@ -121,7 +122,9 @@ read the ones that concern it.
   expect the same result). Compare times with the cost model (`cpu: "model"`).
 - A test must fail when what it checks breaks: remove the rule or the call it is for
   and see it fail, use setups where two kinds of id differ (2 runners per node), and
-  assert that a loop over cases reaches every case it is meant for.
+  assert that a loop over cases reaches every case it is meant for. The same goes for
+  a model's property, its instances and a trace that must be rejected: break the rule
+  in a scratch copy and see the check fail for that reason, not another.
 - A change to the protocol (`engines/kostka/protocol.ts`, the coordinator or the
   workers) changes the model in `tla/` in the same change, and `npm run tla` passes.
 

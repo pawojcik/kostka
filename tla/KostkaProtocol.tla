@@ -506,9 +506,9 @@ Outs(b, i, a, tokens) ==
 \* as a stream or whole, is on a worker that is gone, it sends SplitFailed
 \* (lost); it may keep the hash tables of the build sides it could read.
 \* Otherwise it sends SplitDone with its outputs' tokens, by partition, and
-\* keeps them as pieces, and the build sides it read whole as hash tables. Only the tokens it reads as a stream go on: a build side
-\* read whole is not passed on (WholeInputsComplete checks that the split
-\* was given all of it).
+\* keeps them as pieces, and the build sides it read whole as hash tables.
+\* Only the tokens it reads as a stream go on: a build side read whole is not
+\* passed on (WholeInputsComplete checks that the split was given all of it).
 Run(w, p) ==
     /\ Idle
     /\ workerUp[w]

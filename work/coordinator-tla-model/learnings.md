@@ -163,3 +163,22 @@
 - **Do:** when a path seems unreachable, put a throwing probe in it and run the full
   tier of the tests that reach the module; if it never fires, make it an assertion.
 
+
+### A bad fixture was rejected for another reason than the rule it is for
+
+- **Kind:** review
+- **Seen:** 2026-12-03 (06) ×2
+- **Evidence:** review 1 of 06: `dispatch-lost` was rejected at the right record, but
+  with the blocked rule removed it still was; the implementor's next version was
+  rejected for a full queue.
+- **Do:** a fixture that must be rejected is checked by removing the rule it is for
+  in a scratch copy and seeing it accepted; a mutation that must be caught, likewise.
+
+### TLC re-evaluates a definition that replaces a constant, and TLCEval can slow it
+
+- **Kind:** gotcha
+- **Seen:** 2026-12-03 (06)
+- **Evidence:** the report of 06, round 1: a trace constant computed on every read;
+  `TLCEval` in `Recover`'s recursion made `MCShuffleJoinLive` take 10+ minutes.
+- **Do:** bind a large constant once (`TheTraces == Traces`); don't wrap recursive
+  arguments in `TLCEval`; to see where TLC stalls, `kill -3` the java process.

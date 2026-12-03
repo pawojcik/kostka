@@ -89,6 +89,8 @@ export const badTrace: BadTrace = {
           const before = (p: TracePiece): TracePiece => ({ ...p, worker: holder.get(`${p.split}:${p.partition}`) ?? p.worker });
           const sent: TraceAssigned = { ...a, pieces: a.pieces.map(before), inputs: a.inputs.map((i) => ({ ...i, pieces: i.pieces.map(before) })) };
           const from = records[send]!;
+          // `sends(from)` found this split's assignment in an AddSplits of `from`, so
+          // the find below always succeeds
           const message = from.messages.find((m) => m.dir === "command" && m.message.type === "AddSplits" && m.message.splits.some((x) => x.split === a.split))!;
           if (message.message.type !== "AddSplits") continue;
           const inserted: TraceRecord = {

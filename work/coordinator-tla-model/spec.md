@@ -1,6 +1,6 @@
 # A TLA+ model of kostka's coordinator protocol
 
-- **Status:** In progress
+- **Status:** Done (2026-12-03)
 - **Affects:** `tla/` (new), `tools/tla.mjs` (new), `src/engines/kostka/trace.ts` (new),
   `src/engines/kostka/sim.ts`, `test/engines/kostka/trace.test.ts` (new), `package.json`,
   `.gitignore`, `.github/workflows/deploy.yml`, `README.md`, `AGENTS.md`
@@ -407,3 +407,13 @@ None.
   safety property but `ReleasedNotNeeded`, no deadlock check) and `MCLimitLive` (no
   stop, every property with `Terminates`). `Terminates` with a stop is not checked on a
   plan with a `Limit` until the bug is fixed.
+- **04-mutations:** the mutations override one step of the model each from their
+  configuration (`Step <- MutStep`), with no copy of the model; `OldAttempt` also lets
+  a stopped node's events arrive, since the simulation loses them.
+- **05-trace-export:** the criterion's run stops node 1 after 40 calls of `step()`,
+  not 10: a stop after 10 gives no `SplitFailed`.
+- **06-trace-validation:** traces showed two behaviours of the code the model lacked,
+  both correct: the coordinator acts between one node's `WorkerGone` events
+  (`MidStop`), and a worker keeps the hash tables of build sides it read (`cache`).
+  A trace is rejected at the step after the last one TLC took (it prints each), not
+  by `ENABLED`. The bad traces use a stop after 36 steps, not 30.
