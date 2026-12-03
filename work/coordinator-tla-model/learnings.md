@@ -99,3 +99,22 @@
 - **Evidence:** the report of 02, round 1: `count(*)` made the module unparsable.
 - **Do:** don't write `(*` in TLA+ comments (write `count(star)` or rephrase).
 
+### A known bug hides every later violation of its configuration
+
+- **Kind:** planning
+- **Seen:** 2026-12-03 (03) ×2
+- **Evidence:** the report of 03, round 1 and review 1: TLC stops at the first
+  violation, so `MCLimit` explored 2,400 states, and `Terminates` was never checked on
+  a plan with a `Limit` until `MCLimitLive` was added.
+- **Do:** when a configuration has a known bug, add instances that cannot reach it (no
+  stop) or leave out the property it breaks, so every other property, `Terminates`
+  included, is still checked on that plan; say in `KNOWN.md` what the bug hides.
+
+### A guard that can't fire is found by a mutation, not by reading
+
+- **Kind:** review
+- **Seen:** 2026-12-03 (03)
+- **Evidence:** review 1 of 03: removing a completion step left `MCLimitSafety` passing.
+- **Do:** for each new property, break the step it guards in a scratch copy and check
+  that some configuration reports it.
+

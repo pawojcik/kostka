@@ -401,3 +401,9 @@ None.
   one output.
 - **02-buffers-owners-lineage:** `Ready` happens in the same step as the event that
   finished what a pipeline depends on, as the code does (`complete` calls `schedule`).
+- **03-limit-and-filters:** TLC found a bug in the code on `MCLimit` (`Coordinator.enough`
+  skips a split that `recover` put back to pending; recorded in `tla/KNOWN.md`). Since
+  TLC stops at the first violation, two instances were added: `MCLimitSafety` (every
+  safety property but `ReleasedNotNeeded`, no deadlock check) and `MCLimitLive` (no
+  stop, every property with `Terminates`). `Terminates` with a stop is not checked on a
+  plan with a `Limit` until the bug is fixed.
