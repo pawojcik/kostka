@@ -15,8 +15,7 @@
 // - one record per step of the history, in order: the step's commands and events as
 //   values (AddSplits, ReleaseBuffer, SplitDone, SplitFailed, WorkerGone), with no
 //   rows, metrics, filter keys or piece sizes; the events lost with a stopped node;
-//   the events the coordinator took after the step and ignored; the node that
-//   stopped just before the step; the splits made at the step, with what each reads;
+//   the node that stopped just before the step; the splits made at the step, with what each reads;
 //   and the partition owners right after it.
 //
 // The coordinator and the workers know nothing of it: it reads the simulation's
@@ -179,8 +178,6 @@ export interface TraceRecord {
   readonly stopped: number | null;
   /** Its messages, one to one with the step's log. */
   readonly messages: readonly TraceStepMessage[];
-  /** The events the coordinator took after this step and ignored. */
-  readonly ignored: readonly TraceMessage[];
   /** The splits made at this step (a pipeline became ready). */
   readonly made: readonly TraceSplit[];
   /** The partition owners right after this step, by partitioning and partition. */
@@ -289,11 +286,16 @@ export function exportTrace(e: SimExecution): Trace {
       return { token: fileToken(x.id), pipeline: p.pipeline, split: x.id, path: x.file.path };
     });
   });
-  const stopped = new Map(e.stops.map((s) => [s.before, s.node]));
+  const stopped = new Map<number, number>();
+  for (const s of e.stops) {
+    const other = stopped.get(s.before);
+    if (other !== undefined) throw internal(`nodes ${other} and ${s.node} both stopped before step ${s.before}: a stop makes a step`);
+    stopped.set(s.before, s.node);
+  }
   const records = e.events.map((step, seq): TraceRecord => {
     if (step.seq !== seq) throw internal(`step ${seq} of the history says it is step ${step.seq}`);
     const sent = e.messagesAt(seq);
-    const messages = sent.flatMap((m: SentMessage) => (m.dir === "ignored" ? [] : [{ dir: m.dir, message: traceMessage(m.message) }]));
+    const messages = sent.map((m: SentMessage) => ({ dir: m.dir, message: traceMessage(m.message) }));
     if (messages.length !== step.messages.length) throw internal(`step ${seq} logs ${step.messages.length} messages, but has ${messages.length} values`);
     messages.forEach((m, i) => {
       const logged = step.messages[i]!; // the lengths are the same
@@ -303,7 +305,6 @@ export function exportTrace(e: SimExecution): Trace {
     return {
       seq, kind: step.kind, text: step.text, node: step.node, worker: ran ? ran.message.worker : null,
       stopped: stopped.get(seq) ?? null, messages,
-      ignored: sent.filter((m) => m.dir === "ignored").map((m) => traceMessage(m.message)),
       made: madeAt(e, seq), owners: ownersAt(e, seq),
     };
   });

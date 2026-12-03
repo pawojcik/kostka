@@ -29,9 +29,10 @@
 // machines only, and `workers` are kostka's workers, each with the node it is on.
 //
 // Beside each step's text, it keeps the step's commands and events as the values they
-// were (the same objects, by reference), lost events included, and the events the
-// coordinator took and ignored; and which node stopped before which step. trace.ts
-// reads them to export the run in the model's terms (tla/).
+// were (the same objects, by reference), lost events included; and which node stopped
+// before which step. trace.ts reads them to export the run in the model's terms
+// (tla/). Every event the coordinator takes makes a step (asserted): none is dropped
+// from the history, so none is missing from a trace.
 
 import { ExecutionError, internal } from "../../core/errors.ts";
 import { toJson } from "../../core/json.ts";
@@ -73,10 +74,7 @@ export interface UnitRecord {
 
 /** A message of a step as the value it was: what trace.ts reads. */
 export interface SentMessage {
-  /** "ignored": an event the coordinator took after the step and changed nothing
-   * for (it came from a gone worker or an old attempt, or the query was over); no
-   * step of the history shows it. */
-  readonly dir: LoggedMessage["dir"] | "ignored";
+  readonly dir: LoggedMessage["dir"];
   readonly message: Message;
 }
 
@@ -181,7 +179,7 @@ export class SimExecution implements Execution {
       deliver: (event, at) => {
         this.handling = { event, at, extra: [] };
         this.coordinator.on(event, at);
-        this.ignored();
+        this.handled();
       },
       runnable: () => this.workers.flatMap((w) => {
         const work = w.next();
@@ -244,8 +242,7 @@ export class SimExecution implements Execution {
   }
 
   /** Step `seq`'s commands and events as the values they were, in the order of its
-   * messages (lost events included), then the events the coordinator took after it
-   * and ignored. */
+   * messages (lost events included). */
   messagesAt(seq: number): readonly SentMessage[] {
     const s = this.sent[seq];
     if (!s) throw internal(`there is no step ${seq}`);
@@ -257,18 +254,14 @@ export class SimExecution implements Execution {
     return this.nodeStops;
   }
 
-  /** After the coordinator took an event: if it decided nothing (the event changed
-   * nothing), the event belongs to the last step's values, as ignored. */
-  private ignored(): void {
+  /** After the coordinator took an event: it must have made a step of it (its first
+   * decision logs the event and clears `handling`). An event that changed nothing
+   * (an old attempt's, a gone worker's) would be missing from the history and from
+   * a trace; today's code never delivers one. */
+  private handled(): void {
     const h = this.handling;
     this.handling = null;
-    if (!h) return;
-    // the events lost with a node go with the first WorkerGone, which the coordinator
-    // always handles: stopNode refuses a query that is over
-    if (h.extra.length) throw internal(`the coordinator ignored ${describeMessage(h.event)}, which carries ${h.extra.length} lost events`);
-    const last = this.sent[this.sent.length - 1];
-    if (!last) throw internal("the coordinator took an event before the query started");
-    last.push({ dir: "ignored", message: h.event });
+    if (h) throw internal(`the coordinator took ${describeMessage(h.event)} and made no step of it: the history and the trace would miss it`);
   }
 
   /** Takes what a worker sent: noted in the step, queued for the coordinator. */
@@ -361,7 +354,7 @@ export class SimExecution implements Execution {
       const event: CoordinatorEvent = { type: "WorkerGone", worker: w.id };
       this.handling = { event, at, extra: w === gone[0] ? extra : [] };
       this.coordinator.on(event, at);
-      this.ignored();
+      this.handled();
     }
   }
 

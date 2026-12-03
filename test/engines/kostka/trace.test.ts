@@ -103,7 +103,6 @@ describe("exportTrace", () => {
     assert.deepEqual(gone[0], [stoppedAt, 1]);
     assert.ok(gone[1]![0]! > stoppedAt && gone[1]![1] === 3, String(gone[1]));
     assert.equal(trace.records[stoppedAt]!.kind, "worker_gone");
-    assert.deepEqual(trace.records.flatMap((r) => r.ignored), [], "the coordinator ignored no event in this run");
   });
 
   test("messages are values with no rows, metrics, filter keys or piece sizes", () => {

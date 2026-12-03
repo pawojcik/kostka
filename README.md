@@ -1147,9 +1147,10 @@ passes `--mutations`.
 events are lost with it, and no other step sends a split again while its
 `SplitDone` is on its way, so no old attempt's event ever reaches the coordinator.
 The mutation keeps those events in flight, as a real network may, and drops the
-coordinator's check. With only the first change, every safety property holds.
-`npm run tla -- --mutations` takes about 7 minutes on a Raspberry Pi 4 (most of it
-`OldAttempt`), and CI runs it in the `tla` job.
+coordinator's two checks (the worker is up, and the event is from the current
+attempt), since either one alone drops a late event. With only the first change,
+every safety property holds. `npm run tla -- --mutations` takes about 7 minutes on a
+Raspberry Pi 4 (most of it `OldAttempt`), and CI runs it in the `tla` job.
 
 **The trace of a run** (`engines/kostka/trace.ts`). The model checks the design; a
 **trace** ties it to the code. `exportTrace(execution)` returns a run of kostka's
@@ -1163,8 +1164,8 @@ values (`AddSplits`, `ReleaseBuffer`, `SplitDone`, `SplitFailed`, `WorkerGone`,
 without rows, metrics, filter keys or piece sizes), the events lost with a stopped
 node, the node that stopped just before the step, the splits made at the step with
 what each reads, and the partition owners right after it. `sim.ts` keeps each step's
-messages as values for it, beside their text, and the events the coordinator took
-and ignored (an old attempt's, a gone worker's; no step shows them). The coordinator
+messages as values for it, beside their text, and asserts that every event the
+coordinator takes makes a step, so no event is missing from a trace. The coordinator
 and the workers know nothing of traces.
 
 **Changing the protocol** (`engines/kostka/protocol.ts`, the coordinator or the
