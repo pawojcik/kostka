@@ -71,14 +71,23 @@ branch**), where CI runs the type check, the full tier (`npm run test:full`) and
 ### 3. Review
 
 When an implementor reports `done`, set `status: in-review` and start a **fresh**
-agent (no fork, no worktree, in the background) for every review round:
+agent (no fork, no worktree, in the background) for every review round, at once,
+even when the report says CI is still `running` (the reviewer checks it at the end):
 
 > Use the `review-task` skill. Task file: `<main>/work/<name>/tasks/<id>.md`.
 > Worktree: `<worktree from the report>`.
 
+If the report names a `log:` file (the implementor couldn't write to the main
+checkout), paste it into the task's Log before starting the reviewer.
+
 On **changes needed**, set `status: changes-needed` and send the implementor (by its
 id) a message: "Round <n> review is in the task's Log; answer it as `implement-task`
 step 9 says." When it reports again, review again with a new reviewer.
+
+On **approved with fixes**, send the implementor: "Round <n> review is approved with
+fixes: fix its should-fix findings as `implement-task` step 9 says, and report." When
+it reports, check that its Log answers every finding and go to Merge with no new
+review.
 
 After 5 review rounds without approval, set `status: blocked`, write in the Log why
 (the findings that keep coming back), and go on with the tasks that don't depend on
@@ -138,17 +147,35 @@ Keep `work/<name>/stats.md` up to date when a task is approved, blocked or dropp
 ```markdown
 # Stats
 
-| task | origin | status | rounds | implement tokens | review tokens | agent minutes | wall minutes |
-|---|---|---|---|---|---|---|---|
-| 01-stage-model | planned | approved | 2 | 180k | 95k | 41 | 58 |
-| **total** | 1 ad hoc | 4 approved, 1 dropped | 9 | … | … | … | … |
+| task | origin | status | rounds | implement tokens | review tokens | implement min | review min | waiting min | wall minutes | extra rounds for |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 01-stage-model | planned | approved | 2 | 180k | 95k | 30 | 11 | 17 | 58 | test (a criterion with no failing check) |
+| **total** | 1 ad hoc | 4 approved, 1 dropped | 9 | … | … | … | … | … | … | |
 
 - **Project:** started YYYY-MM-DD HH:MM, finished YYYY-MM-DD HH:MM.
 - **Criteria changed:** 2 tasks. **Blocked:** 0.
+- **Where the time went:** the largest share of wall time, and what was changed to
+  cut it.
 ```
 
-Wall minutes run from the task's implementor start to its merge. Your own tokens
-can't be measured per task: give only the project's start and end.
+Wall minutes run from the task's implementor start to its merge. **Waiting** is wall
+time with no agent running: CI to finish before a merge, and your own turns between
+agents. **Extra rounds for** names the kinds of finding that sent the task back (the
+reviewer's report lists them). Your own tokens can't be measured per task: give only
+the project's start and end.
+
+### 6b. Cut wall time
+
+Wall time is the measure, not tokens. After each task, look at its row:
+
+- **A finding kind that sent a task back** goes into `learnings.md` as a **review**
+  learning at once, so the next implementor (who reads it) avoids it. If the same
+  kind came back in two tasks, also add it to `implement-task`'s self-review list.
+- **Waiting** that grows (CI slower than the review, a merge waiting on CI) is a
+  reason to change CI or the order of steps; **slow checks** an agent reports (a test
+  file, a TLC configuration) are a reason for an ad hoc task to speed them up, when
+  later tasks will run them too.
+- Say in `stats.md`'s "Where the time went" what you changed.
 
 ### 7. Learnings
 

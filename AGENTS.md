@@ -77,10 +77,11 @@ read the ones that concern it.
 - Before a significant change, agree on a plan with `plan-work` first.
 - Leave `data/` and `.venv/` alone. Delete only what you were asked to delete.
 - No new dependencies without asking.
-- What to run when: the local tiers here, the full tiers on CI. `npm run test:changed`
-  while you work, and `npm run tla` (the model's local tier) when the model or the
-  protocol changes; the type check and `npm test` (the local tier) before you push.
-  CI runs the full tiers of the tests and of the model checks, as parallel jobs. A
+- What to run when: the local tiers here, the full tiers on CI, which is faster than
+  this machine. `npm run test:changed` while you work; the type check and
+  `npm run test:changed -- main` before you push; `npm run tla` (the model's local
+  tier) when the model or the protocol changes. CI runs the full tiers of the tests and
+  of the model checks, as parallel jobs. A
   task pushes its branch to `task/<project>/<task-id>` at checkpoints
   (`git push -f origin HEAD:refs/heads/task/<project>/<task-id>`), goes on working,
   and checks the run of its last commit (`gh run list --branch … --commit <full sha>`,

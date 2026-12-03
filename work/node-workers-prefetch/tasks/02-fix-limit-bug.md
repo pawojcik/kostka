@@ -1,7 +1,7 @@
 ---
 id: 02-fix-limit-bug
 status: todo
-depends_on: [01-ci-matrix-and-tla-tiers]
+depends_on: [01-ci-matrix-and-tla-tiers, 10-local-tier-under-a-minute]
 origin: planned
 ---
 

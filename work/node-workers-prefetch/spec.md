@@ -307,4 +307,6 @@ None.
 
 ## Changes during execution
 
-None.
+- **Ad hoc task 10 (local tier under a minute)**, run after 01 and before 02 (02 now
+  depends on it): the local tier had grown to 67.8 s, and the user asked to cut wall
+  time; every later task runs it or `test:changed`.

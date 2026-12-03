@@ -20,18 +20,30 @@ approved by a reviewer who did not write them.
 - `AGENTS.md` and `LEARNINGS.md`: the principles and the lessons of earlier projects.
   Both apply throughout.
 - Your project's `spec.md` (if there is one) and your task file.
+- Your project's `learnings.md` (if there is one), above all its **review** entries:
+  what reviewers of earlier tasks of this project sent back. Avoid them from the start;
+  each one you repeat costs a review round.
 - The code, `README.md`, and the ADRs that concern the paths you change
   (`grep -l <path> adr/`).
 
 **Nothing else in `work/`:** not other projects, not other tasks of this project. What
 you need from them is in the code.
 
+**Wall time counts.** A task's time goes into your work, waiting for CI, and review
+rounds. Never sit idle waiting for CI: push, then go on working or reviewing yourself
+(step 6). Pass review the first time: a second round costs a fresh reviewer, your
+answer and another CI run.
+
 ## Where you write
 
 - **Code** only in your worktree.
 - **Notes** only in the task's **Log**, in the task file in the main checkout (the
   absolute path you were given). Never edit `work/` inside your worktree, and never
-  edit the task's frontmatter or Stats: the orchestrator owns them.
+  edit the task's frontmatter or Stats: the orchestrator owns them. If the guard
+  refuses a write to the main checkout, write the Log entry (and any new wording of a
+  criterion) to a file in your scratchpad instead and name it in your report
+  (`log: <path>`); the orchestrator pastes it in. Don't spend time on other ways
+  round it.
 
 Start each Log entry with `### Round <n>: implementation (YYYY-MM-DD)`.
 
@@ -39,8 +51,9 @@ Start each Log entry with `### Round <n>: implementation (YYYY-MM-DD)`.
 
 - `ln -s <main>/node_modules node_modules`: a worktree has no `node_modules` of its own,
   and installing them again is slow. Git ignores the link.
-- Check that the type check and `npm test` pass before you change anything. If they
-  don't, stop and report it: the base is broken, not your task.
+- Check that `main` is green: its last CI run passed
+  (`gh run list --branch main --limit 1`). Don't run the tests here for that. If it
+  failed, stop and report it: the base is broken, not your task.
 - Your **task branch** on GitHub is `task/<project>/<task-id>` (for example
   `task/fast-local-tests/03-ci-on-task-branches`). CI runs the full tier, the type
   check and `npm run tla` on every push to it.
@@ -135,22 +148,40 @@ your change reaches (`npm run test:changed -- main` for everything since `main`)
 a test file you are writing directly with `node --test <file>`.
 
 **Push at checkpoints, and don't wait.** When a part of the task works, commit it,
-run `npm test` (the local tier, under a minute), and push:
+run the type check and `npm run test:changed -- main`, and push:
 
 ```
 git push -f origin HEAD:refs/heads/task/<project>/<task-id>
 ```
 
-Then go on working. CI runs the full tier on GitHub in a few minutes; only the run on
-your last commit has to pass, and a newer push cancels the run before it.
+Then go on working. CI runs the type check, the full tier and `npm run tla` on GitHub,
+in parallel jobs; only the run on your last commit has to pass, and a newer push
+cancels the run before it. Let CI run the whole suites: the Pi is slow, and it can't
+run TLC and the tests at once.
 
-## 6. Verify
+## 6. Verify, and review yourself
 
 - Check each acceptance criterion as it is written, by the check it names.
 - Run the type check (`npx tsc --noEmit -p . --noUnusedLocals --noUnusedParameters`),
-  `npm test` and `npm run build`. Don't run `npm run test:full` here: it takes about
-  6 minutes on this machine, and CI runs it.
-- Push your last commit (as above), and check its CI run:
+  `npm run test:changed -- main` and `npm run build`. Don't run `npm test` or
+  `npm run test:full` here: CI runs them on your push.
+- Push your last commit (as above). **While its CI runs, review yourself** as the
+  reviewer will (`review-task`, which you may read): go through your whole diff
+  (`git diff main...HEAD`) against this list, and fix what you find before you report.
+  - **Each criterion has its evidence:** the test or run it names exists, and you saw
+    it fail with the rule it checks removed (one changed line, then restored).
+  - **Every new behaviour is tested,** failures and limits included, not only the
+    happy path.
+  - **The principles hold** (`AGENTS.md`): no workaround, no `any`/`as`/`!` without a
+    reason in a comment, assertions on both sides of a boundary, bounded loops and
+    queues, every file's header comment true, comments that say why.
+  - **The docs are true:** `README.md`, the tutorials and the comments you touched
+    describe the code as it now is; grep for the old names and numbers you changed.
+    Paragraphs you edited are rewrapped to the file's width.
+  - **The review learnings:** each **review** entry of `LEARNINGS.md` and of your
+    project's `learnings.md` was checked against your diff.
+  - **The Log is complete** (step 7): a reviewer must not have to dig for evidence.
+- Then check the CI run of your last commit:
 
   ```
   gh run list --branch task/<project>/<task-id> --commit <sha>
@@ -159,9 +190,12 @@ your last commit has to pass, and a newer push cancels the run before it.
 
   `<sha>` is the full commit id (`git rev-parse HEAD`): with a short one, `gh` lists
   nothing, as if there were no run. The run shows up a few seconds after the push.
-  If it fails, fix it like any failing test, push again, and check the new run. When
-  the failure is in a case the local tier skips but could cover cheaply, add that case
-  to the local tier (`pick` in `test/helpers/tier.ts`).
+  If it fails, read why with `gh run view <run-id> --log-failed`, fix it like any
+  failing test, push again, and check the new run. When the failure is in a case the
+  local tier skips but could cover cheaply, add that case to the local tier (`pick`
+  in `test/helpers/tier.ts`). If it is still running when your self-review is done,
+  report anyway with `ci: <url>: running`: the reviewer starts at once and waits for
+  the run at the end. Don't fix anything after you report, unless asked.
 - If you can't push, or `gh` can't reach GitHub (not logged in, CI down), don't wait
   or work around it: say so in the report. The task can't merge without a green run.
 - For workbench changes, check them in a browser: `npm run dev` in your worktree, and
@@ -195,7 +229,7 @@ result: done | unreachable
 worktree: <absolute path>
 branch: <branch name>
 commits: <first sha>..<last sha>
-ci: <run URL>: passed | failed | not checked: <why (can't push, gh not logged in, CI down)>
+ci: <run URL>: passed | running | failed | not checked: <why (can't push, gh not logged in, CI down)>
 criteria changed: none | <numbers>
 gotchas: none | <one line each>
 ```
@@ -210,6 +244,8 @@ finding:
 - **Note:** your choice.
 
 Fix them the same way as the rest of the work (design, implement, verify), commit,
-push, and check the new CI run.
+push, and check the new CI run. For each finding, also look for the same kind of
+problem elsewhere in your diff and fix it there too: the next reviewer checks your
+fixes, and a second instance of the same finding costs another round.
 Write a Log entry `### Round <n>: answers to review <n-1>`, with each finding by number:
 what you changed (with the commit), or why it does not apply. Report again (step 8).

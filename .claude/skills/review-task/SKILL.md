@@ -29,28 +29,36 @@ Read nothing else in `work/`: not other projects, not other tasks.
 - `AGENTS.md` and `LEARNINGS.md`.
 - The diff (`git -C <worktree> diff main...HEAD`), whole, then the code around it that
   it depends on.
-- On a re-review, read the commits since your last review
-  (`git -C <worktree> log main..HEAD`), and check again every finding from it.
+- On a re-review (a round after the first), the earlier review in the Log and the
+  commits since it (`git -C <worktree> diff <last reviewed sha>..HEAD`): check every
+  earlier finding, and review what those commits changed. Don't review again what an
+  earlier round approved and the new commits didn't touch.
+
+**One pass finds everything.** Each round costs the implementor's answer, a CI run and
+another reviewer. In the first round, report every finding you have, of every
+severity, at once; a finding held back for a later round is a wasted round.
 
 ## 2. Run the checks
 
 In the worktree: the type check
-(`npx tsc --noEmit -p . --noUnusedLocals --noUnusedParameters`), `npm test` (the
-local tier) and `npm run build`, and the tests the change reaches since `main`
-(`npm run test:changed -- main`). Don't run `npm run test:full`: CI runs the full
-tier.
+(`npx tsc --noEmit -p . --noUnusedLocals --noUnusedParameters`), `npm run build`, and
+the tests the change reaches since `main` (`npm run test:changed -- main`). Don't run
+`npm test` or `npm run test:full`: CI runs every test on the branch, in parallel
+jobs, and the Pi is slow.
 
-Then check CI: the run on the branch's last commit must have passed. The task branch
-is `task/<project>/<task-id>`, and the last commit is `git -C <worktree> rev-parse
-HEAD` (the full id: with a short one, `gh` lists nothing):
+CI may still be running when you start: don't wait for it; review, and check it when
+your review is written. The task branch is `task/<project>/<task-id>`, and the last
+commit is `git -C <worktree> rev-parse HEAD` (the full id: with a short one, `gh`
+lists nothing):
 
 ```
 gh run list --branch task/<project>/<task-id> --commit <sha>
+gh run watch <run-id> --exit-status
 ```
 
-If any check fails, or CI has no passing run on the last commit (none, failed,
-cancelled, or still running when you finish), that is a blocking finding. Name the
-run's URL in the review.
+If any check fails, or CI has no passing run on the last commit (none, failed or
+cancelled), that is a blocking finding: read why (`gh run view <run-id>
+--log-failed`) and say it in the finding. Name the run's URL in the review.
 
 ## 3. Acceptance criteria: met, with evidence
 
@@ -147,7 +155,7 @@ Append it to the task's Log, in this shape:
 ```markdown
 ### Round <n>: review of <first sha>..<last sha> (YYYY-MM-DD)
 
-**Verdict:** Approved | Changes needed (<k> blocking)
+**Verdict:** Approved | Approved with fixes | Changes needed (<k> blocking)
 
 **CI:** <run URL> on <sha>: passed | failed | none
 
@@ -195,14 +203,19 @@ Every finding:
 On a re-review, start with the earlier findings by number: resolved, or still open and
 why. Then add the new findings, numbered after the earlier ones.
 
-The verdict is **Approved** only when no blocking finding is left.
+The verdict is **Approved** only when no blocking finding is left. When none is
+blocking but some are **should fix** and each is small and local (a comment, a name,
+a missing assertion in an existing test, a docs sentence), the verdict is **Approved
+with fixes**: the implementor fixes them, the orchestrator merges after CI passes,
+and no reviewer looks again. Use **Changes needed** for anything blocking, and for a
+should-fix that needs new design or a new test.
 
 ## 8. Report
 
 End with a short report to the orchestrator, in this shape and nothing more:
 
 ```
-verdict: approved | changes needed
+verdict: approved | approved with fixes | changes needed
 blocking: <k>
 findings: <one line each: severity, kind (criterion, contract, test, principle, docs, scope), what>
 ```
