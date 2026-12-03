@@ -32,7 +32,7 @@ import { readTestFiles } from "./ci.ts";
 /** How many groups of test files run side by side. Memory, not cores, sets it on the
  * Raspberry Pi: a group's process grows to 150-210 MB, and of the Pi's 906 MB an agent
  * working there holds about 350. Measured there with every test file: 4 groups swap,
- * and took 55-87 s; 3 took 45.5 s; 2 took 42.7-43.6 s. */
+ * and took 55-87 s; 3 took 45.5 s; 2 took 42-46 s. */
 export const GROUPS = 2;
 
 /** The longest a group may run: far above the local tier's minute, so reaching it

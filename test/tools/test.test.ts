@@ -10,7 +10,8 @@ import { GROUPS, SLOW_FILES, fileSeconds, localGroups, staleSlowFiles } from "..
 const root = fileURLToPath(new URL("../..", import.meta.url));
 
 describe("localGroups", () => {
-  const seconds = (f: string) => ({ a: 10, b: 6, c: 5 } as Record<string, number>)[f] ?? 1;
+  const slow = new Map([["a", 10], ["b", 6], ["c", 5]]);
+  const seconds = (f: string) => slow.get(f) ?? 1;
 
   test("hands out the files slowest first, each to the group with the fewest seconds so far", () => {
     // a (10) to the first group, b (6) to the second, c (5) to the second (6 < 10),
