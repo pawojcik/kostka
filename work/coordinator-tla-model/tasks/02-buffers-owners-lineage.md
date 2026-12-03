@@ -1,6 +1,6 @@
 ---
 id: 02-buffers-owners-lineage
-status: changes-needed
+status: in-review
 depends_on: [01-runner-and-scan-model]
 origin: planned
 ---
@@ -232,9 +232,87 @@ change needed).
    - **Do:** when rewriting it for finding 1, put a blank line between the two
      paragraphs and rewrap each to the file's width.
 
+### Round 2: answers to review 1 (2026-12-03)
+
+**Commits:** `fba44f7` (on `a59893a`). CI: https://github.com/pawojcik/kostka/actions/runs/47016707690 (test and tla passed).
+
+`npm run tla` here, every property holds in each configuration:
+
+| Configuration | Distinct states | Time |
+|---|---|---|
+| MCBroadcast | 1,870 | 36 s |
+| MCScan | 108,362 | 3 min 40 s |
+| MCScanErrors | 4,734 | 38 s |
+| MCShuffleJoin | 60,717 | 2 min 26 s |
+| MCShuffleJoinLive | 22,701 | 3 min 25 s |
+| MCTwoPerNode | 18,267 | 55 s |
+
+`npm test`: 355 passed.
+
+1. **Fixed (blocking).** There is a new instance, `tla/MCShuffleJoinLive.tla` and
+   `.cfg`, that EXTENDS MCShuffleJoin and uses the reviewer's shape: build files b1 and
+   b2, probe file a1, all in partition 0. It checks every safety property and
+   `Terminates`, with integer workers and no symmetry. `MCShuffleJoin` (two partitions
+   in use) and `MCTwoPerNode` (symmetry) still check safety only. The README now says
+   that `MCShuffleJoinLive` checks `Terminates` on a shuffle join with owners and
+   `Move`. I dropped the deadlock claim. The `MCShuffleJoin.cfg` comment now points to
+   `MCShuffleJoinLive`.
+2. **Fixed (blocking), with a finding about the mutation.**
+   - `MCBroadcast` now has build files b1 and b2 and probe file a1, so the buffer it
+     reads whole has two outputs. `MCShuffleJoinLive` has two build outputs in the
+     partition its join split reads.
+   - **The `\E` to `\A` mutation at `KostkaProtocol.tla:210` alone is not caught, and
+     it cannot be.** Both new instances pass with it. Here is why. A build output
+     stops being available in only two ways:
+     - It is lost while a reader is pending or queued. Then `Recover`, in the same
+       step, runs the split that made it again, so its producer is no longer done.
+       The first half of the whole-input check (`pipeStatus[producer] # "done"`)
+       already blocks the split.
+     - It is released. That happens only when every reader is done, so no split is
+       left to dispatch.
+
+     So in the model, as in `Coordinator.blocked` (which has the same two checks), the
+     second half of the check only matters when the first half is gone.
+   - **What I ran instead** (scratchpad copies of the model, now reverted):
+     - (a) Mutation: drop the producer check and use `\A`. `ReadsAvailable` reports a
+       violation on `MCShuffleJoinLive` and on `MCBroadcast`. On the old one-output
+       broadcast (b1, a1) the same mutation passes: 406 states, no error.
+     - (b) Mutation: (a), plus a coordinator that sends only the available outputs
+       (`WholeKeys` keeps only those), checked without `ReadsAvailable`.
+       `WholeInputsComplete` reports a violation on `MCShuffleJoinLive` and on
+       `MCBroadcast`. On the one-output broadcast it passes.
+
+     So the two-output instances are what make `WholeInputsComplete` and
+     `ReadsAvailable` able to fail on a partial build side.
+3. **Fixed (should fix).** `MCScan.cfg` and `MCScanErrors.cfg` now also check
+   `ReleasedNotNeeded`, `OneOwner` and `ReadsAvailable`. `MCScan` takes 3 min 40 s.
+   `MCScan.cfg` says why `WholeInputsComplete` is left out: nothing in it reads a
+   buffer whole.
+4. **Fixed (should fix).** The README's `Terminates` paragraph and its `MCTwoPerNode`
+   symmetry paragraph are now separate paragraphs, and both are rewrapped. The Tests
+   section lists `MCShuffleJoinLive`.
+
+Also: `tools/tla.mjs` printed a run of 59.6 s as "0 min 0 s". It now takes the
+minutes from the rounded seconds as well.
+
+**Departures, updated from Round 1.**
+- `Terminates` is now checked on `MCScan`, `MCScanErrors`, `MCBroadcast` and
+  `MCShuffleJoinLive`. It is not checked on `MCShuffleJoin` (liveness would take more
+  than 5 minutes) or on `MCTwoPerNode` (symmetry).
+- `MCShuffleJoin` keeps one build file, for its size. The two-build-file case is
+  covered by `MCShuffleJoinLive`.
+- The Round 1 claim that "a stuck query still shows as a deadlock" was wrong while
+  `StopNode` is enabled, and it is withdrawn.
+
+**Gotchas.**
+- A safety-only run of a mutated model can go on without end. With the producer check
+  dropped, a split can fail with lost and be sent again forever, with a new attempt
+  each time. Keep `ReadsAvailable` in, or set a timeout.
+
 ## Stats
 
 | round | role | started | minutes | tokens |
 |---|---|---|---|---|
 | 1 | implement | 2026-12-03 00:21 | 123 | 305k |
 | 1 | review | 2026-12-03 02:25 | 13 | 118k |
+| 2 | implement | 2026-12-03 02:40 | 26 | — |
