@@ -59,6 +59,7 @@ export const SLOW_FILES: ReadonlyMap<string, number> = new Map([
   ["test/tools/tla-traces.test.ts", 5.6],
   ["test/engines/kostka/worker/prefetch.test.ts", 5.4],
   ["test/execution/cluster.test.ts", 5.0],
+  ["test/extend/extension.test.ts", 4.8],
   ["test/execution/units.test.ts", 4.5],
   ["test/engines/kostka/trace.test.ts", 4.4],
   ["test/execution/transfers.test.ts", 4.0],

@@ -17,6 +17,7 @@
   "dependencies": {
     "@codemirror/autocomplete": "6.20.4",
     "@codemirror/commands": "6.11.1",
+    "@codemirror/lang-javascript": "6.2.5",
     "@codemirror/lang-sql": "6.10.0",
     "@codemirror/language": "6.13.1",
     "@codemirror/lint": "6.9.7",
@@ -27,6 +28,7 @@
     "hyparquet": "1.32.0",
     "hyparquet-writer": "0.18.0",
     "preact": "11.2.0",
+    "sucrase": "3.35.1",
     "uplot": "1.6.32"
   },
   "devDependencies": {

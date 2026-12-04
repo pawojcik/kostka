@@ -110,7 +110,7 @@ describe("installing", () => {
   ${fail ? `throw new Error("no");` : ""}
 }`;
     const ext = await installExtension(source(false), "async");
-    assert.deepEqual(await rows(db, "select later()"), [[7]]);
+    assert.deepEqual(await rows(db, "select later() from t limit 1"), [[7]]);
     ext.uninstall();
     await assert.rejects(installExtension(source(true), "async"), (e) => e instanceof ExtensionError && /line 4: no$/.test(e.message));
     assert.equal(lookupFunction("later"), undefined);
@@ -231,7 +231,7 @@ describe("ExtensionScope", () => {
   test("a TypeMismatch from resolve passes through, so the analyzer reports the call", async () => {
     const s = scope();
     s.register(fn("scope_types", (x) => x));
-    await assert.rejects(db.query("select scope_types('a')"), (e) => e instanceof AnalysisError && /scope_types|expects \(int\)/.test(e.message));
+    await assert.rejects(db.query("select scope_types('a') from t"), (e) => e instanceof AnalysisError && /expects \(int\), got \(string\)/.test(e.message));
     s.close();
   });
 
@@ -242,7 +242,8 @@ describe("ExtensionScope", () => {
     s.register(bad("scope_r2", () => ({ type: "decimal", argTypes: [], compile: () => () => 1 })));
     s.register(bad("scope_r3", () => ({ type: "int", argTypes: ["int", 4], compile: () => () => 1 })));
     s.register(bad("scope_r4", () => ({ type: "int", argTypes: [], compile: () => 1 })));
-    for (const n of ["scope_r1", "scope_r2", "scope_r3"]) {
+    s.register(bad("scope_r5", () => ({ type: "int", argTypes: [], compile: 1 })));
+    for (const n of ["scope_r1", "scope_r2", "scope_r3", "scope_r5"]) {
       assert.throws(() => registered(n).resolve([]), (e) => e instanceof ExtensionError && /resolve must return \{ type, argTypes, compile \}/.test(e.message), n);
     }
     assert.throws(() => registered("scope_r4").resolve([]).compile([]), /compile must return a function of a row/);

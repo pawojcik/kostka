@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { before, describe, test } from "node:test";
 import { AnalysisError, ExecutionError } from "../../src/core/errors.ts";
+import { lookupFunction, overloads, register, unregister } from "../../src/core/functions/registry.ts";
 import { daysOf, parseTimestamp } from "../../src/core/types.ts";
 import type { Database } from "../../src/api/database.ts";
 import { rows, tables } from "../helpers/db.ts";
@@ -98,4 +99,14 @@ describe("scalar functions and operators", () => {
     await assert.rejects(one("case when b then 1 else 'x' end"), AnalysisError);
     await assert.rejects(one("nosuch(i)"), AnalysisError);
   });
+});
+
+test("register replaces a function silently, and unregister removes one, or fails an assertion", () => {
+  const one = (doc: string) => ({ name: "registry_one", category: "math" as const, doc, resolve: overloads([{ args: [], returns: "int", impl: () => 1 }]) });
+  register(one("first"));
+  register(one("second"));
+  assert.equal(lookupFunction("registry_one")?.doc, "second");
+  unregister("registry_one");
+  assert.equal(lookupFunction("registry_one"), undefined);
+  assert.throws(() => unregister("registry_one"), /internal error: unregister\('registry_one'\): no function of that name is registered/);
 });

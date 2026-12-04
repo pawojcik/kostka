@@ -53,7 +53,7 @@ test("an error in the module's top-level code names its line", async () => {
 });
 
 test("source over 64 KB is refused before it is loaded", async () => {
-  const fits = `export const a = 1;\n${"/".repeat(MAX_SOURCE_BYTES - 20)}\n`;
+  const fits = `export const a = 1;\n${"/".repeat(MAX_SOURCE_BYTES - 21)}\n`;
   assert.equal(new TextEncoder().encode(fits).length, MAX_SOURCE_BYTES);
   assert.equal((await loadModule(fits, "fits")).exports["a"], 1);
   // one byte more, and a syntax error that loading would report: the size is said first
