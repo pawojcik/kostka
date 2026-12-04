@@ -595,6 +595,6 @@ describe("execution: one worker per node, a split per core", () => {
     const waited = units.filter((u) => u.report!.segments.some(([k]) => k === "wait:table"));
     assert.ok(waited.length > 0, "a probe split waited for the table being built");
     assert.ok(waited.every((u) => u.thread !== builder.thread && u.start < builder.end), "only while the other core was building it");
-    assert.equal(key(e.result()),key(await db.compile(q, o(1, 1, { settings: { joinStrategy: "broadcast" } })).start().run()));
+    assert.equal(key(e.result()), key(await db.compile(q, o(1, 1, { settings: { joinStrategy: "broadcast" } })).start().run()));
   });
 });

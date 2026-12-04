@@ -40,8 +40,8 @@ describe("kostka's worker: one per node", () => {
     const sql = "select name, sum(v) from f join d on f.k = d.k group by name";
     const e = kostka(db.compile(sql, { cluster: { nodes: 1, cores: 2, memoryMB: 0.01, batchRows: 64 }, settings: { joinStrategy: "shuffle", shufflePartitions: 8 } }).start());
     await assert.rejects(e.run(), OutOfMemoryError);
-    // each split that failed ran out of memory for its own state; the one running on
-    // the other core then ran on and failed or finished by itself
+    // each split that failed ran out of memory for its own state (the simulation runs
+    // the worker's splits one after another, so each failure is its split's own)
     const failed = e.units.filter((u) => u.failed);
     assert.ok(failed.length >= 1);
     assert.ok(failed.every((u) => /^OutOfMemoryError: W0 \(on node 0\) ran out of memory: P\d+ /.test(u.failed!)), "each failed on its own state");

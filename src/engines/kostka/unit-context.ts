@@ -186,7 +186,7 @@ export class RunContext implements UnitContext {
 
   waitUntil(at: number): void {
     this.lap();
-    this.unit.waitUntil(at, "table");
+    this.unit.waitUntil(at);
   }
 
   hold(key: string, kind: HoldKind, label: string, bytes: number, op: Charged, hint?: string): void {

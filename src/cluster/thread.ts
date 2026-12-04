@@ -207,9 +207,9 @@ export class Unit {
 
   /** Waits, holding no resource, until `at` (ns), for a hash table another unit on
    * the node is building; nothing if `at` is not later than the cursor. */
-  waitUntil(at: number, waits: Extract<WaitFor, "table">): void {
+  waitUntil(at: number): void {
     this.live();
-    if (at > this.cursor) this.put(`wait:${waits}`, this.cursor, at - this.cursor);
+    if (at > this.cursor) this.put("wait:table", this.cursor, at - this.cursor);
   }
 
   /** Writes or reads `bytes` on the node's local disk. */

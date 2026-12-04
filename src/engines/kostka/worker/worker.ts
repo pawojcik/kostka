@@ -16,7 +16,10 @@
 // tables). The worker runs up to one split per core of its node at once: when a core
 // is free, the infrastructure starts the split that arrived first (`next`). A split
 // whose state doesn't fit fails alone; the others go on. Time, IO cost and how a
-// split is timed are infrastructure: its context comes from the WorkerPorts.
+// split is timed are infrastructure: its context comes from the WorkerPorts. The
+// simulation runs the worker's splits one after another, even when their times
+// overlap on two cores, so the state of two running splits is never held at once:
+// each may use the node's whole memory (the pieces they wrote stay held, and count).
 //
 // A hash table two splits need is built once: the first builds it and caches it,
 // with the time on the worker's timeline when it was ready; a split that needs it

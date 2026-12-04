@@ -510,8 +510,11 @@ export class SimExecution implements Execution {
     const units = this.units.filter((u) => u.seq <= at);
     const now = this.times[at];
     if (now === undefined) throw internal(`step ${at} has no time`);
-    // the splits running on each worker's cores at the time of the step: a split is
-    // laid out when it starts, so every split that started by then is in `units`
+    // the splits running on each worker's cores at the time of the step (when it
+    // happened: a split's start for a process step, though its `ms` is the end). A
+    // split is laid out when it starts, so every split that started before then is
+    // in `units`; one that starts at the same instant, in a later step, shows from
+    // its own step on
     const running = (w: number): RunningSplit[] => units.filter((u) => u.worker === w && u.start <= now && now < u.end)
       .map((u) => ({ core: u.thread, pipeline: u.pipeline, split: u.split, attempt: u.attempt, start_ms: u.start / 1e6, end_ms: u.end / 1e6 }))
       .sort((a, b) => a.core - b.core);

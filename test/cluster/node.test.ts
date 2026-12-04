@@ -1,7 +1,8 @@
 // A node's cores, network and disk, used by threads (cluster/node.ts, thread.ts), with
 // no engine: a unit waits for a core only for its CPU work, for the network only for
 // its transfers and for the disk only for its disk IO, each wait in a segment that
-// names what it waited for; table reads come in over the network.
+// names what it waited for (and `waitUntil`, for a hash table another unit builds,
+// holds none); table reads come in over the network.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { IO_PROFILES, ioCost, tableReadCost, type IOProfile } from "../../src/cluster/config.ts";
@@ -124,6 +125,19 @@ describe("a node's network and disk", () => {
     a.end(true);
     assert.deepEqual(b.end(true).segments, [["wait:disk", 0, disk], ["spill_read", disk, 2 * disk]]);
     assert.equal(n.bytes.disk_read, 2 * MB);
+  });
+
+  test("waitUntil: a unit waits from its cursor to the time given as one wait:table segment, holding no resource; nothing if that time is not later", () => {
+    const n = node(1);
+    const disk = ioCost(cloud, "disk", MB);
+    const a = n.thread().begin(0), b = n.thread().begin(0);
+    a.waitUntil(5 * disk);
+    a.waitUntil(disk);
+    // b's disk read is not delayed by a's wait: a holds no resource meanwhile
+    b.disk("read", MB);
+    a.disk("read", MB);
+    assert.deepEqual(a.end(true).segments, [["wait:table", 0, 5 * disk], ["spill_read", 5 * disk, 6 * disk]]);
+    assert.deepEqual(b.end(true).segments, [["spill_read", 0, disk]]);
   });
 });
 

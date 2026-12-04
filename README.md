@@ -587,15 +587,18 @@ of P1 that W0 runs.
   (`wait:table` on the timeline) or uses it, if it is built.
 - **The worker's memory manager** (`worker/memory.ts`) decides what spills. The
   worker holds its pieces and its state (hash tables, groups, sort buffers) there,
-  within its **memory share**: all of its node's memory, which its running splits
-  share. It reserves what it holds on the node's memory and disk accounts, through
-  an interface it defines (`NodeAccount`). When something new doesn't fit, pieces
-  spill to the node's disk, oldest first; a piece that still doesn't fit goes
-  straight to disk; state that cannot fit fails the split that holds it (only that
-  one: the others go on) with `OutOfMemoryError`, naming the share ("W0 (on node
-  0) ran out of memory: a hash table needs 3.0 MB, but only 1.0 MB of its 4.0 MB
-  are free … Give the workers more memory …"), and a piece that doesn't fit on the
-  disk with the disk's `OutOfDiskError`.
+  within its **memory share**: all of its node's memory. It reserves what it holds
+  on the node's memory and disk accounts, through an interface it defines
+  (`NodeAccount`). When something new doesn't fit, pieces spill to the node's disk,
+  oldest first; a piece that still doesn't fit goes straight to disk; state that
+  cannot fit fails the split that holds it (only that one: the others go on) with
+  `OutOfMemoryError`, naming the share ("W0 (on node 0) ran out of memory: a hash
+  table needs 3.0 MB, but only 1.0 MB of its 4.0 MB are free … Give the workers
+  more memory …"), and a piece that doesn't fit on the disk with the disk's
+  `OutOfDiskError`. The simulation runs a worker's splits one after another, even
+  when their times overlap on two cores, so the state of two running splits is
+  never held at once: each may use the node's whole memory. The pieces they wrote
+  stay held, and count against it.
 
 Commands (coordinator → worker) and events (→ coordinator), `engines/kostka/protocol.ts`:
 
@@ -1761,9 +1764,9 @@ kostka's steps and rows are checked against a fixture
 (`test/fixtures/golden-kostka.json`), on 1 and 2 cores, recorded before the engine
 seam and again when nodes got threads and separate resources, which changed the
 times; the runs on 2 cores have their own entries, recorded when a worker began to
-run a split per core. A toy engine registered only in the tests runs through the Database and the
-Session, the cluster's parts have unit tests with no engine, and a test checks that
-the shared layers import no engine.
+run a split per core. A toy engine registered only in the tests runs through the
+Database and the Session, the cluster's parts have unit tests with no engine, and a
+test checks that the shared layers import no engine.
 Also: functions and casts (including int overflow), the parser and analyzer (errors
 and their spans), each optimizer rule, execution (the protocol's order, partition
 owners and moves, cutting splits from outputs, self-contained splits, limits,
