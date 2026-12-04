@@ -9,6 +9,7 @@
 | 04-one-worker-per-node | planned | approved | 1 + fixes | 357k | 140k | 63 | 9 | ~1 | 73 | docs (a claim true only under an unstated simplification; an unwrapped paragraph) |
 | 11-prose-line-width-check | adhoc | approved | 1 | 113k | 67k | 12 | 3 | ~2 | 14 | |
 | 05-queue-limit-per-worker | planned | approved | 2 | 261k | 162k | 37 | 6 | ~178 (about 170 paused at the usage limit) | 221 | test (a limit not tested while work runs; an order not tested with different ready times) |
+| 06-prefetch | planned | approved | 1 + fixes | 174k | 133k | 50 | 3 | ~1 | 54 | test (a state flag of the view with no test) |
 
 - **Project:** started 2026-12-03 22:53.
 - **Where the time went:**
@@ -19,3 +20,4 @@
   - 04: 73 min wall, 57 of them implementing (a large change: 32 files, plus a browser check slowed by a full /tmp); review 9 min; approved with fixes, fixed in 6 min. Unwrapped prose came back, so ad hoc task 11 adds a check on changed lines before the push and on CI.
   - 11: 14 min wall, approved in one round. From now on `npm run lint:prose` catches overlong changed prose before the push and on CI (`work/` and `LEARNINGS.md` are skipped).
   - 05: 221 min wall, about 170 of them paused at the usage limit; 37 min implementing, 6 reviewing. One extra round: two new rules had no test that fails when they break (the second task with this finding), so `implement-task`'s self-review now asks to break every rule the diff adds.
+  - 06: 54 min wall, 39 min implementing (golden fixture recorded again, tests that count threads fixed); approved with fixes, fixed in 11 min with no re-review.

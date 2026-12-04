@@ -313,3 +313,7 @@ None.
 - **Ad hoc task 11 (prose line-width check)**, run after 04 and before 05 (05 now
   depends on it): overlong or unwrapped prose lines sent 03 and 04 back to their
   implementors; a check before the push and on CI catches them with no review round.
+- **Task 06: a prefetch is a unit on a lane of its own**, with the usual IO segment
+  kinds and a `wait:prefetch` wait, instead of a `prefetch` segment kind on the split's
+  lane: the read happens on a thread of its own, so the timeline shows it where it runs.
+  A prefetch makes no step.

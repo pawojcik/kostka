@@ -22,6 +22,9 @@ without stopped nodes. `KNOWN_TRACES` is empty. Serves G1 and G4.
   `test/tools/tla-traces.test.ts`.
 - The trace must tell the model which reads of a lost piece succeeded (prefetched)
   and which failed, as it already replaces other free choices with the code's.
+  `tla/KostkaTrace.tla` still has `TracePrefetchable(n) == {}` after task 06: a trace
+  in which a split finishes from a prefetched copy after its piece's node stopped
+  would be rejected (review of 06, note 5). Fill it from the trace.
 - Add trace runs with 2 cores per node, including a stop where a prefetched piece's
   node goes and one where a piece is lost before it was prefetched.
 - Include a trace of a `Limit` query with a stop, so the rule fixed in task 02 (a

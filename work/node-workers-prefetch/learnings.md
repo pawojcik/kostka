@@ -113,3 +113,10 @@ Lessons from this project, for its later tasks and for fold-learnings at the end
 - **Seen:** 2026-12-04 (11)
 - **Evidence:** 11 round 1: a failed job's log showed nothing until the run finished.
 - **Do:** read a failed job's log at once with `gh api repos/<owner>/<repo>/actions/jobs/<job-id>/logs`.
+
+### A new thread per node breaks tests that count threads or units
+
+- **Kind:** gotcha
+- **Seen:** 2026-12-04 (06)
+- **Evidence:** 06 round 1: the prefetch thread made tests that count a node's threads or look for split units fail; they had to filter out the prefetch units.
+- **Do:** when a change adds a kind of thread or unit to a node, grep the tests for code that counts threads or picks units by position, and make them select by kind.
