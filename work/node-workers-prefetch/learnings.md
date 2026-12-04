@@ -50,3 +50,38 @@ Lessons from this project, for its later tasks and for fold-learnings at the end
 - **Seen:** 2026-12-04 (01, 02)
 - **Evidence:** 01 round 1 (a header comment on how CI runs the tests), 02 round 1 (the old Limit rule in README, a TLA comment, an MC header and a trace check's text).
 - **Do:** after changing a rule, grep the whole repo (README, `tla/`, `tools/`, `src/`, comments and messages) for the words that described the old rule, not only for the names you changed, and fix every hit.
+
+### /tmp on the Pi is a small tmpfs shared with other sessions
+
+- **Kind:** gotcha
+- **Seen:** 2026-12-04 (03)
+- **Evidence:** 03 round 1: /tmp (454 MB) filled up with other sessions' scratchpads and TLC probes failed.
+- **Do:** put TLC probes and other large scratch output in the worktree's `.cache/` (git ignores it), with `-Djava.io.tmpdir` pointing there.
+
+### A push during a GitHub outage may start no CI run
+
+- **Kind:** gotcha
+- **Seen:** 2026-12-04 (03)
+- **Evidence:** 03 round 1: pushes during API 502s started no runs.
+- **Do:** after a push, check that a run for the full sha appears; if not, push again (or `gh run rerun` a cancelled one).
+
+### A limit's check is shown on a case that can't break it
+
+- **Kind:** review
+- **Seen:** 2026-12-04 (03)
+- **Evidence:** 03 round 1 finding 1: `QueueTooDeep` ran on `MCScan`, whose pipelines never run at the same time, so nothing showed `QueuesBounded` catches a per-pipeline count.
+- **Do:** for each rule a property guards, have a mutation (or test) on an instance where the old, wrong behaviour can actually happen; say in the Log which instance reaches it.
+
+### Measured times stated from one run
+
+- **Kind:** review
+- **Seen:** 2026-12-04 (03)
+- **Evidence:** 03 round 1 finding 3: a CI time of 4 min 6 s was 5 min 15 s on the next run.
+- **Do:** give a time from CI or the Pi as a range over at least two runs ("about 4 to 5 minutes").
+
+### A rewrap that moves an overlong line instead of removing it
+
+- **Kind:** review
+- **Seen:** 2026-12-04 (03 rounds 1 and 2)
+- **Evidence:** 03 round 2 finding: the rewrap of round 1's finding 2 left lines of 115 and 124 characters.
+- **Do:** after rewrapping, run `awk 'length > 91 {print FILENAME": "FNR}'` on the files and check that no line you edited is printed. A CI check of prose line width (README, comments) would end this kind of finding; worth an ad hoc task if it comes back again.

@@ -5,9 +5,11 @@
 | 01-ci-matrix-and-tla-tiers | planned | approved | 1 + fixes | 205k | 85k | 68 | 2 | 5 | 75 | none (approved with fixes: one stale comment) |
 | 10-local-tier-under-a-minute | adhoc | approved | 1 | 146k | 78k | 29 | 3 | 1 | 32 | none |
 | 02-fix-limit-bug | planned | approved | 1 + fixes | 206k | 75k | 19 | 3 | 1 | 23 | none (approved with fixes: stale text of the old rule in 5 places) |
+| 03-model-cores-and-prefetch | planned | approved | 2 + fixes | 223k (first run's not reported) | 187k | 32 | 6 | ~89 (85 paused at the usage limit) | 124 | test (a limit's check shown on a case that can't break it); docs (overlong lines, twice) |
 
 - **Project:** started 2026-12-03 22:53.
 - **Where the time went:**
   - 01: almost all of it in the implementor (66 min), about 22 min of that a local `npm run tla` on the Pi, now left to CI; review 2 min; approved with fixes saved a round.
   - 10: 29 min implementing, 3 min review, approved in one round; `npm test` is now about 43 s, which every later reviewer runs.
   - 02: 23 min wall; stale text of a changed rule was the finding a second time, so it went into `implement-task`'s self-review list.
+  - 03: 124 min wall, of which about 85 paused at the usage limit; one extra round for a missing mutation, and two fixes for overlong lines the rewrap moved instead of removing. A prose line-width check on CI is the next step if it comes back.
