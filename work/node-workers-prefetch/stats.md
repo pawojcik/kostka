@@ -12,6 +12,7 @@
 | 06-prefetch | planned | approved | 1 + fixes | 174k | 133k | 50 | 3 | ~1 | 54 | test (a state flag of the view with no test) |
 | 07-trace-validation-cores | planned | approved | 2 | 360k | 170k | ~45 | 6 | ~170 (paused at the usage limit) | 221 | test (a new public method with no unit test) |
 | 08-nodes-charts | planned | approved | 1 + fixes | 229k | 118k | 45 | 11 | ~1 | 57 | docs (an overlong comment line that `lint:prose` skipped for its URL) |
+| 09-tutorials-and-docs | planned | approved | 1 | 219k | 88k | 31 | 12 | ~1 | 44 | |
 
 - **Project:** started 2026-12-03 22:53.
 - **Where the time went:**
@@ -25,3 +26,4 @@
   - 06: 54 min wall, 39 min implementing (golden fixture recorded again, tests that count threads fixed); approved with fixes, fixed in 11 min with no re-review.
   - 07: 221 min wall, about 170 paused at the usage limit. The traces found a real bug (a Limit's skip came after the refill), fixed. One extra round for a public method tested only through the simulation (the second task with that kind), so `implement-task`'s self-review now asks for a unit test per new public function, method and state field.
   - 08: 57 min wall, 38 min implementing (most of it checking the charts in headless Chromium, slowed by a full /tmp); review 11 min; approved with fixes. `lint:prose` now skips a line for a URL only when the URL can't fit on a line of its own, and checks `.js` comments too. The orchestrator cleared 240 MB of old TLC state from /tmp.
+  - 09: 44 min wall, approved in one round; most of it walking all six tutorials in headless Chromium.

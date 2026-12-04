@@ -47,9 +47,9 @@ Lessons from this project, for its later tasks and for fold-learnings at the end
 ### Text that describes a changed rule is left stale
 
 - **Kind:** review
-- **Seen:** 2026-12-04 (01, 02)
+- **Seen:** 2026-12-04 (01, 02, 09)
 - **Evidence:** 01 round 1 (a header comment on how CI runs the tests), 02 round 1 (the old Limit rule in README, a TLA comment, an MC header and a trace check's text).
-- **Do:** after changing a rule, grep the whole repo (README, `tla/`, `tools/`, `src/`, comments and messages) for the words that described the old rule, not only for the names you changed, and fix every hit.
+- **Do:** after changing a rule, grep the whole repo (README, `tla/`, `tools/`, `src/`, comments and messages) for the words that described the old rule, not only for the names you changed, and fix every hit. Grep for the idea in several wordings, not one phrase ("workers per node", "3 workers on each of 2 nodes" both described the removed setting).
 
 ### /tmp on the Pi is a small tmpfs shared with other sessions
 
