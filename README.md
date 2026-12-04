@@ -24,16 +24,17 @@ const r = await db.query("select a + b as c from foo where a > 10");
 
 TypeScript run directly by Node (type stripping, Node 24 or later). Dependencies:
 `hyparquet` / `hyparquet-writer` (Parquet), `@sqlite.org/sqlite-wasm` (the catalog in
-the browser; Node uses the built-in `node:sqlite`), Preact and CodeMirror 6 (the
-workbench). `npm test` runs the local tier of the tests (about 43 s on a Raspberry
-Pi), `npm run test:changed` only the test files a change reaches, `npm run test:full`
-every test (see [Tests](#tests-test)), `npm run typecheck` the type checker,
-`npm run lint:prose` the width of the changed lines of prose, `npm run build` builds
-the workbench into `docs/`. On every push to `main`, GitHub Actions
-(`.github/workflows/deploy.yml`) runs the type check and the full tiers of the tests
-and of the model checks, as parallel jobs, and if they pass, builds the workbench and
-deploys `docs/` to GitHub Pages. On a push to a task branch (`task/**`) it runs the
-same checks, without building or deploying. The built files are not committed.
+the browser; Node uses the built-in `node:sqlite`), Preact, CodeMirror 6 and uPlot
+(the workbench). `npm test` runs the local tier of the tests (about 43 s on a
+Raspberry Pi), `npm run test:changed` only the test files a change reaches,
+`npm run test:full` every test (see [Tests](#tests-test)), `npm run typecheck` the
+type checker, `npm run lint:prose` the width of the changed lines of prose,
+`npm run build` builds the workbench into `docs/`. On every push to `main`, GitHub
+Actions (`.github/workflows/deploy.yml`) runs the type check and the full tiers of
+the tests and of the model checks, as parallel jobs, and if they pass, builds the
+workbench and deploys `docs/` to GitHub Pages. On a push to a task branch
+(`task/**`) it runs the same checks, without building or deploying. The built files
+are not committed.
 
 ## Layout
 
@@ -1666,19 +1667,22 @@ not available (another tab holds it, a private window) everything is in memory.
   took by category, its queued splits with what was prefetched for each (reading,
   in memory, on disk, or dropped), cached tables, and what its memory manager holds
   in its memory share (the node's memory) and on disk; a worker whose node is gone
-  says so), **nodes** (the machines, the same for every engine: a card per node with
-  its status, cores, memory and disk, the engine's threads on it, the bytes it read,
-  sent and received and moved to and from its disk, a Stop button (a failure: the
-  node is gone now, with every runner on it; only at the latest step), and four
-  charts over simulated time drawn as SVG from the node's series in the state: CPU
-  (busy cores, 0 to 100%), network in and out, disk read and write (bytes per second,
-  scaled to the busiest node), and memory and disk used (against their capacities);
-  every chart has the same time axis, to the latest step's time, and a dashed line at
-  the step shown, so going back in the history shows the charts as they were then
-  (`app/nodes.tsx`, `app/charts.ts`). A gone node's charts are flat from its stop on,
-  but its card's numbers (busy time, bytes moved, peaks) still count the work its
-  units had done ahead of the stop, work that was lost with it and runs again
-  elsewhere),
+  says so), **nodes** (the machines, the same for every engine: a full-width card per
+  node with its status, cores, memory and disk, the engine's threads on it, the bytes
+  it read, sent and received and moved to and from its disk, a Stop button (a
+  failure: the node is gone now, with every runner on it; only at the latest step),
+  and four charts over simulated time, drawn by uPlot from the node's series in the
+  state: CPU (busy cores, 0 to 100%), network in and out, disk read and write (MB/s,
+  scaled to the busiest node), and memory and disk used (MB, each on its own axis, to
+  the largest capacity); each chart has a time axis in ms and a value axis in its
+  unit, and every chart has the same time axis, to the latest step's time, and a
+  dashed line at the step shown, so going back in the history shows the charts as
+  they were then. The charts share one cursor: pointing at a time on any chart shows,
+  in the legend of every chart on every node, each series' value at that time
+  (`app/charts.ts` makes the data, `app/nodes.tsx` draws it). A gone node's charts
+  are flat from its stop on, but its card's numbers (busy time, bytes moved, peaks)
+  still count the work its units had done ahead of the stop, work that was lost with
+  it and runs again elsewhere),
   steps (the list,
   filtered by kind, each with its commands and events; click one to go to it),
   trace (one Gantt tree on one time axis from the start of parsing: parse,

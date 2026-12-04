@@ -1,7 +1,7 @@
 // Builds the workbench into docs/ (served by GitHub Pages): the page's bundle
 // (app.js), the engine's worker (worker.js), sqlite-wasm's binary, the stylesheet
-// and index.html. `--watch` rebuilds on every change; `--serve` also serves docs/ on
-// http://127.0.0.1:8765 (the workbench needs http: workers and OPFS don't run on file://).
+// (uPlot's, then the workbench's) and index.html. `--watch` rebuilds on every
+// change; `--serve` also serves docs/ on http://127.0.0.1:8765 (the workbench needs http: workers and OPFS don't run on file://).
 
 import * as esbuild from "esbuild";
 import { copyFile, readFile, writeFile } from "node:fs/promises";
@@ -33,7 +33,9 @@ const common = {
 
 async function statics() {
   await copyFile(join(root, "node_modules/@sqlite.org/sqlite-wasm/dist/sqlite3.wasm"), join(out, "sqlite3.wasm"));
-  const css = await readFile(join(root, "src/ui/style.css"), "utf8");
+  // uPlot's stylesheet (the Nodes tab's charts) first, so the workbench's rules win
+  const uplot = await readFile(join(root, "node_modules/uplot/dist/uPlot.min.css"), "utf8");
+  const css = `${uplot}\n${await readFile(join(root, "src/ui/style.css"), "utf8")}`;
   await writeFile(join(out, "style.css"), css);
   const app = await readFile(join(out, "app.js")).catch(() => Buffer.from(""));
   const v = createHash("sha1").update(css).update(app).digest("hex").slice(0, 8);
