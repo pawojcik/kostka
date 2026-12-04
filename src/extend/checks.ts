@@ -161,7 +161,9 @@ export function expectRows(what: string, got: readonly (readonly Value[])[], wan
 const sameRow = (a: readonly Value[], b: readonly Value[]) => a.length === b.length && a.every((v, i) => v === b[i]);
 const showRow = (r: readonly Value[]) => `(${r.map((v) => JSON.stringify(v)).join(", ")})`;
 
-/** The rows SQLite gives for `sql`, as arrays in column order. */
+/** The rows SQLite gives for `sql`, as arrays in column order. Give every column a
+ * name of its own that is not a number: the row is an object, so two columns of one
+ * name are one, and a name like "1" comes first. */
 export function referenceRows(reference: SqlDb, sql: string): Value[][] {
   return reference.all(sql).map((r) => Object.values(r).map(toValue));
 }

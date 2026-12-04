@@ -4,7 +4,7 @@
 // rounds toward zero, as timestamp_diff must. Calendar units (month, quarter, year)
 // are compared with a table of expected values (CALENDAR_CASES), written here.
 
-import { ExecutionError, ExtensionError } from "../../../core/errors.ts";
+import { ExecutionError } from "../../../core/errors.ts";
 import { lookupFunction } from "../../../core/functions/index.ts";
 import { DAY_US, parseTimestamp, type Value } from "../../../core/types.ts";
 import { CheckFailure, expectRows, referenceRows, type Check, type CheckContext, type CheckTable } from "../../checks.ts";
@@ -192,8 +192,9 @@ const unknownUnit: Check = {
     try {
       value = await valueOf(ctx, expr);
     } catch (e) {
-      if (!(e instanceof ExecutionError) || e instanceof ExtensionError) throw e;
-      const missing = UNITS.filter((u) => !e.message.includes(u));
+      if (!(e instanceof ExecutionError)) throw e;
+      // as whole words: "second" is inside "millisecond"
+      const missing = UNITS.filter((u) => !new RegExp(`\\b${u}\\b`).test(e.message));
       if (missing.length) throw new CheckFailure(`${expr}\nfailed with "${e.message}", which does not name ${missing.join(", ")}`);
       return;
     }
