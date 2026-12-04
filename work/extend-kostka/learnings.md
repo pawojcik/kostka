@@ -39,3 +39,30 @@
   `undefined === undefined`, and the scope did not refuse `upper`.
 - **Do:** import the module that fills a registry (`core/functions/index.ts`), and
   assert a lookup found something before comparing it.
+
+### A broken copy that fails to load passes a "fails its check" test vacuously
+
+- **Kind:** gotcha
+- **Seen:** 2026-12-05 (02)
+- **Evidence:** task 02 round 1: a mutation with a syntax slip failed every check,
+  so it looked like it failed the check it was about.
+- **Do:** a test that a broken copy fails one check also asserts that the other
+  checks pass on it, so the copy is broken only where it means to be.
+
+### node:sqlite binds every JS number as a double
+
+- **Kind:** gotcha
+- **Seen:** 2026-12-05 (02)
+- **Evidence:** task 02 round 1: `(e - s) / n` over untyped columns gave fractions,
+  not SQLite's integer division.
+- **Do:** declare a reference table's columns with their SQLite types (`integer`)
+  before comparing integer arithmetic with kostka's.
+
+### A check that a message names a list of words matches whole words
+
+- **Kind:** review
+- **Seen:** 2026-12-05 (02)
+- **Evidence:** review of 02 round 1 (finding 1): the unknown-unit check used a
+  substring match, so a message without "second" passed ("millisecond" holds it).
+- **Do:** when a check or a test asserts that a message names several words, match
+  each as a whole word (`\b…\b`), and add a case that leaves one out.

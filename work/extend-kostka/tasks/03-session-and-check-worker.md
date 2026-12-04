@@ -1,6 +1,6 @@
 ---
 id: 03-session-and-check-worker
-status: todo
+status: in-progress
 depends_on: [01-extension-api, 02-checks-and-timestamp-diff]
 origin: planned
 ---

@@ -387,4 +387,10 @@ None.
 
 ## Changes during execution
 
-None.
+- **One reference solution per step** (task 02): `solution-1.ts`, `solution-2.ts` and
+  `solution.ts`, not one `solution.ts`. Step 3 changes code that step 1 wrote, so the
+  earlier steps' code can't be cut out of the final file; the starter of a step is
+  checked with the solution of the step before it.
+- **Tutorial files reach the browser as files** (task 02): the build copies each
+  tutorial's source text to `docs/tutorials/<id>/`, since Node 24 imports `with {
+  type: "text" }` as a module without an error unless a flag is given.
