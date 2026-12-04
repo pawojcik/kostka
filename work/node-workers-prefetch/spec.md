@@ -310,3 +310,6 @@ None.
 - **Ad hoc task 10 (local tier under a minute)**, run after 01 and before 02 (02 now
   depends on it): the local tier had grown to 67.8 s, and the user asked to cut wall
   time; every later task runs it or `test:changed`.
+- **Ad hoc task 11 (prose line-width check)**, run after 04 and before 05 (05 now
+  depends on it): overlong or unwrapped prose lines sent 03 and 04 back to their
+  implementors; a check before the push and on CI catches them with no review round.

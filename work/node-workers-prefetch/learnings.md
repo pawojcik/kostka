@@ -54,9 +54,9 @@ Lessons from this project, for its later tasks and for fold-learnings at the end
 ### /tmp on the Pi is a small tmpfs shared with other sessions
 
 - **Kind:** gotcha
-- **Seen:** 2026-12-04 (03)
-- **Evidence:** 03 round 1: /tmp (454 MB) filled up with other sessions' scratchpads and TLC probes failed.
-- **Do:** put TLC probes and other large scratch output in the worktree's `.cache/` (git ignores it), with `-Djava.io.tmpdir` pointing there.
+- **Seen:** 2026-12-04 (03, 04)
+- **Evidence:** 03 round 1: /tmp (454 MB) filled up with other sessions' scratchpads and TLC probes failed. 04 round 1: headless Chromium's renderer crashed on the first Step of any query (on main's build too), because it put its shared memory in the full /tmp.
+- **Do:** put TLC probes and other large scratch output in the worktree's `.cache/` (git ignores it), with `-Djava.io.tmpdir` pointing there. Start headless Chromium with `TMPDIR=/dev/shm` and without `--disable-dev-shm-usage`; serve `docs/` with `python3 -m http.server` (less memory than `npm run dev`).
 
 ### A push during a GitHub outage may start no CI run
 
@@ -82,6 +82,27 @@ Lessons from this project, for its later tasks and for fold-learnings at the end
 ### A rewrap that moves an overlong line instead of removing it
 
 - **Kind:** review
-- **Seen:** 2026-12-04 (03 rounds 1 and 2)
+- **Seen:** 2026-12-04 (03 rounds 1 and 2, 04 round 1); ad hoc task 11 adds a check for it
 - **Evidence:** 03 round 2 finding: the rewrap of round 1's finding 2 left lines of 115 and 124 characters.
 - **Do:** after rewrapping, run `awk 'length > 91 {print FILENAME": "FNR}'` on the files and check that no line you edited is printed. A CI check of prose line width (README, comments) would end this kind of finding; worth an ad hoc task if it comes back again.
+
+### A setting that changes simulated time needs its own golden entries
+
+- **Kind:** gotcha
+- **Seen:** 2026-12-04 (04)
+- **Evidence:** 04 round 1: running the golden queries on 2 cores changed 62 of 81 digests' times and one step count.
+- **Do:** key the new configuration's golden entries apart (`<key> · 2 cores`) and check that every entry of the old configuration is unchanged.
+
+### A docs claim true only under a simplification the docs don't state
+
+- **Kind:** review
+- **Seen:** 2026-12-04 (04)
+- **Evidence:** 04 round 1, finding 1: "the running splits share the node's memory", while splits run atomically and never hold state at the same moment.
+- **Do:** when the docs describe what a new setting makes concurrent, check what the simulation really interleaves, and state the simplification where the claim is made.
+
+### A finding kind that recurs gets a check, not a reminder
+
+- **Kind:** planning
+- **Seen:** 2026-12-04 (11)
+- **Evidence:** unwrapped prose sent 03 and 04 back despite a self-review line asking for a rewrap; ad hoc task 11 adds a check on the changed lines.
+- **Do:** when the same mechanical finding comes back in two tasks, add a cheap check that runs before the push and on CI, limited to the changed lines.

@@ -1,7 +1,7 @@
 ---
 id: 05-queue-limit-per-worker
 status: todo
-depends_on: [04-one-worker-per-node]
+depends_on: [04-one-worker-per-node, 11-prose-line-width-check]
 origin: planned
 ---
 
