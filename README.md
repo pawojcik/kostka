@@ -1288,16 +1288,16 @@ the code is `s + 1` in the model), and any other decision of the coordinator is 
 `Receive` of the event it handled, then a `Dispatch` (or a `Move`) per split its
 `AddSplits` sent. A pipeline done and the query done are checks of the model's
 state. Each step is the model's own action, with the record's choices put in,
-followed by a check that it did what the code did: the split is queued on that worker with that attempt, the pieces
-it reads are where the code said, the worker sent a `SplitDone` (or a `SplitFailed`
-for a lost piece), the events a stopped node lost are the ones the code lost, and
-after the record's last step the partition owners are the code's. The runner writes
-the steps, with the plan as the model's constants, into
-`.cache/tla/traces/Trace_<query>_<n>.tla` (a few runs per module, since TLC's parser
-needs memory for every value written out), and TLC follows each trace one step at a
-time. It also checks the properties that do not depend on tokens (`OneOwner`,
-`QueuesBounded`, `CoresBounded`, `ReleasedNotNeeded`, `WholeReadsWait`) on every
-state of a trace.
+followed by a check that it did what the code did: the split is queued on that
+worker with that attempt, the pieces it reads are where the code said, the worker
+sent a `SplitDone` (or a `SplitFailed` for a lost piece), the events a stopped node
+lost are the ones the code lost, and after the record's last step the partition
+owners are the code's. The runner writes the steps, with the plan as the model's
+constants, into `.cache/tla/traces/Trace_<query>_<n>.tla` (a few runs per module,
+since TLC's parser needs memory for every value written out), and TLC follows each
+trace one step at a time. It also checks the properties that do not depend on tokens
+(`OneOwner`, `QueuesBounded`, `CoresBounded`, `ReleasedNotNeeded`,
+`WholeReadsWait`) on every state of a trace.
 
 A thing the model needed to follow the code, found by the traces: a worker keeps the
 hash table of a build side it read (`cache`), so a later split of the same partition
