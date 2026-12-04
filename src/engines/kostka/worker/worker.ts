@@ -1,23 +1,31 @@
-// A worker: the domain object that runs splits. It has the whole plan (any pipeline
-// can run on it), a queue of splits per pipeline, what it holds of the output
-// buffers, a cache of hash tables, and its memory. It acts only on commands from the
-// coordinator and reports back with events; it never sees the coordinator's state,
-// and reads other workers' pieces only through the data plane.
+// A worker: the domain object that runs splits. There is one on each node. It has
+// the whole plan (any pipeline can run on it), a queue of splits per pipeline, what
+// it holds of the output buffers, a cache of hash tables, and its memory: one of
+// each for the node. It acts only on commands from the coordinator and reports back
+// with events; it never sees the coordinator's state, and reads other workers'
+// pieces only through the data plane.
 //
 //   AddSplits     -> queues them (at most k per pipeline: the coordinator keeps the rest)
 //   a split runs  -> SplitDone: the pieces it wrote, runtime filter keys, result rows
 //                    (or SplitFailed: an error, or a piece it read is gone)
 //   ReleaseBuffer -> frees its pieces of a buffer and the tables built from it
 //
-// A split is self-contained: its operator instances are made for it and dropped when
+// A split is self-contained: its operator instances, and the SpillSink that pays
+// for what its memory pushes to disk (its context), are made for it and dropped when
 // it ends, so the worker keeps nothing of it but the pieces it wrote (and cached
-// tables). It runs one split at a time, the one that arrived first. Time, IO cost and
-// how a split is timed are infrastructure: its context comes from the WorkerPorts.
+// tables). The worker runs up to one split per core of its node at once: when a core
+// is free, the infrastructure starts the split that arrived first (`next`). A split
+// whose state doesn't fit fails alone; the others go on. Time, IO cost and how a
+// split is timed are infrastructure: its context comes from the WorkerPorts.
+//
+// A hash table two splits need is built once: the first builds it and caches it,
+// with the time on the worker's timeline when it was ready; a split that needs it
+// before then waits for it (`waitUntil`), and one that needs it later uses it.
 //
 // The worker lives on a node, whose accounts and block store it uses (NodeResources).
-// Its memory manager (memory.ts) decides what spills, within its share of the node's
-// memory; the worker says what it holds, and keeps the rows of its pieces as the
-// node's blocks.
+// Its memory manager (memory.ts) decides what spills, within the node's whole memory
+// (its share); the worker says what it holds, and keeps the rows of its pieces as
+// the node's blocks.
 
 import type { Row, Value } from "../../../core/types.ts";
 import type { OutputBuffer, PieceRef } from "../physical/buffer.ts";
@@ -74,7 +82,7 @@ export interface SplitHooks {
   input(buffer: number, partition: number): readonly PieceRef[];
   filterKeys(filter: number): ReadonlySet<Value> | null;
   collectedKeys(filter: number, keys: Iterable<Value>): void;
-  cache<T>(buffer: number, key: string, build: (holdKey: string) => T): { value: T; hit: boolean };
+  cache<T>(run: UnitContext, buffer: number, key: string, build: (holdKey: string) => T): { value: T; hit: boolean };
   tableBuilt(text: string): void;
   hold(run: UnitContext, key: string, kind: HoldKind, label: string, bytes: number, hint?: string): void;
   grow(run: UnitContext, key: string, bytes: number): void;
@@ -83,8 +91,11 @@ export interface SplitHooks {
 
 /** The context a split runs in: an ExecContext whose time the infrastructure keeps. */
 export interface UnitContext extends ExecContext, SpillSink {
-  /** Now, in ns, on the worker's timeline. */
+  /** Now, in ns, on the timeline of the core it runs on. */
   readonly cursor: number;
+  /** Waits until `at` (ns), holding no core: for a hash table another split is
+   * building. */
+  waitUntil(at: number): void;
   /** Ends the split, `finished` or failed: where its time went, and the notes per
    * operator. */
   end(finished: boolean): { start: number; end: number; time: Record<Category, number>; segments: UnitReport["segments"]; notes: Map<Charged, string[]> };
@@ -119,6 +130,9 @@ interface Cached {
   readonly key: string;
   readonly value: unknown;
   readonly holdKey: string;
+  /** When it was built, in ns on the worker's timeline: a split that needs it
+   * earlier waits until then. */
+  readonly readyAt: number;
   hits: number;
 }
 
@@ -126,7 +140,7 @@ export class WorkerNode {
   readonly id: number;
   readonly plan: PhysicalPlan;
   readonly node: NodeResources;
-  /** What it holds in memory and on disk, within its share of the node's memory. */
+  /** What it holds in memory and on disk, within the node's memory (its share). */
   readonly memory: WorkerMemory;
   readonly buffers: LocalBuffers;
   /** Pipeline -> its queued splits, in the order they arrived. */
@@ -140,7 +154,8 @@ export class WorkerNode {
   readonly outbox: { at: number; event: WorkerEvent }[] = [];
   private readonly ports: WorkerPorts;
 
-  /** `memoryShare`: the bytes of the node's memory it may hold. */
+  /** `memoryShare`: the bytes of the node's memory it may hold (all of them: it is
+   * the node's only worker). */
   constructor(id: number, plan: PhysicalPlan, ports: WorkerPorts, node: NodeResources, memoryShare: number) {
     this.id = id;
     this.plan = plan;
@@ -315,17 +330,19 @@ class SplitRun {
         for (const k of keys) set.add(k);
         u.collected.set(filter, set);
       },
-      cache<T>(buffer: number, key: string, build: (holdKey: string) => T) {
+      cache<T>(run: UnitContext, buffer: number, key: string, build: (holdKey: string) => T) {
         const c = w.cache.get(key);
         if (c) {
           c.hits++;
+          // another split on the worker built it: wait until it was ready
+          run.waitUntil(c.readyAt);
           return { value: c.value as T, hit: true };
         }
         const holdKey = `cache:${key}`;
         const value = build(holdKey);
         // the table outlives the split: its memory is the cache's now
         u.holds.delete(holdKey);
-        w.cache.set(key, { buffer, key, value, holdKey, hits: 0 });
+        w.cache.set(key, { buffer, key, value, holdKey, readyAt: run.cursor, hits: 0 });
         return { value, hit: false };
       },
       tableBuilt(text) {

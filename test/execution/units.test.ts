@@ -8,7 +8,7 @@ import { openDatabase } from "../../src/node.ts";
 import { QUERIES as SAMPLE } from "../../src/loaders/sample/queries.ts";
 import type { UnitFrame } from "../../src/execution/engine.ts";
 
-const WAITS = new Set(["wait:cpu", "wait:network", "wait:disk"]);
+const WAITS = new Set(["wait:cpu", "wait:network", "wait:disk", "wait:table"]);
 const WORK = new Set(["cpu", "storage", "network", "spill_write", "spill_read"]);
 
 describe("units on threads, in every engine", async () => {

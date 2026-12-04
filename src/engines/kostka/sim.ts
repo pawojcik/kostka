@@ -3,12 +3,12 @@
 // them; it decides nothing about the query.
 //
 // - Nodes: the cluster (cluster/cluster.ts) is built before the engine starts, and
-//   given to it. It places `workersPerNode` workers on each node, in turn: worker w is
-//   on node `w % nodes`. Each worker runs its splits on a thread of its own on the
-//   node (a worker runs one split at a time; cluster/thread.ts): the split waits for
-//   the node's cores, network and disk only when they are busy. A worker may hold
-//   its share of the node's memory (the node's memory / the workers on it), and
-//   keeps its pieces in the node's block store, with the other workers on the node.
+//   given to it. It places one worker on each node: worker n is on node n. The worker
+//   has a thread per core of its node (cluster/thread.ts), and runs up to one split
+//   on each: when a thread is free, the worker's oldest queued split starts on the
+//   thread free first. A split waits for the node's cores, network and disk only
+//   when they are busy. The worker may hold the node's whole memory (its share), and
+//   keeps its pieces in the node's block store.
 // - Transport and executor: the shared event loop (cluster/loop.ts). Commands reach
 //   their worker at once; a worker's events go through the loop's queue, so the
 //   coordinator handles them in the order they happened. A split runs atomically,
@@ -17,16 +17,17 @@
 //   of the worker that wrote it. A piece on its own node is a local read, with no
 //   network.
 // - Failures: `stopNode(n)` stops node n just before the next thing happens. The
-//   events its workers sent that were not delivered yet are lost with it, their
-//   pieces are gone (reading one fails with PieceLostError), and the coordinator gets
-//   a WorkerGone for each worker on the node.
+//   events its worker sent that were not delivered yet are lost with it, its pieces
+//   are gone (reading one fails with PieceLostError), and the coordinator gets a
+//   WorkerGone for the worker on the node.
 //
 // It also keeps the history (cluster/loop.ts's History): every message, grouped into
 // steps (a coordinator decision with the event it handled and the commands it sent;
 // a split a worker ran with the event it sent), and, after each, every node's frame
-// and the frames of the workers on it. The coordinator's QueryState keeps its own
-// history, so `state(at)` puts the two together. In the state, `nodes` are the
-// machines only, and `workers` are kostka's workers, each with the node it is on.
+// and the frame of its worker. The coordinator's QueryState keeps its own history,
+// so `state(at)` puts the two together. In the state, `nodes` are the machines only,
+// and `workers` are kostka's workers, each with the node it is on and the splits
+// running on its cores at the time of the step.
 //
 // Beside each step's text, it keeps the step's commands and events as the values they
 // were (the same objects, by reference), lost events included; and which node stopped
@@ -78,7 +79,7 @@ export interface SentMessage {
   readonly message: Message;
 }
 
-/** A node stopped just before step `before` (the WorkerGone of its workers). */
+/** A node stopped just before step `before` (the WorkerGone of its worker). */
 export interface NodeStop {
   readonly node: number;
   readonly before: number;
@@ -90,7 +91,7 @@ interface Noted {
   readonly sent: SentMessage;
 }
 
-/** A split a worker could start: on its worker's thread. */
+/** A split a worker could start: on the thread of its worker that is free first. */
 interface QueuedSplit extends Runnable {
   readonly worker: WorkerNode;
   readonly work: Work;
@@ -99,11 +100,23 @@ interface QueuedSplit extends Runnable {
 /** A worker as kostka's views show it: its queues and cache, and the node it is on. */
 export type WorkerFrame = ReturnType<WorkerNode["state"]> & {
   readonly node: number;
-  /** Its thread on the node: its lane on the timeline. */
-  readonly thread: number;
+  /** Its threads, one per core of its node: thread c is its lane c on the
+   * timeline. */
+  readonly cores: number;
   /** "gone" once its node is. */
   readonly status: "up" | "gone";
 };
+
+/** A split running on a worker's core at the time of a step. */
+export interface RunningSplit {
+  /** The thread it runs on: one per core. */
+  readonly core: number;
+  readonly pipeline: number;
+  readonly split: number;
+  readonly attempt: number;
+  readonly start_ms: number;
+  readonly end_ms: number;
+}
 
 const plural = (n: number, word: string) => `${n.toLocaleString("en")} ${word}${n === 1 ? "" : "s"}`;
 const msOf = (ns: number | null) => (ns === null ? null : ns / 1e6);
@@ -124,13 +137,17 @@ export class SimExecution implements Execution {
   /** The machines it runs on, given to it. */
   readonly cluster: Cluster;
   readonly coordinator: Coordinator;
+  /** One on each node: worker n on node n. */
   readonly workers: WorkerNode[];
-  /** How many workers each node runs. */
-  readonly workersPerNode: number;
-  /** The node each worker is on: worker w on `placement[w]`. */
-  private readonly placement: readonly number[];
-  /** Each worker's thread: `threads[w]` runs worker w's splits. */
-  private readonly threads: readonly Thread[];
+  /** Each worker's threads, one per core: `threads[w]` run worker w's splits. */
+  private readonly threads: readonly (readonly Thread[])[];
+  /** The thread the split about to run starts on (runUnit sets it; the worker's
+   * port `begin` takes it). */
+  private starting: Thread | null = null;
+  /** The loop's time now (ns): when the thing being done happens. */
+  private now = 0;
+  /** The loop's time at each step (ns), by step: `times[seq]`. */
+  private readonly times: number[] = [];
   readonly units: UnitRecord[] = [];
   private readonly loop: EventLoop<CoordinatorEvent, QueuedSplit>;
   /** After each step: every node, and the frames of the workers on it. */
@@ -148,46 +165,48 @@ export class SimExecution implements Execution {
   private error: Error | null = null;
   private thrown = false;
 
-  /** `workersPerNode` workers on each of the cluster's nodes (checked by the engine's
-   * settings). */
-  constructor(plan: PhysicalPlan, cluster: Cluster, planIds: ReadonlyMap<PlanNode, number>, workersPerNode = 1) {
+  /** One worker on each of the cluster's nodes, with a thread per core. */
+  constructor(plan: PhysicalPlan, cluster: Cluster, planIds: ReadonlyMap<PlanNode, number>) {
     this.plan = plan;
     this.cluster = cluster;
     this.planIds = planIds;
-    this.workersPerNode = workersPerNode;
     const config = cluster.config;
     this.plane = cluster.plane;
-    // in turn: worker w on node w % nodes, so W0 to W(nodes - 1) are one per node
-    const nodes = cluster.nodes.length;
-    this.placement = Array.from({ length: nodes * workersPerNode }, (_, w) => w % nodes);
-    this.threads = this.placement.map((n) => cluster.thread(n));
+    this.threads = cluster.nodes.map((n) => Array.from({ length: config.cores }, () => cluster.thread(n.id)));
     const nodeOf = (w: number) => this.nodeOf(w);
     const measured = config.cpu === "measured";
     const ports = {
-      begin: (w: WorkerNode, work: Work, hooks: SplitHooks, start: number) =>
-        new RunContext(this.threadOf(w.id).begin(start), w.id, nodeOf, work, hooks, config.batchRows, config.cpu, this.plane),
+      begin: (w: WorkerNode, work: Work, hooks: SplitHooks, start: number) => {
+        const t = this.starting;
+        this.starting = null;
+        if (!t || t.node.id !== this.nodeOf(w.id)) throw internal(`W${w.id} began split ${work.assigned.split.id} with no thread of its own to run it on`);
+        return new RunContext(t.begin(start), w.id, nodeOf, work, hooks, config.batchRows, config.cpu, this.plane);
+      },
       instrument: measured ? timed : (_: unknown, i: OperatorInstance) => i,
       instrumentSource: measured ? timedSource : (_: unknown, i: SourceInstance) => i,
     };
-    this.workers = this.placement.map((n, w) => {
-      const node = cluster.node(n);
-      // the node's memory, split evenly between the workers on it
-      const share = Math.floor(node.memory.capacity / workersPerNode);
-      return new WorkerNode(w, plan, ports, { memory: node.memory, disk: node.diskSpace, blocks: node.blocks }, share);
-    });
+    // worker n on node n, which it has to itself: the node's memory is its share
+    this.workers = cluster.nodes.map((node) =>
+      new WorkerNode(node.id, plan, ports, { memory: node.memory, disk: node.diskSpace, blocks: node.blocks }, node.memory.capacity));
     this.loop = new EventLoop(cluster, {
       deliver: (event, at) => {
+        this.now = at;
         this.handling = { event, at, extra: [] };
         this.coordinator.on(event, at);
         this.handled();
       },
+      // the oldest split of each worker, on its thread that is free first: the next
+      // split to start when a core is free
       runnable: () => this.workers.flatMap((w) => {
         const work = w.next();
-        return work ? [{ thread: this.threadOf(w.id), arrived: work.at, worker: w, work }] : [];
+        return work ? [{ thread: this.freeFirst(w.id), arrived: work.at, worker: w, work }] : [];
       }),
-      run: (u, start) => this.runUnit(u.worker, u.work, start),
+      run: (u, start) => {
+        this.now = start;
+        return this.runUnit(u.worker, u.work, u.thread, start);
+      },
     });
-    this.history = new History(cluster.nodes, (n) => this.workersOn(n.id).map((w) => this.frameOf(w)));
+    this.history = new History(cluster.nodes, (n) => [this.frameOf(this.workerOf(n.id))]);
     this.coordinator = new Coordinator(plan, { workers: this.workers.length, splitRows: config.splitRows, queueDepth: 2 }, {
       decide: (d, now) => this.decided(d, now),
       seq: () => this.events.length,
@@ -199,10 +218,14 @@ export class SimExecution implements Execution {
     return this.history.steps;
   }
 
-  private threadOf(worker: number): Thread {
-    const t = this.threads[worker];
-    if (!t) throw internal(`there is no worker W${worker}`);
-    return t;
+  /** Worker `worker`'s thread that is free first (the lowest on a tie). */
+  private freeFirst(worker: number): Thread {
+    const ts = this.threads[worker];
+    if (!ts) throw internal(`there is no worker W${worker}`);
+    let best: Thread | null = null;
+    for (const t of ts) if (!best || t.clock < best.clock) best = t;
+    if (!best) throw internal(`W${worker} has no threads`);
+    return best;
   }
 
   private workerOf(i: number): WorkerNode {
@@ -211,16 +234,9 @@ export class SimExecution implements Execution {
     return w;
   }
 
-  /** The node worker `w` is on. */
+  /** The node worker `w` is on: node w. */
   nodeOf(w: number): number {
-    const n = this.placement[w];
-    if (n === undefined) throw internal(`there is no worker W${w}`);
-    return n;
-  }
-
-  /** The workers on node `n`. */
-  private workersOn(n: number): WorkerNode[] {
-    return this.workers.filter((w) => this.placement[w.id] === n);
+    return this.workerOf(w).id;
   }
 
   explain(): string {
@@ -299,25 +315,29 @@ export class SimExecution implements Execution {
   private record(kind: StepKind, text: string, now: number, r: Refs, messages: readonly Noted[], touched: Set<number>): void {
     const s = this.history.record({ ms: now / 1e6, kind, text, node: r.worker === undefined ? null : this.nodeOf(r.worker), refs: refsOf(r), messages: messages.map((m) => m.logged) }, touched);
     this.sent.push(messages.map((m) => m.sent));
-    if (this.sent.length !== s.seq + 1) throw internal(`step ${s.seq} has the values of ${this.sent.length} steps`);
+    this.times.push(this.now);
+    if (this.sent.length !== s.seq + 1 || this.times.length !== s.seq + 1) throw internal(`step ${s.seq} has the values of ${this.sent.length} steps and the times of ${this.times.length}`);
   }
 
   private frameOf(w: WorkerNode): WorkerFrame {
-    return { ...w.state(), node: this.nodeOf(w.id), thread: this.threadOf(w.id).id, status: w.gone ? "gone" : "up" };
+    return { ...w.state(), node: this.nodeOf(w.id), cores: this.cluster.config.cores, status: w.gone ? "gone" : "up" };
   }
 
   // --- the executor ---------------------------------------------------------------
 
-  private async runUnit(w: WorkerNode, work: Work, start: number): Promise<void> {
+  private async runUnit(w: WorkerNode, work: Work, thread: Thread, start: number): Promise<void> {
     await w.prepare(work);
+    if (this.starting) throw internal(`a split is already starting on thread ${this.starting.id} of node ${this.starting.node.id}`);
+    this.starting = thread;
     const { end, error } = w.run(work, start);
+    if (this.starting) throw internal(`W${w.id} ran split ${work.assigned.split.id} without beginning it on thread ${thread.id}`);
     const msgs: Noted[] = [];
     const out = this.drain(w, msgs);
     const s = work.assigned.split;
     const done = out.find((e): e is Extract<WorkerEvent, { type: "SplitDone" }> => e.type === "SplitDone");
     const failed = out.find((e): e is Extract<WorkerEvent, { type: "SplitFailed" }> => e.type === "SplitFailed");
     this.units.push({
-      id: this.units.length, pipeline: work.pipeline.index, worker: w.id, thread: this.threadOf(w.id).id, split: s.id, attempt: work.assigned.attempt, label: s.label,
+      id: this.units.length, pipeline: work.pipeline.index, worker: w.id, thread: thread.id, split: s.id, attempt: work.assigned.attempt, label: s.label,
       report: done?.unit ?? null, failed: failed?.error ?? null, start, end, seq: this.events.length,
     });
     const refs: Refs = { worker: w.id, pipeline: work.pipeline.index, split: s.id, partition: s.partition ?? undefined };
@@ -334,31 +354,30 @@ export class SimExecution implements Execution {
       text = `W${w.id} processed split ${s.id}${att} of P${work.pipeline.index} (${s.label}): ${plural(first.rowsOut, "row")} read, ${last.rowsIn.toLocaleString("en")} into the sink; ${cost}${did.length ? `; ${did.join("; ")}` : ""}; SplitDone`;
     } else throw internal(`W${w.id} ran split ${s.id} and sent neither SplitDone nor SplitFailed`);
     // the nodes it read pieces from served them: their network out changed too
-    this.record("process", text, end, refs, msgs, new Set([this.nodeOf(w.id), ...(this.threadOf(w.id).last?.peers ?? [])]));
+    this.record("process", text, end, refs, msgs, new Set([this.nodeOf(w.id), ...(thread.last?.peers ?? [])]));
     if (error) this.error = error;
   }
 
-  /** A failure: node `n` (and the workers on it) stops just before the next thing
-   * happens. Throws the cluster's RangeError if there is no node `n`, or it is gone
+  /** A failure: node `n` (and its worker) stops just before the next thing happens.
+   * Throws the cluster's RangeError if there is no node `n`, or it is gone
    * already. */
   stopNode(n: number): void {
     if (this.done || this.coordinator.state.failed) throw new ExecutionError("the query is over");
     const last = this.events[this.events.length - 1];
     const { at, lost } = this.loop.stop(n, last ? last.ms * 1e6 : 0);
-    const gone = this.workersOn(n);
-    for (const w of gone) w.gone = true;
-    // what they sent and was not delivered is lost with the node
+    this.now = at;
+    const w = this.workerOf(n);
+    w.gone = true;
+    // what it sent and was not delivered is lost with the node
     const extra = lost.map((q): Noted => ({ logged: { ...this.log(q.event, "lost", q.at), text: `lost with node ${n}: ${describeMessage(q.event)}` }, sent: { dir: "lost", message: q.event } }));
     this.nodeStops.push({ node: n, before: this.events.length });
-    for (const w of gone) {
-      const event: CoordinatorEvent = { type: "WorkerGone", worker: w.id };
-      this.handling = { event, at, extra: w === gone[0] ? extra : [] };
-      this.coordinator.on(event, at);
-      this.handled();
-    }
+    const event: CoordinatorEvent = { type: "WorkerGone", worker: w.id };
+    this.handling = { event, at, extra };
+    this.coordinator.on(event, at);
+    this.handled();
   }
 
-  /** The node worker `w` is on stops, with every worker on it. */
+  /** The node worker `w` is on stops, with the worker. */
   stopWorker(w: number): void {
     this.stopNode(this.nodeOf(w));
   }
@@ -486,10 +505,18 @@ export class SimExecution implements Execution {
     if (!ev) throw internal("an execution always has its first step");
     const frames = this.history.framesAt(at);
     const nodes = this.history.nodesAt(at);
-    const workers = frames.flatMap((f) => f.engine).sort((a, b) => a.worker - b.worker);
     const done = this.events.slice(0, at + 1).some((e) => e.kind === "done");
     const failed = qs.failed && qs.failed.seq <= at ? { unit: qs.failed.unit, error: qs.failed.error } : null;
     const units = this.units.filter((u) => u.seq <= at);
+    const now = this.times[at];
+    if (now === undefined) throw internal(`step ${at} has no time`);
+    // the splits running on each worker's cores at the time of the step: a split is
+    // laid out when it starts, so every split that started by then is in `units`
+    const running = (w: number): RunningSplit[] => units.filter((u) => u.worker === w && u.start <= now && now < u.end)
+      .map((u) => ({ core: u.thread, pipeline: u.pipeline, split: u.split, attempt: u.attempt, start_ms: u.start / 1e6, end_ms: u.end / 1e6 }))
+      .sort((a, b) => a.core - b.core);
+    const workers = frames.flatMap((f) => f.engine).sort((a, b) => a.worker - b.worker)
+      .map((w) => ({ ...w, running: w.status === "gone" ? [] : running(w.worker) }));
     const ownersAt = (partitioning: number) => qs.owners.get(partitioning)?.after(at) ?? {};
     const splits = qs.splits.filter((s) => s.h.since <= at).map((s) => {
       const i = s.h.after(at)!;
@@ -556,7 +583,7 @@ export class SimExecution implements Execution {
     return {
       engine: "kostka", at, events: this.events.length, event: ev, done, failed,
       units_run: units.length, elapsed_ms: elapsed, next: done || failed ? null : this.nextAfter(at),
-      cluster: this.cluster.config, settings: { ...this.plan.settings, workersPerNode: this.workersPerNode }, queue_depth: this.coordinator.settings.queueDepth,
+      cluster: this.cluster.config, settings: this.plan.settings, queue_depth: this.coordinator.settings.queueDepth,
       pipelines, splits,
       units: units.map((u) => ({
         id: u.id, node: this.nodeOf(u.worker), thread: u.thread, group: `P${u.pipeline}`, pipeline: u.pipeline, worker: u.worker, split: u.split, attempt: u.attempt, label: u.label, seq: u.seq, failed: u.failed,

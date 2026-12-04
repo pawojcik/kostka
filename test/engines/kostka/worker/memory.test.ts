@@ -2,7 +2,8 @@
 // accounts and no cluster: blocks spill to disk oldest first to make room, a block
 // that still doesn't fit goes straight to disk, state that doesn't fit fails with
 // OutOfMemoryError ending in the advice it was held with, a full disk is the disk's
-// OutOfDiskError, and the node's accounts always hold exactly what the manager holds.
+// OutOfDiskError, the node's accounts always hold exactly what the manager holds,
+// and two splits running at once share it, one failing alone.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { OutOfDiskError, OutOfMemoryError } from "../../../../src/core/errors.ts";
@@ -84,6 +85,29 @@ describe("kostka's worker memory manager", () => {
         && e.message.endsWith("Give the workers more memory."));
     assert.equal(memory.used, 0, "the block spilled trying to make room; the hash table was not held");
     assert.ok(!m.has("h"));
+  });
+
+  test("two splits running at once share it: the state of one that doesn't fit fails that split alone", () => {
+    const { m, memory, disk } = manager(100);
+    // split a (core 0) holds a hash table and a block; split b (core 1) holds groups
+    const a = sink(), b = sink();
+    const piece = block(20);
+    m.hold(a, "a:hash", "hash", "P1 hash table", 40, null, "");
+    m.hold(a, "a:piece", "output", "P1 output B2", 20, piece, "");
+    m.hold(b, "b:groups", "groups", "P2 groups", 10, null, "");
+    // b's groups grow past what is left, even with a's piece spilled: b fails
+    assert.throws(() => m.grow(b, "b:groups", 70), (e: Error) => e instanceof OutOfMemoryError && /P2 groups needs/.test(e.message));
+    assert.ok(piece.spilled, "the piece spilled trying to make room");
+    assert.deepEqual(b.written, [20], "b, which needed the room, paid for the spill");
+    assert.deepEqual(a.written, [], "a wrote nothing to disk");
+    // a's state is untouched, and a can go on: grow it and release it
+    assert.ok(m.has("a:hash") && m.has("a:piece"));
+    assert.ok(!m.has("b:groups"), "b's groups are no longer held");
+    m.grow(a, "a:hash", 80);
+    assert.equal(memory.used, 80);
+    m.release("a:hash");
+    m.release("a:piece");
+    assert.equal(memory.used + disk.used, 0, "nothing is left");
   });
 
   test("its share, not only the node's memory, limits what it holds", () => {

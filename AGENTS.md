@@ -132,7 +132,8 @@ read the ones that concern it.
   `test/api/sql-vs-sqlite.test.ts` and a recovery test (stop a worker at many steps,
   expect the same result). Compare times with the cost model (`cpu: "model"`).
 - A test must fail when what it checks breaks: remove the rule or the call it is for
-  and see it fail, use setups where two kinds of id differ (2 runners per node), and
+  and see it fail, use setups where two kinds of id differ (2 cores per node, so a
+  kostka split's thread differs from its worker; 2 executors per node for Spark), and
   assert that a loop over cases reaches every case it is meant for. The same goes for
   a model's property, its instances and a trace that must be rejected: break the rule
   in a scratch copy and see the check fail for that reason, not another.

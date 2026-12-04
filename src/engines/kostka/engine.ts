@@ -1,9 +1,8 @@
 // kostka's engine, as the shared layers see it (execution/engine.ts): it plans the
 // optimized plan into pipelines and output buffers (physical/planner.ts) and runs it
-// with a coordinator and its workers, placed on the cluster's nodes (sim.ts). Its
-// settings are the planner's (how rows move between workers) and the placement's:
-// `workersPerNode`, how many workers each node runs (1 to 8, default 1). The plan is
-// made for all of them: nodes × workersPerNode workers.
+// with a coordinator and its workers, one on each of the cluster's nodes (sim.ts),
+// each running a split per core. Its settings are the planner's (how rows move
+// between workers). The plan is made for one worker per node.
 
 import { KostkaError } from "../../core/errors.ts";
 import { planIds } from "../../sql/plan.ts";
@@ -13,11 +12,8 @@ import type { PlannerSettings } from "./physical/pipeline.ts";
 import { SimExecution } from "./sim.ts";
 
 /** kostka's settings, as a query gives them: any of the planner's but `workers` (that
- * is nodes × workersPerNode), and how many workers each node runs. */
-export type KostkaSettings = Partial<Omit<PlannerSettings, "workers"> & { readonly workersPerNode: number }>;
-
-/** The most workers a node may run. */
-export const MAX_WORKERS_PER_NODE = 8;
+ * is the cluster's nodes: one worker on each). */
+export type KostkaSettings = Partial<Omit<PlannerSettings, "workers">>;
 
 const JOIN_STRATEGIES = ["auto", "broadcast", "shuffle"] as const;
 
@@ -41,12 +37,8 @@ export function kostkaSettings(given: Readonly<Record<string, unknown>>): Kostka
         if (typeof v !== "boolean") throw new KostkaError(`runtimeFilters must be true or false, got ${JSON.stringify(v)}`);
         out.runtimeFilters = v;
         break;
-      case "workersPerNode":
-        if (typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= MAX_WORKERS_PER_NODE) out.workersPerNode = v;
-        else throw new KostkaError(`workersPerNode must be a whole number from 1 to ${MAX_WORKERS_PER_NODE}, got ${JSON.stringify(v)}`);
-        break;
       default:
-        throw new KostkaError(`kostka has no setting ${JSON.stringify(key)}: its settings are shufflePartitions, joinStrategy, runtimeFilters and workersPerNode`);
+        throw new KostkaError(`kostka has no setting ${JSON.stringify(key)}: its settings are shufflePartitions, joinStrategy and runtimeFilters`);
     }
   }
   return out;
@@ -73,8 +65,7 @@ export const kostka: Engine = {
   steps: KOSTKA_STEPS,
   unitSteps: ["process"],
   start(q: EngineStart): SimExecution {
-    const { workersPerNode = 1, ...planner } = kostkaSettings(q.settings);
-    const physical = plan(q.optimized, q.reader, { ...planner, workers: q.cluster.config.nodes * workersPerNode });
-    return new SimExecution(physical, q.cluster, planIds(q.optimized), workersPerNode);
+    const physical = plan(q.optimized, q.reader, { ...kostkaSettings(q.settings), workers: q.cluster.config.nodes });
+    return new SimExecution(physical, q.cluster, planIds(q.optimized));
   },
 };

@@ -11,7 +11,7 @@ export interface QueryOptions {
   rules: string[];
   cluster: { nodes: number; cores: number; memoryMB: number; diskMB: number; io: string; batchRows: number; splitRows: number; cpu: "measured" | "model" };
   /** kostka's settings. */
-  planner: { shufflePartitions: number | "auto"; joinStrategy: "auto" | "broadcast" | "shuffle"; runtimeFilters: boolean; workersPerNode: number };
+  planner: { shufflePartitions: number | "auto"; joinStrategy: "auto" | "broadcast" | "shuffle"; runtimeFilters: boolean };
   /** The Spark-style engine's settings. */
   spark: { broadcastThreshold: number; shufflePartitions: number | "auto"; maxTaskFailures: number; executorsPerNode: number; slotsPerExecutor: number | "auto" };
 }
@@ -110,7 +110,7 @@ export function defaultOptions(info: Json): QueryOptions {
     engine: info.engines[0]?.name ?? "kostka",
     rules: info.rules.map((r: Json) => r.name),
     cluster: { nodes: 2, cores: d.cores, memoryMB: d.memoryMB, diskMB: d.diskMB, io: d.io, batchRows: d.batchRows, splitRows: d.splitRows, cpu: d.cpu },
-    planner: { shufflePartitions: "auto", joinStrategy: "auto", runtimeFilters: true, workersPerNode: 1 },
+    planner: { shufflePartitions: "auto", joinStrategy: "auto", runtimeFilters: true },
     spark: { broadcastThreshold: 32 * 1024, shufflePartitions: "auto", maxTaskFailures: 4, executorsPerNode: 1, slotsPerExecutor: "auto" },
   };
 }

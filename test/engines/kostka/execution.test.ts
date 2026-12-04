@@ -1,7 +1,7 @@
 // kostka's execution on the simulated cluster: the coordinator's protocol, splits and
 // partition owners, limits, memory and disk, recovery from a worker or a node stopped
 // at many steps (every third or fourth step before the query is done; the local test
-// tier stops at one of them), and several workers per node.
+// tier stops at one of them), and one worker per node running a split per core.
 import assert from "node:assert/strict";
 import { before, describe, test } from "node:test";
 import { OutOfDiskError, OutOfMemoryError, ExecutionError } from "../../../src/core/errors.ts";
@@ -470,96 +470,131 @@ describe("execution: fault tolerance", () => {
   });
 });
 
-describe("execution: several workers per node", () => {
+describe("execution: one worker per node, a split per core", () => {
   const sql = "select name, sum(v), count(*) from f join d on f.k = d.k group by name";
-  const o = (nodes: number, workersPerNode: number, more: QueryOptions = {}): QueryOptions =>
-    ({ ...more, cluster: { nodes, cpu: "model", batchRows: 64, splitRows: 300, ...more.cluster }, settings: { joinStrategy: "shuffle", workersPerNode, ...more.settings } });
+  const o = (nodes: number, cores: number, more: QueryOptions = {}): QueryOptions =>
+    ({ ...more, cluster: { nodes, cores, cpu: "model", batchRows: 64, splitRows: 300, ...more.cluster }, settings: { joinStrategy: "shuffle", ...more.settings } });
 
-  test("workersPerNode 3 on 2 nodes: 6 workers, on nodes 0, 1, 0, 1, 0, 1, and a plan for 6", async () => {
-    const m = await run(sql, o(2, 3));
-    assert.deepEqual(m.state.workers.map((w: any) => [w.worker, w.node]), [[0, 0], [1, 1], [2, 0], [3, 1], [4, 0], [5, 1]]);
-    // each worker has a thread of its own on its node
-    assert.deepEqual(m.state.workers.map((w: any) => w.thread), [0, 0, 1, 1, 2, 2]);
-    assert.deepEqual(m.state.nodes.map((n: any) => n.threads.length), [3, 3]);
-    assert.equal(m.physical.settings.workers, 6);
-    assert.equal(m.state.settings.workersPerNode, 3);
-    // auto shuffle partitions: 2 per worker
-    assert.deepEqual([...new Set(m.physical.buffers.filter((b) => b.mode === "shuffle").map((b) => b.n))], [12]);
-    assert.deepEqual(new Set(m.state.units.map((u: any) => u.worker)), new Set([0, 1, 2, 3, 4, 5]), "every worker ran splits");
-    assert.ok(m.state.units.every((u: any) => u.node === u.worker % 2), "a split runs on its worker's node");
+  /** Pairs of units of one worker that ran at the same time. */
+  const overlapping = (units: readonly any[]) => units.flatMap((a, i) => units.slice(i + 1)
+    .filter((b) => a.worker === b.worker && a.start_ms < b.end_ms && b.start_ms < a.end_ms).map((b) => [a, b]));
+
+  test("2 nodes of 2 cores: a worker on each, and two splits of one worker run at the same time, each on its own thread", async () => {
+    const m = await run(sql, o(2, 2));
+    assert.deepEqual(m.state.workers.map((w: any) => [w.worker, w.node, w.cores]), [[0, 0, 2], [1, 1, 2]]);
+    assert.deepEqual(m.state.nodes.map((n: any) => n.threads.length), [2, 2], "a thread per core");
+    assert.equal(m.physical.settings.workers, 2, "a plan for one worker per node");
+    const pairs = overlapping(m.state.units);
+    assert.ok(pairs.length > 0, "two splits of a worker ran at the same time");
+    assert.ok(pairs.every(([a, b]) => a.thread !== b.thread), "each on its own thread: a thread runs one split at a time");
+    // each worker ran splits on both of its threads: thread and worker ids differ
+    for (const w of [0, 1]) assert.deepEqual(new Set(m.state.units.filter((u: any) => u.worker === w).map((u: any) => u.thread)), new Set([0, 1]), `W${w} used both cores`);
+    assert.ok(m.state.units.every((u: any) => u.node === u.worker), "a split runs on its worker's node");
     assert.equal(key(m.rows), key(await db.compile(sql, o(1, 1)).start().run()));
   });
 
-  test("a node stopped at any step takes both its workers: a WorkerGone for each, and the same result", async () => {
-    const opts = o(2, 2);
-    const want = key(await db.compile(sql, opts).start().run());
-    // every fourth step before the query is done; the local tier stops at one of them
-    const steps = await stepsToDone(db.compile(sql, opts).start());
-    const every = Array.from({ length: Math.ceil(steps / 4) }, (_, i) => i * 4);
-    assert.ok(every.length >= 10, `${every.length} steps to stop at`);
-    const stops = pick(every, [4]);
-    let tried = 0, reruns = 0;
-    for (const at of stops) {
-      const e = kostka(db.compile(sql, opts).start());
-      for (let i = 0; i < at; i++) await e.step();
-      assert.ok(!e.done, `running after ${at} steps`);
-      // the stops take node 0 and node 1 in turn
-      const n = (at / 4) % 2;
-      e.stopNode(n);
-      const gone = messages(e.events).filter((m) => m.type === "WorkerGone").map((m) => m.text);
-      assert.deepEqual(gone, [`WorkerGone: W${n}`, `WorkerGone: W${n + 2}`], `stopped node ${n} after ${at} steps: a WorkerGone for each of its workers`);
-      assert.equal(key(await e.run()), want, `stopped node ${n} after ${at} steps`);
-      const st = e.state() as any;
-      assert.deepEqual(st.workers.map((w: any) => w.status), [0, 1, 2, 3].map((w) => (w % 2 === n ? "gone" : "up")));
-      const first = e.events.find((x) => x.kind === "worker_gone")!.seq;
-      assert.ok(!st.units.some((u: any) => u.node === n && u.seq > first), "nothing ran on the node once it was gone");
-      if (st.splits.some((s: any) => s.attempt > 1)) reruns++;
-      tried++;
+  test("state(at): the splits running on each core of a worker at the time of the step", async () => {
+    const e = kostka(db.compile(sql, o(2, 2)).start());
+    await e.run();
+    let both = 0;
+    for (let at = 0; at < e.events.length; at++) {
+      const st = e.state(at) as any;
+      for (const w of st.workers) {
+        const cores = w.running.map((r: any) => r.core);
+        assert.equal(new Set(cores).size, cores.length, `step ${at}: one split per core of W${w.worker}`);
+        assert.ok(cores.every((c: number) => c >= 0 && c < 2), `step ${at}: W${w.worker}'s cores are 0 and 1`);
+        for (const r of w.running) {
+          const u = st.units.find((x: any) => x.worker === w.worker && x.split === r.split && x.attempt === r.attempt);
+          assert.ok(u && u.thread === r.core && u.start_ms === r.start_ms && u.end_ms === r.end_ms, `step ${at}: W${w.worker} runs split ${r.split}, which it ran on core ${r.core}`);
+        }
+        if (cores.length === 2) both++;
+      }
     }
-    assert.equal(tried, stops.length, "stopped at every step picked");
-    assert.ok(reruns > 0, "some split ran again");
+    assert.ok(both > 0, "at some step a worker ran a split on each of its 2 cores");
+    // a step where a worker processed a split shows that split running
+    const p = e.events.find((x) => x.kind === "process")!;
+    assert.ok((e.state(p.seq) as any).workers[p.node!].running.some((r: any) => r.split === p.refs.split));
   });
 
-  test("what W2 sent and was not delivered is lost with its node, node 0", async () => {
+  for (const [what, q, more] of [
+    ["shuffle join", sql, {}],
+    ["broadcast join with a limit", "select name, sum(v) from f join d on f.k = d.k group by name order by 2 desc limit 7", { settings: { joinStrategy: "broadcast" } }],
+  ] as const) {
+    test(`2 cores per node, a node stopped at any step (${what}): its worker is gone, and the same result`, async () => {
+      const opts = o(2, 2, more);
+      const want = key(await db.compile(q, opts).start().run());
+      // every fourth step before the query is done; the local tier stops at one
+      const steps = await stepsToDone(db.compile(q, opts).start());
+      const every = Array.from({ length: Math.ceil(steps / 4) }, (_, i) => i * 4);
+      assert.ok(every.length >= 10, `${every.length} steps to stop at`);
+      const stops = pick(every, [4]);
+      let tried = 0, reruns = 0;
+      for (const at of stops) {
+        const e = kostka(db.compile(q, opts).start());
+        for (let i = 0; i < at; i++) await e.step();
+        assert.ok(!e.done, `running after ${at} steps`);
+        // the stops take node 0 and node 1 in turn
+        const n = (at / 4) % 2;
+        e.stopNode(n);
+        const gone = messages(e.events).filter((m) => m.type === "WorkerGone").map((m) => m.text);
+        assert.deepEqual(gone, [`WorkerGone: W${n}`], `stopped node ${n} after ${at} steps: a WorkerGone for its worker`);
+        assert.equal(key(await e.run()), want, `stopped node ${n} after ${at} steps`);
+        const st = e.state() as any;
+        assert.deepEqual(st.workers.map((w: any) => w.status), [0, 1].map((w) => (w === n ? "gone" : "up")));
+        const first = e.events.find((x) => x.kind === "worker_gone")!.seq;
+        assert.ok(!st.units.some((u: any) => u.node === n && u.seq > first), "nothing ran on the node once it was gone");
+        if (st.splits.some((s: any) => s.attempt > 1)) reruns++;
+        tried++;
+      }
+      assert.equal(tried, stops.length, "stopped at every step picked");
+      assert.ok(reruns > 0, "some split ran again");
+    });
+  }
+
+  test("what W1 sent and was not delivered is lost with its node, node 1", async () => {
     const e = kostka(db.compile(sql, o(2, 2)).start());
-    // step until W2 has just run a split: its SplitDone is queued, not delivered yet
-    const ranOnW2 = () => {
+    // step until W1 has just run a split: its SplitDone is queued, not delivered yet
+    const ranOnW1 = () => {
       const last = e.events[e.events.length - 1]!;
-      return last.kind === "process" && last.messages.some((m) => m.from === "W2" && m.type === "SplitDone");
+      return last.kind === "process" && last.messages.some((m) => m.from === "W1" && m.type === "SplitDone");
     };
-    while (!ranOnW2()) assert.ok(await e.step(), "W2 ran a split before the query was done");
+    while (!ranOnW1()) assert.ok(await e.step(), "W1 ran a split before the query was done");
     const stoppedAt = e.events.length;
-    e.stopNode(0);
+    e.stopNode(1);
     const after = messages(e.events).filter((m) => m.step >= stoppedAt);
-    assert.ok(after.some((m) => m.dir === "lost" && m.from === "W2" && m.type === "SplitDone"), "W2's SplitDone is logged as lost with node 0");
+    assert.ok(after.some((m) => m.dir === "lost" && m.from === "W1" && m.type === "SplitDone"), "W1's SplitDone is logged as lost with node 1");
     await e.run();
-    const handled = messages(e.events).filter((m) => m.step >= stoppedAt && m.dir === "event" && m.from === "W2" && m.kind === "split_done");
+    const handled = messages(e.events).filter((m) => m.step >= stoppedAt && m.dir === "event" && m.from === "W1" && m.kind === "split_done");
     assert.deepEqual(handled, [], "the coordinator never handled it");
   });
 
-  test("2 workers on a node of 4 MB may hold 2 MB each: 3 MB of state on one is out of memory", () => {
-    const e = kostka(db.compile("select count(*) from f", { cluster: { nodes: 1, memoryMB: 4 }, settings: { workersPerNode: 2 } }).start());
-    assert.deepEqual(e.workers.map((w) => w.memory.share), [2 * 1024 * 1024, 2 * 1024 * 1024]);
-    const sink = { spillWrite: () => {} };
-    assert.throws(() => e.workers[0]!.memory.hold(sink, "t", "hash", "a hash table", 3 * 1024 * 1024, null, "Use more workers."),
-      (err: Error) => err instanceof OutOfMemoryError && /W0 \(on node 0\) ran out of memory: a hash table needs 3\.0 MB, but only 2\.0 MB of its 2\.0 MB are free/.test(err.message));
-    // the share, not the node, is the limit: the node still has its 4 MB free
-    assert.equal(e.cluster.nodes[0]!.memory.free, 4 * 1024 * 1024);
-    e.workers[1]!.memory.hold(sink, "t", "hash", "a hash table", 2 * 1024 * 1024, null, "");
-  });
-
-  test("workersPerNode 2 on 1 node: pieces read between the two workers move no network bytes", async () => {
-    const one = await run(sql, o(1, 2));
-    // the pieces were written by both workers, and both read them
-    const writers = new Set(one.state.buffers.flatMap((b: any) => b.outputs.map((x: any) => x.worker)));
-    assert.deepEqual(writers, new Set([0, 1]));
-    const readers = one.state.units.filter((u: any) => one.state.pipelines[u.pipeline].reads === "buffer").map((u: any) => u.worker);
-    assert.deepEqual(new Set(readers), new Set([0, 1]));
-    const node = one.state.nodes[0];
-    assert.equal(node.bytes.network_in, node.bytes.storage_read, "only table reads came in over the network");
-    // the same query on 2 nodes moves pieces between them
-    const two = await run(sql, o(2, 1));
-    assert.ok(two.state.nodes.some((n: any) => n.bytes.network_in > n.bytes.storage_read));
-    assert.equal(key(one.rows), key(two.rows));
+  test("1 node of 2 cores: a broadcast join builds its hash table once, though two probe splits run at the same time", async () => {
+    const q = "select name, sum(v) from f join d on f.k = d.k group by name";
+    // no IO cost, so the two probe splits' scans end together, and the second needs
+    // the table while the first is still building it
+    const opts = o(1, 2, { cluster: { io: "none" }, settings: { joinStrategy: "broadcast" } });
+    const e = kostka(db.compile(q, opts).start());
+    // the cache right after each step: the most hits the table had
+    let hits = 0;
+    while (await e.step()) for (const c of e.workers[0]!.cache.values()) hits = Math.max(hits, c.hits);
+    const probe = e.plan.pipelines.find((p) => p.chain.some((op) => op.wholeInputs().some((wi) => wi.per === "all")))!;
+    assert.ok(probe, "a pipeline probes a broadcast hash table");
+    const j = probe.chain.findIndex((op) => op.wholeInputs().length > 0);
+    const units = e.units.filter((u) => u.pipeline === probe.index && u.report);
+    assert.ok(units.length >= 4, `${units.length} probe splits`);
+    // the build's metrics: one split built the table, every other used it
+    const builds = units.map((u) => (u.report!.ops[j]!.state.tables as { builds: number }[])[0]!.builds);
+    assert.deepEqual(builds.filter((b) => b === 1).length, 1, "the table was built once");
+    assert.equal(units.filter((u) => u.report!.tables.length > 0).length, 1, "one split says it built and cached the table");
+    assert.equal(hits, units.length - 1, "every other probe split hit the worker's cache");
+    // two probe splits ran at the same time, on the two threads
+    const pairs = overlapping(units.map((u) => ({ ...u, start_ms: u.start, end_ms: u.end })));
+    assert.ok(pairs.some(([a, b]) => a.thread !== b.thread), "two probe splits ran at the same time");
+    // the one that needed the table while it was being built waited for it
+    const builder = units.find((u) => u.report!.tables.length > 0)!;
+    const waited = units.filter((u) => u.report!.segments.some(([k]) => k === "wait:table"));
+    assert.ok(waited.length > 0, "a probe split waited for the table being built");
+    assert.ok(waited.every((u) => u.thread !== builder.thread && u.start < builder.end), "only while the other core was building it");
+    assert.equal(key(e.result()),key(await db.compile(q, o(1, 1, { settings: { joinStrategy: "broadcast" } })).start().run()));
   });
 });

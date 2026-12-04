@@ -24,7 +24,7 @@ export interface QueryOptions {
   /** The engine to run on, by name (default: the Database's first engine). */
   engine?: string;
   /** The engine's own settings (kostka: shufflePartitions, joinStrategy,
-   * runtimeFilters, workersPerNode; Spark-style: broadcastThreshold, shufflePartitions,
+   * runtimeFilters; Spark-style: broadcastThreshold, shufflePartitions,
    * maxTaskFailures). The engine checks them when the query starts. */
   settings?: Readonly<Record<string, unknown>>;
   /** The same as `settings`, by kostka's old name for them. */
@@ -99,7 +99,7 @@ export class CompiledQuery {
  * runs on them are set apart. */
 function clusterOf(input: ClusterInput & { readonly workers?: unknown }): ClusterConfig {
   if (input.workers !== undefined) {
-    throw new RangeError("the cluster setting workers is gone: give nodes for the machines, and kostka's workersPerNode setting for its workers on each node");
+    throw new RangeError("the cluster setting workers is gone: give nodes for the machines, and cores for the cores of each (kostka runs one worker on each node, with a split per core)");
   }
   return clusterConfig(input);
 }

@@ -181,7 +181,12 @@ export class RunContext implements UnitContext {
   }
 
   cache<T>(buffer: number, key: string, build: (holdKey: string) => T): { value: T; hit: boolean } {
-    return this.hooks.cache(buffer, key, build);
+    return this.hooks.cache(this, buffer, key, build);
+  }
+
+  waitUntil(at: number): void {
+    this.lap();
+    this.unit.waitUntil(at, "table");
   }
 
   hold(key: string, kind: HoldKind, label: string, bytes: number, op: Charged, hint?: string): void {

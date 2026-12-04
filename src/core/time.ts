@@ -5,8 +5,10 @@
 export const CATEGORIES = ["cpu", "storage", "network", "spill_write", "spill_read"] as const;
 export type Category = (typeof CATEGORIES)[number];
 
-/** What a unit of work can wait for: a core, the network, or the disk. */
-export const WAITS = ["cpu", "network", "disk"] as const;
+/** What a unit of work can wait for: a core, the network, the disk, or a hash table
+ * another unit on its node is building (kostka: two splits of a worker that need
+ * the same table build it once). */
+export const WAITS = ["cpu", "network", "disk", "table"] as const;
 export type WaitFor = (typeof WAITS)[number];
 
 /** A segment of a unit's time: a category of work, or waiting for a resource. */

@@ -1,7 +1,6 @@
 // The cluster's settings: nodes and cores per node, checked; a setting the cluster
 // does not have is refused, and so is `workers`, the old name of nodes: a query that
-// gives it is told to use nodes for the machines and kostka's workersPerNode for its
-// workers.
+// gives it is told to use nodes for the machines and cores for the cores of each.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { DEFAULT_CLUSTER, clusterConfig } from "../../src/cluster/config.ts";
@@ -20,10 +19,10 @@ describe("cluster settings", () => {
     assert.throws(() => clusterConfig(options), /the cluster has no setting "slots": its settings are nodes, cores, memoryMB/);
   });
 
-  test("a query with cluster: { workers: 2 } fails, naming nodes and workersPerNode", async () => {
+  test("a query with cluster: { workers: 2 } fails, naming nodes and cores", async () => {
     const db = await tables({ t: { columns: [["x", "int"]], rows: [[1]] } });
     assert.throws(() => db.compile("select x from t", { cluster: { workers: 2 } }),
-      (e: Error) => e instanceof RangeError && /\bnodes\b/.test(e.message) && /\bworkersPerNode\b/.test(e.message));
+      (e: Error) => e instanceof RangeError && /\bnodes\b/.test(e.message) && /\bcores\b/.test(e.message));
   });
 
   test("nodes and cores: whole numbers from 1 to 64", () => {

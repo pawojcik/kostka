@@ -39,8 +39,8 @@ code: the coordinator gives a worker at most `QueueDepth` splits not done, of al
 pipelines together. The code still queues up to 2 splits per worker **and per
 pipeline** (`queueDepth: 2` in `sim.ts`, counted by `Coordinator.fill` per
 pipeline). So when two pipelines run at once, the code sends a worker a third split
-that the model, with `QueueDepth` 2 and `Cores` 1 (the code's worker runs one split
-at a time), refuses: `Dispatch` finds no room.
+that the model, with `QueueDepth` 2 and `Cores` 1 (the trace queries run on nodes of
+1 core, so their worker runs one split at a time), refuses: `Dispatch` finds no room.
 
 That happens in every run with a stop whose recovery sends a split again (attempt 2)
 to a worker that already has 2 splits of other pipelines queued: 24 runs of

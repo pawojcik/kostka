@@ -1,6 +1,7 @@
 // kostka's views, as the shared views see them (../views.ts): a node's worker is
-// "W1", a unit is a split colored by its pipeline, the trace has a row per pipeline,
-// and the Program, Query state and Workers tabs show kostka's own objects.
+// "W1", with a lane per core ("W1 · core 0"), a unit is a split colored by its
+// pipeline, the trace has a row per pipeline, and the Program, Query state and
+// Workers tabs show kostka's own objects.
 
 import { update, type Json, type Query } from "../../store.ts";
 import { ms, n, pc } from "../../format.ts";
@@ -17,12 +18,12 @@ function opsOfNode(state: Json, node: number): Json[] {
 export const KOSTKA_VIEWS: EngineViews = {
   schedulerNoun: "coordinator",
   nodeNoun: "worker",
-  // a node can run several workers, so a node is named as a node
+  // the machine is named as a node; its worker has the same number
   nodeName: (node) => `node ${node}`,
-  // a worker runs its splits on a thread of its own on its node
+  // the node's worker runs a split per core, each on a thread of its own
   threadName: (state, node, thread) => {
-    const w = state.workers?.find((x: Json) => x.node === node && x.thread === thread);
-    return w ? `W${w.worker}` : `node ${node} · thread ${thread}`;
+    const w = state.workers?.find((x: Json) => x.node === node);
+    return w ? `W${w.worker} · core ${thread}` : `node ${node} · thread ${thread}`;
   },
   unitNoun: "split",
   unitColors: "colored by pipeline",
@@ -54,7 +55,7 @@ export const KOSTKA_VIEWS: EngineViews = {
     if (!ops.length || !state?.units_run) return null;
     return ops[ops.length - 1].metrics.rows_out;
   },
-  controlsNote: <p class="note"><b>Compile</b> analyzes the SQL, runs the chosen rules and plans the pipelines, pinned to the tables' current versions. <b>Step</b> goes to the next step: the coordinator making a pipeline's splits, assigning splits, handling a SplitDone or a worker gone; a worker processing a split; a pipeline done. It runs the simulation when that step has not happened yet. <b>Next split</b> goes on to the next split processed. <b>Wave</b> runs until each worker ran one split. <b>Finish</b> runs until the pipelines running now are done. Every step, with its messages, stays in the history.</p>,
+  controlsNote: <p class="note"><b>Compile</b> analyzes the SQL, runs the chosen rules and plans the pipelines, pinned to the tables' current versions. <b>Step</b> goes to the next step: the coordinator making a pipeline's splits, assigning splits, handling a SplitDone or a worker gone; a worker processing a split; a pipeline done. It runs the simulation when that step has not happened yet. <b>Next split</b> goes on to the next split processed. <b>Wave</b> runs until each core of each worker ran one split. <b>Finish</b> runs until the pipelines running now are done. Every step, with its messages, stays in the history.</p>,
   tabs: [
     { key: "program", label: "Program", view: ({ q, state }) => <ProgramView q={q} state={state} /> },
     { key: "state", label: "Query state", view: ({ state }) => <QueryStateView state={state} /> },

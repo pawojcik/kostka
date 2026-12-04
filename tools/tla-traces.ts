@@ -41,8 +41,9 @@ export interface TraceQuery {
   readonly stops: boolean;
 }
 
-/** The splits a worker of the code runs at once: one, until the code gives a worker a
- * split per core (the model's Cores). */
+/** The model's Cores for the traces: the cores of the nodes the trace queries run on
+ * (none of them sets `cores`, so the default, 1). The code's worker runs a split per
+ * core, so it runs one at a time there. */
 const CODE_CORES = 1;
 /** A node stops after 0, 3, 6... steps (calls of step()), one run each. */
 const STOP_EVERY_STEPS = 3;

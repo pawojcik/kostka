@@ -55,17 +55,18 @@ export function sqlCaseTables(): Promise<Database> {
 }
 
 /** The configurations every query runs on with kostka: 1 to 4 nodes, every join
- * strategy, small batches and splits, and 3 workers on each of 2 nodes. */
+ * strategy, small batches and splits, and 2 nodes of 2 cores (a worker on each,
+ * running 2 splits at once). */
 export const CONFIGS = [
   { cluster: { nodes: 1 } },
   { cluster: { nodes: 3, batchRows: 16, splitRows: 20 }, planner: { joinStrategy: "broadcast" as const, shufflePartitions: 3 } },
   { cluster: { nodes: 4, batchRows: 8, splitRows: 10 }, planner: { joinStrategy: "shuffle" as const, shufflePartitions: 5 } },
   { cluster: { nodes: 2 }, rules: [] as string[] },
-  { cluster: { nodes: 2, batchRows: 16, splitRows: 20 }, settings: { workersPerNode: 3 } },
+  { cluster: { nodes: 2, cores: 2, batchRows: 16, splitRows: 20 } },
 ];
 
-/** The kostka configuration the local tier keeps: 3 workers on each of 2 nodes, with
- * small batches and splits. (The golden fixture's local cases run 4 nodes.) */
+/** The kostka configuration the local tier keeps: 2 nodes of 2 cores, with small
+ * batches and splits. (The golden fixture's local cases run 4 nodes.) */
 export const LOCAL_CONFIGS: readonly number[] = [4];
 
 /** The configurations every query runs on with the Spark-style engine (ADR 0002,

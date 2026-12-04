@@ -2,16 +2,19 @@
 // clock. A thread is the engine's lane on its node (a kostka worker, a Spark task
 // slot), named by the engine's views (engines/views.ts). Each unit of work is a
 // rectangle in its thread's lane, drawn as its engine says; the time it spent
-// waiting for one of the node's cores, its network or its disk is hatched, a
-// pattern for each, with a legend. The line is the thread's clock: when it is free
-// again. (The Stop button, which stops a node, is on the Nodes tab: nodes.tsx.)
+// waiting for one of the node's cores, its network, its disk or a hash table another
+// unit is building is hatched, a pattern for each, with a legend (the last only when
+// a unit waited for one). The line is the thread's clock: when it is free again.
+// (The Stop button, which stops a node, is on the Nodes tab: nodes.tsx.)
 
 import type { Json, Query } from "./store.ts";
 import { ms } from "./format.ts";
 import { viewsOf } from "./engines/index.ts";
 
 /** What a unit can wait for, as its segments name it, and how the legend says it. */
-const WAITS = [["wait:cpu", "waiting for a core"], ["wait:network", "waiting for the network"], ["wait:disk", "waiting for the disk"]] as const;
+const WAITS = [["wait:cpu", "waiting for a core"], ["wait:network", "waiting for the network"], ["wait:disk", "waiting for the disk"], ["wait:table", "waiting for a hash table another split is building"]] as const;
+/** Waits the legend always shows; the others only when a unit waited for one. */
+const ALWAYS = new Set(["wait:cpu", "wait:network", "wait:disk"]);
 /** The CSS class of a wait segment's hatching ("wait:cpu" -> "wait-cpu"). */
 const waitClass = (kind: string) => kind.replace(":", "-");
 
@@ -53,7 +56,7 @@ export function Timeline({ q, state, compact = false }: { q: Query; state: Json;
         <div class="tlane axis"><span /><div class="tlt ticks">{ticks.map((t) => <span style={`left:${pct(t)}%`}>{ms(t)}</span>)}</div></div>
       )}
       {!compact && (
-        <div class="legend tlegend">{WAITS.map(([kind, label]) => <span><i class="wswatch"><b class={`wait ${waitClass(kind)}`} /></i>{label}</span>)}</div>
+        <div class="legend tlegend">{WAITS.filter(([kind]) => ALWAYS.has(kind) || state.units.some((u: Json) => u.segments.some((s: Json) => s[0] === kind))).map(([kind, label]) => <span><i class="wswatch"><b class={`wait ${waitClass(kind)}`} /></i>{label}</span>)}</div>
       )}
     </div>
   );

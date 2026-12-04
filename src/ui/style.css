@@ -289,6 +289,10 @@ details.panel > summary { cursor: pointer; }
 .wcard.sel { background: var(--accent-bg); border-color: var(--accent); }
 .wcard .note { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wl { font-size: 10.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--faint); margin-top: 5px; }
+/* kostka's worker: what runs on each core at the time of the step. */
+.wcores { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.wcore { font-size: 11px; padding: 1px 6px; border-radius: 4px; color: #fff; white-space: nowrap; }
+.wcore.idle { color: var(--faint); background: transparent; border: 1px dashed var(--line-strong); }
 .scroll.short { max-height: 240px; }
 .clog { list-style: none; margin: 0; padding: 8px 10px; font-size: 12px; max-height: 240px; overflow: auto; background: var(--surface-2); border-radius: 6px; }
 .clog li { padding: 1px 0; }
@@ -340,6 +344,7 @@ details.panel > summary { cursor: pointer; }
 b.wait.wait-cpu { background: repeating-linear-gradient(45deg, rgba(0, 0, 0, .45) 0 2px, transparent 2px 5px); }
 b.wait.wait-network { background: repeating-linear-gradient(-45deg, rgba(0, 0, 0, .45) 0 2px, transparent 2px 5px); }
 b.wait.wait-disk { background: repeating-linear-gradient(90deg, rgba(0, 0, 0, .5) 0 2px, transparent 2px 4px); }
+b.wait.wait-table { background: radial-gradient(rgba(0, 0, 0, .5) 1px, transparent 1.5px) 0 0 / 4px 4px; }
 .tlegend { padding-left: calc(var(--tll, 34px) + 8px); margin-top: 2px; }
 .wswatch { position: relative; display: inline-block; width: 20px; height: 12px; border-radius: 2px; background: var(--accent); overflow: hidden; }
 .wswatch > b.wait { left: 0; right: 0; }

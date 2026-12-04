@@ -1,7 +1,7 @@
 // exportTrace (src/engines/kostka/trace.ts): the trace of a kostka run in the model's
-// terms. Checked on the recovery test's shuffle join with 2 workers per node and a
-// node stopped (the records' messages, one to one with the history's; the plan's
-// shape; the splits made; worker and node ids apart), on the runtime filter query
+// terms. Checked on the recovery test's shuffle join on 2 nodes of 2 cores and a node
+// stopped (the records' messages, one to one with the history's; the plan's shape;
+// the splits made; a split's worker, not its thread), on the runtime filter query
 // (fewer file tokens than files, the skipped files named), and that the trace is
 // plain data.
 import assert from "node:assert/strict";
@@ -30,12 +30,12 @@ function kostka(e: Execution): SimExecution {
 }
 
 const joinSql = "select name, sum(v), count(*) from f join d on f.k = d.k group by name";
-// the recovery test's shuffle join, with 2 workers on each of 2 nodes: W0 and W2 on
-// node 0, W1 and W3 on node 1
-const joinOpts: QueryOptions = { cluster: { nodes: 2, cpu: "model", batchRows: 64, splitRows: 300 }, settings: { joinStrategy: "shuffle", shufflePartitions: 4, workersPerNode: 2 } };
-const STOP_AFTER_STEPS = 40;
+// the recovery test's shuffle join on 2 nodes of 2 cores: W0 on node 0 and W1 on
+// node 1, each running splits on threads 0 and 1
+const joinOpts: QueryOptions = { cluster: { nodes: 2, cores: 2, cpu: "model", batchRows: 64, splitRows: 300 }, settings: { joinStrategy: "shuffle", shufflePartitions: 4 } };
+const STOP_AFTER_STEPS = 41;
 
-/** The shuffle join with node 1 stopped after 40 calls of step() (as the recovery
+/** The shuffle join with node 1 stopped after 41 calls of step() (as the recovery
  * test counts them; a call may record several steps of the history), run to the end;
  * and the step of the history the stop came before. */
 async function stoppedJoin(): Promise<{ e: SimExecution; stoppedAt: number }> {
@@ -97,12 +97,9 @@ describe("exportTrace", () => {
     const lostFailed = all.find((m) => m.message.type === "SplitFailed");
     assert.ok(lostFailed && lostFailed.message.type === "SplitFailed" && lostFailed.message.lost !== null, "a SplitFailed for a lost piece");
     assert.deepEqual(trace.records.filter((r) => r.stopped !== null).map((r) => [r.seq, r.stopped]), [[stoppedAt, 1]]);
-    // a WorkerGone for each worker of node 1: W1's in the step of the stop, W3's after
-    // the coordinator's decisions on W1's
+    // the WorkerGone of node 1's worker, W1, in the step of the stop
     const gone = trace.records.flatMap((r) => r.messages.filter((m) => m.message.type === "WorkerGone").map((m) => [r.seq, m.message.worker]));
-    assert.equal(gone.length, 2);
-    assert.deepEqual(gone[0], [stoppedAt, 1]);
-    assert.ok(gone[1]![0]! > stoppedAt && gone[1]![1] === 3, String(gone[1]));
+    assert.deepEqual(gone, [[stoppedAt, 1]]);
     assert.equal(trace.records[stoppedAt]!.kind, "worker_gone");
   });
 
@@ -125,7 +122,7 @@ describe("exportTrace", () => {
 
   test("the plan's shape: pipelines, buffers, workers and their nodes", () => {
     const p = trace.plan;
-    assert.deepEqual(p.workers, [{ worker: 0, node: 0 }, { worker: 1, node: 1 }, { worker: 2, node: 0 }, { worker: 3, node: 1 }]);
+    assert.deepEqual(p.workers, [{ worker: 0, node: 0 }, { worker: 1, node: 1 }]);
     assert.equal(p.queueDepth, e.coordinator.settings.queueDepth);
     assert.equal(p.pipelines.length, e.plan.pipelines.length);
     assert.equal(p.buffers.length, e.plan.buffers.length);
@@ -177,9 +174,7 @@ describe("exportTrace", () => {
     const at = (seq: number) => trace.records[seq]!.owners;
     const first = trace.records.findIndex((r) => r.owners.length > 0);
     assert.ok(first >= 0 && trace.records[first]!.kind === "plan", "owners are given at a plan step");
-    const lastGone = trace.records.findLast((r) => r.messages.some((m) => m.message.type === "WorkerGone"))!.seq;
-    assert.ok(lastGone > stoppedAt);
-    for (const r of trace.records.slice(lastGone)) assert.ok(r.owners.every((o) => o.worker % 2 === 0), `step ${r.seq}: every owner is on node 0`);
+    for (const r of trace.records.slice(stoppedAt)) assert.ok(r.owners.every((o) => o.worker === 0), `step ${r.seq}: every owner is W0, on node 0`);
     for (const [x, h] of e.coordinator.state.owners) {
       for (const r of trace.records) {
         const want = Object.entries(h.after(r.seq) ?? {}).map(([part, w]) => ({ partitioning: x, partition: Number(part), worker: w }));
@@ -188,12 +183,16 @@ describe("exportTrace", () => {
     }
   });
 
-  test("worker and node ids are kept apart: a record names worker 3 on node 1", () => {
-    const r = trace.records.find((x) => x.worker === 3);
-    assert.ok(r, "W3 ran a split");
-    assert.equal(r.node, 1);
-    assert.equal(r.kind, "process");
-    assert.ok(trace.records.some((x) => x.worker === 2 && x.node === 0), "and W2 on node 0");
+  test("a split's record names its worker and node, not the thread it ran on", () => {
+    // a split W1 ran on its thread 0, and one W0 ran on its thread 1
+    for (const [worker, thread] of [[1, 0], [0, 1]] as const) {
+      const u = e.units.find((x) => x.worker === worker && x.thread === thread);
+      assert.ok(u, `W${worker} ran a split on thread ${thread}`);
+      const r = trace.records[u.seq]!;
+      assert.equal(r.kind, "process");
+      assert.equal(r.worker, worker);
+      assert.equal(r.node, worker, "worker n is on node n");
+    }
   });
 
   test("plain data: JSON.stringify, parsed back, is deep equal to it", () => {

@@ -13,13 +13,16 @@
 //   the other node's network out at the same time: it starts when both are free;
 // - spilling and reading spilled data need the node's disk.
 //
+// A unit can also wait for something another unit on the node makes (`waitUntil`: a
+// hash table being built), holding no resource.
+//
 // A piece of work starts at the earliest time, from the unit's cursor on, when its
 // resource is free for as long as it takes. A unit is laid out as segments
 // [kind, start, end]: the work's category, or the time it waited, which names what
-// it waited for ("wait:cpu", "wait:network", "wait:disk"). While a unit waits for or
-// does IO it holds no core, so another thread's CPU work runs meanwhile. Every piece
-// of work is also recorded in the metrics of the nodes it used (node.ts), with the
-// bytes it moved: a transfer in the metrics of both.
+// it waited for ("wait:cpu", "wait:network", "wait:disk", "wait:table"). While a
+// unit waits for or does IO it holds no core, so another thread's CPU work runs
+// meanwhile. Every piece of work is also recorded in the metrics of the nodes it
+// used (node.ts), with the bytes it moved: a transfer in the metrics of both.
 //
 // Invariants: a thread's clock never goes back; it runs at most one unit at a time;
 // a unit's segments are in order, do not overlap, and end at the unit's end; a
@@ -200,6 +203,13 @@ export class Unit {
     this.node.booked("network_in", start, start + ns, bytes);
     from.booked("network_out", start, start + ns, bytes);
     return ns;
+  }
+
+  /** Waits, holding no resource, until `at` (ns), for a hash table another unit on
+   * the node is building; nothing if `at` is not later than the cursor. */
+  waitUntil(at: number, waits: Extract<WaitFor, "table">): void {
+    this.live();
+    if (at > this.cursor) this.put(`wait:${waits}`, this.cursor, at - this.cursor);
   }
 
   /** Writes or reads `bytes` on the node's local disk. */

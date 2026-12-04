@@ -93,7 +93,7 @@ function compileOptions(q: Query) {
   const o = q.options;
   const settings = o.engine === "spark"
     ? { broadcastThreshold: o.spark.broadcastThreshold, shufflePartitions: o.spark.shufflePartitions, maxTaskFailures: o.spark.maxTaskFailures, executorsPerNode: o.spark.executorsPerNode, slotsPerExecutor: o.spark.slotsPerExecutor }
-    : { shufflePartitions: o.planner.shufflePartitions, joinStrategy: o.planner.joinStrategy, runtimeFilters: o.planner.runtimeFilters, workersPerNode: o.planner.workersPerNode };
+    : { shufflePartitions: o.planner.shufflePartitions, joinStrategy: o.planner.joinStrategy, runtimeFilters: o.planner.runtimeFilters };
   return { engine: o.engine, rules: o.rules, cluster: o.cluster, settings };
 }
 
@@ -194,7 +194,8 @@ function Controls({ q }: { q: Query }) {
   // The engines decide it: keep this the same as Spark's sparkPlacement and
   // sparkPartitions (engines/spark/engine.ts) and kostka's planner. The workbench does
   // not import the engines, which run in its web worker.
-  const workers = o.cluster.nodes * o.planner.workersPerNode;
+  // kostka: one worker per node
+  const workers = o.cluster.nodes;
   const executors = o.cluster.nodes * o.spark.executorsPerNode;
   const slotsPerExecutor = o.spark.slotsPerExecutor === "auto" ? o.cluster.cores : o.spark.slotsPerExecutor;
   const slots = executors * slotsPerExecutor;
@@ -261,8 +262,6 @@ function Controls({ q }: { q: Query }) {
             <h4>2 · Physical planner <span class="faint">the plan → pipelines</span></h4>
             <p class="note">Cuts the optimized plan into pipelines and decides how rows move between workers. These choices depend on the cluster.</p>
             <div class="rules">
-              <div class="rule" data-tour="workers-per-node"><span><b>workers per node</b><span class="doc">How many workers each node runs: worker w is on node w % nodes. Each has a thread of its own on the node, and may hold the node's memory / workers per node. The plan is made for nodes × workers per node workers.</span>
-                {sel("", o.planner.workersPerNode, [1, 2, 3, 4, 6, 8].map((m) => [m, String(m)] as [number, string]), (v) => set(() => (o.planner.workersPerNode = Number(v))))}</span></div>
               <div class="rule" data-tour="joins"><span><b>join distribution</b><span class="doc">Broadcast copies the build side to every worker; shuffle partitions both sides by the join keys. Auto broadcasts when (workers − 1) × build rows ≤ probe rows.</span>
                 {sel("", o.planner.joinStrategy, [["auto", "auto (by estimate)"], ["broadcast", "broadcast"], ["shuffle", "shuffle"]], (v) => set(() => (o.planner.joinStrategy = v as never)))}</span></div>
               <div class="rule"><span><b>shuffle partitions</b><span class="doc">Partitions of every shuffle (aggregates and shuffle joins). Each has one owner worker; auto gives each worker two.</span>
@@ -276,7 +275,7 @@ function Controls({ q }: { q: Query }) {
             <h4>3 · Cluster <span class="faint">the machines</span></h4>
             <p class="note">{isSpark
               ? "Each executor may hold its share of its node's memory (memory / executors per node), and each of its running tasks that share / slots per executor: a Sort that outgrows it spills to disk, a hash aggregate fails the task. Shuffle files go to the node's disk; a full disk fails the task."
-              : "Each worker may hold its share of its node's memory (memory / workers per node). Output waiting for the next pipeline spills to disk when that share runs short; a full disk fails the query, and so does a hash table or aggregate that doesn't fit in the share. kostka runs one split at a time per worker, on a thread of its node: the split uses a core only for its CPU work."}</p>
+              : "kostka runs one worker on each node, and the worker runs a split per core, each on a thread of its own: a split uses a core only for its CPU work. The worker may hold all of its node's memory. Output waiting for the next pipeline spills to disk when memory runs short; a full disk fails the query, and so does a hash table or aggregate that doesn't fit."}</p>
             <div class="row">
               {sel("Nodes", o.cluster.nodes, info.cluster.nodes.map((w: number) => [w, String(w)]), (v) => set(() => (o.cluster.nodes = Number(v))))}
               <span data-tour="cores">{sel("Cores per node", o.cluster.cores, [1, 2, 4, 8].map((c) => [c, String(c)] as [number, string]), (v) => set(() => (o.cluster.cores = Number(v))))}</span>

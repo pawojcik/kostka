@@ -1,16 +1,16 @@
 // kostka's engine as the registry sees it: its settings are checked when a query
-// starts, and it plans for nodes × workersPerNode workers.
+// starts, and it plans for one worker per node.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { KostkaError } from "../../../src/core/errors.ts";
 import { kostka, kostkaSettings } from "../../../src/engines/kostka/engine.ts";
+import { SimExecution } from "../../../src/engines/kostka/sim.ts";
+import { tables } from "../../helpers/db.ts";
 
 describe("kostka's engine", () => {
   test("its settings", () => {
     assert.deepEqual(kostkaSettings({ shufflePartitions: 4, joinStrategy: "shuffle", runtimeFilters: false }), { shufflePartitions: 4, joinStrategy: "shuffle", runtimeFilters: false });
     assert.deepEqual(kostkaSettings({ shufflePartitions: "auto", joinStrategy: undefined }), { shufflePartitions: "auto" });
-    assert.deepEqual(kostkaSettings({ workersPerNode: 1 }), { workersPerNode: 1 });
-    assert.deepEqual(kostkaSettings({ workersPerNode: 8 }), { workersPerNode: 8 });
   });
 
   test("a wrong setting fails with what it must be", () => {
@@ -20,13 +20,16 @@ describe("kostka's engine", () => {
     fails({ shufflePartitions: "many" }, /shufflePartitions must be .* got "many"/);
     fails({ joinStrategy: "sideways" }, /joinStrategy must be one of auto, broadcast, shuffle, got "sideways"/);
     fails({ runtimeFilters: "yes" }, /runtimeFilters must be true or false, got "yes"/);
-    fails({ workers: 2 }, /kostka has no setting "workers": its settings are shufflePartitions, joinStrategy, runtimeFilters and workersPerNode/);
+    fails({ workers: 2 }, /kostka has no setting "workers": its settings are shufflePartitions, joinStrategy and runtimeFilters$/);
   });
 
-  test("workersPerNode outside 1 to 8, or not a whole number, fails with the range", () => {
-    for (const v of [0, 9, -1, 2.5, "2", null]) {
-      assert.throws(() => kostkaSettings({ workersPerNode: v }),
-        (e: Error) => e instanceof KostkaError && e.message === `workersPerNode must be a whole number from 1 to 8, got ${JSON.stringify(v)}`);
+  test("it plans for one worker per node", async () => {
+    const db = await tables({ t: { columns: [["x", "int"]], rows: [[1], [2]] } });
+    for (const [nodes, cores] of [[1, 1], [3, 2]] as const) {
+      const e = db.compile("select x from t", { cluster: { nodes, cores } }).start();
+      assert.ok(e instanceof SimExecution);
+      assert.equal(e.plan.settings.workers, nodes);
+      assert.deepEqual(e.workers.map((w) => [w.id, e.nodeOf(w.id)]), Array.from({ length: nodes }, (_, n) => [n, n]));
     }
   });
 

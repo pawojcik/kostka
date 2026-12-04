@@ -413,12 +413,10 @@ root               ResultSink
 
 kostka's settings (a query's `settings`; `planner` is their old name, still accepted)
 are the planner's: `shufflePartitions` (N, or the default "auto": 2 × workers),
-`joinStrategy` (auto, broadcast, shuffle), `runtimeFilters` (on); and where the
-workers run: `workersPerNode` (1 to 8, default 1). The engine checks them when the
-query starts: an unknown setting or value fails with a KostkaError. The number of
-workers is nodes × `workersPerNode`, and the plan is made for that many. A new
-logical node is supported by
-`registerPlanner(kind, fn)`.
+`joinStrategy` (auto, broadcast, shuffle) and `runtimeFilters` (on). The engine
+checks them when the query starts: an unknown setting or value fails with a
+KostkaError. kostka runs one worker on each node, so the plan is made for as many
+workers as nodes. A new logical node is supported by `registerPlanner(kind, fn)`.
 
 ### Operators (`operator.ts`)
 
@@ -577,24 +575,26 @@ of P1 that W0 runs.
     released;
   - partition owners per partitioning; runtime filter keys; per-operator metrics
     from the split reports; the result rows, by split.
-- **Workers** (`engines/kostka/worker/`), `workersPerNode` on each node, placed in
-  turn: worker *w* is on node `w % nodes` (with 2 nodes and 3 per node, W0, W2 and
-  W4 are on node 0, W1, W3 and W5 on node 1). Each has the plan, a queue of splits
-  per pipeline, its pieces of every output buffer and its cache of hash tables. A
-  piece's rows are a block of its node, which all the workers on the node share: a
-  worker reads a piece another worker on its node wrote with no network. It runs
-  one split at a time, the one that arrived first, on a thread of its own on its
-  node; the workers on a node take turns on its cores, network and disk.
+- **Workers** (`engines/kostka/worker/`), one on each node: worker *n* is on node
+  *n*. Each has the plan, a queue of splits per pipeline, its pieces of every output
+  buffer and its cache of hash tables, one of each for the node. A piece's rows are
+  a block of its node. The worker runs up to one split per **core** of its node at
+  once, each on a thread of its own: when a thread is free, the split that arrived
+  first starts on it. Its running splits take turns on the node's cores, network and
+  disk only when they are busy. Each running split has its own operator instances,
+  and pays for what its memory spills. A hash table two running splits need is
+  built once: the first builds and caches it, and the second waits for it
+  (`wait:table` on the timeline) or uses it, if it is built.
 - **The worker's memory manager** (`worker/memory.ts`) decides what spills. The
   worker holds its pieces and its state (hash tables, groups, sort buffers) there,
-  within its **memory share**: the node's memory divided by the workers on it (2
-  workers on a node of 4 MB may hold 2 MB each; with one worker per node, all of
-  it). It reserves what it holds on the node's memory and disk accounts, through an interface it defines
-  (`NodeAccount`). When something new doesn't fit, pieces spill to the node's disk,
-  oldest first; a piece that still doesn't fit goes straight to disk; state that
-  cannot fit fails the split with `OutOfMemoryError`, naming the share ("W0 (on
-  node 0) ran out of memory: a hash table needs 3.0 MB, but only 2.0 MB of its 2.0
-  MB are free … Give the workers more memory …"), and a piece that doesn't fit on the
+  within its **memory share**: all of its node's memory, which its running splits
+  share. It reserves what it holds on the node's memory and disk accounts, through
+  an interface it defines (`NodeAccount`). When something new doesn't fit, pieces
+  spill to the node's disk, oldest first; a piece that still doesn't fit goes
+  straight to disk; state that cannot fit fails the split that holds it (only that
+  one: the others go on) with `OutOfMemoryError`, naming the share ("W0 (on node
+  0) ran out of memory: a hash table needs 3.0 MB, but only 1.0 MB of its 4.0 MB
+  are free … Give the workers more memory …"), and a piece that doesn't fit on the
   disk with the disk's `OutOfDiskError`.
 
 Commands (coordinator → worker) and events (→ coordinator), `engines/kostka/protocol.ts`:
@@ -608,7 +608,7 @@ Commands (coordinator → worker) and events (→ coordinator), `engines/kostka/
 |---|---|
 | `SplitDone` | a split ran: the pieces it wrote (its outputs), the runtime filter keys it collected, result rows, and a report (time, per-operator metrics) |
 | `SplitFailed` | the error; or that a piece it read was gone (its worker was), so it can run again later |
-| `WorkerGone` | from the infrastructure, not a worker: a worker is gone with its node, with everything it held; one for each worker on the node |
+| `WorkerGone` | from the infrastructure, not a worker: a worker is gone with its node, with everything it held and every split running or queued on it |
 
 Everything a split did reaches the coordinator in one `SplitDone`, so a split is
 either known to be done, with all its outputs, or not done at all.
@@ -666,9 +666,9 @@ coordinator recovers from **lineage**, without restarting the query:
 The cluster is shared by every engine. It is built once, before the engine starts:
 `CompiledQuery.start()` makes a `Cluster` (`cluster.ts`) from the query's
 `ClusterConfig` and gives it to the engine, which places its own runners on its
-nodes and builds no node itself. `engines/kostka/sim.ts` places `workersPerNode`
-workers on each node, each with a thread of its own, and connects the coordinator
-and the workers to it.
+nodes and builds no node itself. `engines/kostka/sim.ts` places a worker on each
+node, with a thread per core of the node, and connects the coordinator and the
+workers to it.
 
 - **Cluster** (`cluster.ts`): the nodes, numbered from 0, and the data plane.
   `thread(node)` starts a thread on a node; `stop(n)` marks a node gone. A node that
@@ -706,7 +706,7 @@ and the workers to it.
   `network_in`. Messages to and from the scheduler, and table reads, book only the
   node's own end: the scheduler and the shared storage are not machines here.
 - **Threads** (`thread.ts`): an engine starts the threads it needs on a node (kostka
-  one per worker, Spark one per task slot). A thread runs one **unit** of work at a
+  one per core, Spark one per task slot). A thread runs one **unit** of work at a
   time (for kostka, a split), on its own clock. A thread is not a core: its unit
   asks the node for each piece of work in turn, and each piece starts at the
   earliest time, from the unit's cursor on, when its resource is free for as long
@@ -714,9 +714,11 @@ and the workers to it.
   only for its transfers, and for the disk only for its disk IO, and it holds no
   core while it waits for or does IO. A unit is laid out as segments of CPU, storage
   read, network, spill write and spill read, and the time it waited is a **wait**
-  segment that names what it waited for: `wait:cpu`, `wait:network` or `wait:disk`.
-  On a node with 2 cores and 6 threads, at most 2 units do CPU work at once; the
-  others wait for a core, or use the network or the disk meanwhile.
+  segment that names what it waited for: `wait:cpu`, `wait:network` or `wait:disk`;
+  or `wait:table`, for a hash table another unit on the node is building
+  (`Unit.waitUntil`: it holds no resource meanwhile). On a node with 2 cores and 6
+  threads, at most 2 units do CPU work at once; the others wait for a core, or use
+  the network or the disk meanwhile.
 - **Transport and executor** (`loop.ts`, the `EventLoop`): events go through a queue
   ordered by simulated time, so the scheduler (kostka's coordinator) handles them in
   the order they happened; commands reach a node at once. A thread runs a unit when
@@ -774,20 +776,19 @@ and the workers to it.
   if that node is gone (kostka's worker sees it as a lost piece).
 - **Failures**: `stopNode(n)` stops a node just before the next thing happens: its
   events not yet delivered are lost with it, its memory and disk are empty, and
-  kostka's coordinator gets `WorkerGone` for each worker on it.
+  kostka's coordinator gets `WorkerGone` for the worker on it.
 - **Table storage**: data files are read from shared storage over the node's
   network in (storage time, counted in the node's `network_in` bytes too).
 - **Settings** (`config.ts`): they describe only the machines. Nodes (1 to 64, the
   workbench offers 1, 2, 4 and 8), cores per node (1 to 64, default 1; kostka runs
-  one thread per worker, the Spark-style engine one per task slot), memory per node
+  one thread per core, the Spark-style engine one per task slot), memory per node
   (default 2 MB), disk per node (default 16 MB), an IO profile (cloud, fast, slow,
   none: bandwidth and latency of shared storage, local disk and network), batch rows
   (the size of a batch, and of the pieces a sink writes; default 4,096), split rows,
   CPU time (measured or model). The small memory default makes the larger examples
   spill now and then. A setting the cluster does not have is refused. `workers`, the
   old name of `nodes` from when a worker was a machine, is refused too, with an error
-  that says to give `nodes` for the machines and kostka's `workersPerNode` for its
-  workers.
+  that says to give `nodes` for the machines and `cores` for the cores of each.
 
 ### The Execution API (`execution/engine.ts`, `execution/registry.ts`)
 
@@ -892,10 +893,10 @@ will set it to 2 × cores: one running and one next per core). A worker
 **prefetches** what its next splits read while others run. Prefetch has no rows in
 the model, so only its effect is modeled: a split may have taken a copy of a piece
 before the piece's node stopped, and then its read of that piece succeeds instead of
-failing with lost. Until the code follows (it still has `workersPerNode`, runs one
-split at a time per worker and queues 2 splits per worker and pipeline), trace
-validation checks runs with one worker per node and `Cores` 1, and the runs that
-break the new limit are listed as known (see Trace validation, below).
+failing with lost. The code has one worker per node, running a split per core, but
+until it follows the rest (it queues 2 splits per worker and pipeline, and does not
+prefetch), trace validation checks runs on nodes of 1 core, with `Cores` 1, and the
+runs that break the new limit are listed as known (see Trace validation, below).
 
 **The plan's shape.** The constants describe a plan the way the coordinator sees
 it. Each pipeline has the pipelines it depends on, its source (files, or a buffer:
@@ -1277,9 +1278,9 @@ made, can take every step the code took. `npm run tla -- --traces` runs the 3 qu
 of the recovery test (a shuffle join with aggregates, a broadcast join with a
 `Limit`, a count), each with no stop and with a node stopped after every third step
 (one run per stop), and the runtime filter query, all with one worker per node, as
-the model has, and `Cores` 1, since the code's worker runs one split at a time. It
-first checks that the runs show what they are for (each of the 3 queries has a run
-with a stopped node, and some split ran again), and fails if they do not.
+the model has, on nodes of 1 core, with `Cores` 1. It first checks that the runs
+show what they are for (each of the 3 queries has a run with a stopped node, and
+some split ran again), and fails if they do not.
 
 Each record of a run's trace becomes one or more steps of the model: a split a
 worker ran is a `Start` and a `Finish`, a node stopped is a `StopNode`, a pipeline
@@ -1600,22 +1601,24 @@ not available (another tab holds it, a private window) everything is in memory.
   each pipeline's splits as a grid colored by status and worker; each output
   buffer as partitions × outputs, by holder, with owners and lost outputs;
   lineage: hover a split or an output to see what it reads and what reads it;
-  runtime filters), workers (the timeline, with a lane per worker on its node;
-  each worker with the node it is on, the time its splits took by category, its
-  queues, cached tables, and what its memory manager holds in its memory share and on
-  disk; a worker whose node is gone says so), **nodes** (the machines, the same for
-  every engine: a card per node with its status, cores, memory and disk, the
-  engine's threads on it, the bytes it read, sent and received and moved to and from
-  its disk, a Stop button (a failure: the node is gone now, with every runner on it;
-  only at the latest step), and four charts over simulated time drawn as SVG from the
-  node's series in the state: CPU (busy cores, 0 to 100%), network in and out,
-  disk read and write (bytes per second, scaled to the busiest node), and memory and
-  disk used (against their capacities); every chart has the same time axis, to the
-  latest step's time, and a dashed line at the step shown, so going back in the
-  history shows the charts as they were then (`app/nodes.tsx`, `app/charts.ts`). A
-  gone node's charts are flat from its stop on, but its card's numbers (busy time,
-  bytes moved, peaks) still count the work its units had done ahead of the stop,
-  work that was lost with it and runs again elsewhere),
+  runtime filters), workers (the timeline, with a row per node and a lane per core
+  of its worker; each worker with the node it is on, the split running on each of
+  its cores at the step shown, the time its splits took by category, its queues,
+  cached tables, and what its memory manager holds in its memory share (the node's
+  memory) and on disk; a worker whose node is gone says so), **nodes** (the
+  machines, the same for every engine: a card per node with its status, cores,
+  memory and disk, the engine's threads on it, the bytes it read, sent and received
+  and moved to and from its disk, a Stop button (a failure: the node is gone now,
+  with every runner on it; only at the latest step), and four charts over simulated
+  time drawn as SVG from the node's series in the state: CPU (busy cores, 0 to
+  100%), network in and out, disk read and write (bytes per second, scaled to the
+  busiest node), and memory and disk used (against their capacities); every chart
+  has the same time axis, to the latest step's time, and a dashed line at the step
+  shown, so going back in the history shows the charts as they were then
+  (`app/nodes.tsx`, `app/charts.ts`). A gone node's charts are flat from its stop
+  on, but its card's numbers (busy time, bytes moved, peaks) still count the work
+  its units had done ahead of the stop, work that was lost with it and runs again
+  elsewhere),
   steps (the list,
   filtered by kind, each with its commands and events; click one to go to it),
   trace (one Gantt tree on one time axis from the start of parsing: parse,
