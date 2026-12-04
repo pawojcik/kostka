@@ -27,6 +27,19 @@
 // with the time on the worker's timeline when it was ready; a split that needs it
 // before then waits for it (`waitUntil`), and one that needs it later uses it.
 //
+// Prefetch: while its splits run, the worker reads ahead the input of the splits it
+// has queued, oldest first, one split at a time (`nextPrefetch`, `prefetch`; the
+// infrastructure times it on a lane of its own, while the cores compute): the bytes
+// of a split's data file, and the pieces it reads that are on other nodes (those of
+// a build side only while its hash table is not in the cache). Each part is a block
+// its memory manager holds (kind `prefetch`): in memory if there is room, else on
+// the node's disk, else it is not kept. A running split that needs memory pushes
+// prefetched blocks to disk (or drops them) before pieces. A split that starts reads
+// what was prefetched (from disk, if it spilled; waiting for it, if it is still
+// being read) and reads the rest itself. A copy of a piece stays usable when the
+// piece's node stops after it was read. A split's prefetched blocks are freed when
+// it ends or fails; they are gone with the worker's node.
+//
 // The worker lives on a node, whose accounts and block store it uses (NodeResources).
 // Its memory manager (memory.ts) decides what spills, within the node's whole memory
 // (its share); the worker says what it holds, and keeps the rows of its pieces as
@@ -42,7 +55,7 @@ import { summarize, type FilterKeys } from "../physical/operators/runtime-filter
 import type { PhysicalPlan, Pipeline } from "../physical/pipeline.ts";
 import { PieceLostError, type Assigned, type Command, type OpReport, type UnitReport, type WorkerEvent } from "../protocol.ts";
 import { LocalBuffers, holdKeyOf, type LocalPiece } from "./buffers.ts";
-import { WorkerMemory, type NodeAccount, type SpillSink, type WorkerMemoryState } from "./memory.ts";
+import { WorkerMemory, type NodeAccount, type PrefetchedBlock, type SpillSink, type WorkerMemoryState } from "./memory.ts";
 
 /** The rows of a piece, kept on the worker's node. */
 export interface PieceBlock {
@@ -88,8 +101,12 @@ export interface SplitHooks {
   input(buffer: number, partition: number): readonly PieceRef[];
   filterKeys(filter: number): ReadonlySet<Value> | null;
   collectedKeys(filter: number, keys: Iterable<Value>): void;
-  cache<T>(run: UnitContext, buffer: number, key: string, build: (holdKey: string) => T): { value: T; hit: boolean };
+  cache<T>(run: UnitContext, buffer: number, partition: number, key: string, build: (holdKey: string) => T): { value: T; hit: boolean };
   tableBuilt(text: string): void;
+  /** The split's data file, as prefetched, or null (not prefetched, or dropped). */
+  prefetchedFile(): Prefetched | null;
+  /** A copy of the piece, as prefetched, or null (not prefetched, or dropped). */
+  prefetchedPiece(ref: PieceRef): Prefetched | null;
   hold(run: UnitContext, key: string, kind: HoldKind, label: string, bytes: number, hint?: string): void;
   grow(run: UnitContext, key: string, bytes: number): void;
   release(key: string): void;
@@ -100,16 +117,33 @@ export interface UnitContext extends ExecContext, SpillSink {
   /** Now, in ns, on the timeline of the core it runs on. */
   readonly cursor: number;
   /** Waits until `at` (ns), holding no core: for a hash table another split is
-   * building. */
-  waitUntil(at: number): void;
+   * building (`table`), or for its input being prefetched (`prefetch`). */
+  waitUntil(at: number, waits: "table" | "prefetch"): void;
   /** Ends the split, `finished` or failed: where its time went, and the notes per
    * operator. */
   end(finished: boolean): { start: number; end: number; time: Record<Category, number>; segments: UnitReport["segments"]; notes: Map<Charged, string[]> };
 }
 
-/** Infrastructure a worker needs: the context its splits run in. */
+/** The context a prefetch runs in: the infrastructure times its IO on the worker's
+ * prefetch lane, beside its cores. It pays for what the memory manager writes to
+ * disk (a SpillSink). */
+export interface PrefetchContext extends SpillSink {
+  /** Now, in ns, on the prefetch lane. */
+  readonly cursor: number;
+  /** Reads `bytes` of a data file from shared table storage. */
+  readStorage(bytes: number): void;
+  /** The rows of a piece on another node. Throws PieceLostError if that node is
+   * gone. */
+  fetch(ref: PieceRef): readonly Row[];
+  /** Ends the prefetch; returns when it ended (ns). */
+  end(): number;
+}
+
+/** Infrastructure a worker needs: the context its splits run in, and the one its
+ * prefetches run in. */
 export interface WorkerPorts {
   begin(worker: WorkerNode, work: Work, hooks: SplitHooks, start: number): UnitContext;
+  prefetch(worker: WorkerNode, work: Work, start: number): PrefetchContext;
   /** Wraps an instance so its calls are timed (measured CPU), or returns it as is. */
   instrument(me: Charged, inst: OperatorInstance): OperatorInstance;
   instrumentSource(me: Charged, inst: SourceInstance): SourceInstance;
@@ -122,6 +156,41 @@ interface Chain {
   readonly instances: OperatorInstance[];
 }
 
+/** A part of a queued split's input that the worker read ahead: a block its memory
+ * manager holds (in memory or on disk) until the split ends, unless it drops it. */
+export interface Prefetched extends PrefetchedBlock {
+  /** A copy of the piece's rows, or null for a data file's bytes (its rows are the
+   * source's to load: the prefetch pays for reading them from storage). */
+  readonly rows: readonly Row[] | null;
+  /** When its bytes were read, in ns on the worker's prefetch lane: a copy of a
+   * piece is usable after its node stops only if it was read before. */
+  readonly readAt: number;
+  /** When it was held (in memory, or written to disk), in ns: a split that starts
+   * earlier waits for it. */
+  readyAt: number;
+}
+
+/** What the worker read ahead for a queued split. */
+export interface Prefetch {
+  /** Its data file's bytes, or null (no data file, nothing to read, or not kept). */
+  file: Prefetched | null;
+  /** Copies of the pieces on other nodes it reads, by `pieceKey`. */
+  readonly pieces: Map<string, Prefetched>;
+  /** The keys its blocks are held under: freed when the split ends or fails. */
+  readonly keys: string[];
+  /** Parts it did not keep: no room in memory or on disk, or their node was gone. */
+  skipped: number;
+  /** When it began and ended, in ns on the prefetch lane. */
+  readonly start: number;
+  end: number;
+}
+
+/** A part of a split's input to read ahead. */
+type PrefetchPart = { readonly kind: "file"; readonly bytes: number } | { readonly kind: "piece"; readonly ref: PieceRef };
+
+/** A piece's name on the worker's prefetch: the worker that wrote it and its id there. */
+const pieceKey = (ref: PieceRef) => `W${ref.worker}:${ref.id}`;
+
 /** A queued split. */
 export interface Work {
   readonly pipeline: Pipeline;
@@ -132,10 +201,14 @@ export interface Work {
    * splits that arrive at the same time still have an order. */
   readonly order: number;
   chain?: Chain;
+  /** What the worker read ahead for it, once it did. */
+  prefetch?: Prefetch;
 }
 
 interface Cached {
   readonly buffer: number;
+  /** The partition of the buffer it was built from. */
+  readonly partition: number;
   readonly key: string;
   readonly value: unknown;
   readonly holdKey: string;
@@ -267,6 +340,83 @@ export class WorkerNode {
     return { ops, source: this.ports.instrumentSource(ops[0]!, p.source.instance(ops[0]!)), instances };
   }
 
+  // --- prefetching the next splits' input -------------------------------------------
+
+  /** The queued split whose input it would read ahead next: of those not prefetched
+   * yet that have input to read ahead, the one that arrived first. */
+  nextPrefetch(): Work | null {
+    if (this.gone) return null;
+    let best: Work | null = null;
+    for (const q of this.queues.values()) {
+      for (const w of q) if (!w.prefetch && (!best || w.order < best.order) && this.toPrefetch(w).length) best = w;
+    }
+    return best;
+  }
+
+  /** What of a queued split's input it reads ahead: its data file's bytes, and the
+   * pieces it reads on other nodes (a piece this worker wrote is on its own node:
+   * reading it later costs no network). The pieces of a build side only while its
+   * hash table is not in the cache: once it is, the split reads none of them. */
+  private toPrefetch(work: Work): PrefetchPart[] {
+    const parts: PrefetchPart[] = [];
+    const a = work.assigned;
+    const r = work.pipeline.source.reading();
+    if (r.kind === "files" && a.split.kind === "file") {
+      const bytes = r.bytes(a.split.file);
+      if (bytes > 0) parts.push({ kind: "file", bytes });
+    }
+    for (const ref of a.pieces) if (ref.worker !== this.id) parts.push({ kind: "piece", ref });
+    for (const i of a.inputs) {
+      if ([...this.cache.values()].some((c) => c.buffer === i.buffer && c.partition === i.partition)) continue;
+      for (const ref of i.pieces) if (ref.worker !== this.id) parts.push({ kind: "piece", ref });
+    }
+    return parts;
+  }
+
+  /** Reads ahead the input of queued split `work` (the one `nextPrefetch` gave),
+   * from `start` on its prefetch lane. Each part goes where the memory manager has
+   * room for it; a part with no room anywhere, or on a node that is gone, is not read,
+   * and the split reads it itself when it starts. */
+  prefetch(work: Work, start: number): void {
+    const q = this.queues.get(work.pipeline.index);
+    if (this.gone || !q?.includes(work)) throw internal(`W${this.id} prefetches split ${work.assigned.split.id}, which is not queued on it`);
+    if (work.prefetch) throw internal(`W${this.id} prefetches split ${work.assigned.split.id} twice`);
+    const ctx = this.ports.prefetch(this, work, start);
+    const pf: Prefetch = { file: null, pieces: new Map(), keys: [], skipped: 0, start: ctx.cursor, end: ctx.cursor };
+    work.prefetch = pf;
+    const s = work.assigned.split;
+    const label = `P${work.pipeline.index} prefetched input`;
+    this.toPrefetch(work).forEach((part, i) => {
+      const bytes = part.kind === "file" ? part.bytes : part.ref.bytes;
+      // read only what can be kept: a part with no room anywhere is not read at all
+      if (this.memory.wherePrefetch(bytes) === "dropped") {
+        pf.skipped++;
+        return;
+      }
+      let rows: readonly Row[] | null = null;
+      if (part.kind === "file") ctx.readStorage(bytes);
+      else {
+        try {
+          rows = ctx.fetch(part.ref);
+        } catch (e) {
+          // its node is gone: the split reads it when it starts, and fails then
+          if (!(e instanceof PieceLostError)) throw e;
+          pf.skipped++;
+          return;
+        }
+      }
+      const block: Prefetched = { bytes, rows, readAt: ctx.cursor, readyAt: ctx.cursor, spilled: false, dropped: false };
+      const key = `prefetch:S${s.id}:a${work.assigned.attempt}:${i}`;
+      // reading it changed nothing the memory manager holds: it still fits where it did
+      if (this.memory.holdPrefetch(ctx, key, label, block) === "dropped") throw internal(`W${this.id} read ahead ${key}, and then had no room for it`);
+      block.readyAt = ctx.cursor;
+      pf.keys.push(key);
+      if (part.kind === "file") pf.file = block;
+      else pf.pieces.set(pieceKey(part.ref), block);
+    });
+    pf.end = ctx.end();
+  }
+
   /** Runs a split starting at `start`; returns when it ended, and the error if it
    * failed for good (a lost piece is not one: the split can run again). */
   run(work: Work, start: number): { end: number; error: Error | null } {
@@ -328,11 +478,11 @@ export class WorkerNode {
   }
 
   /** What the worker holds, for the workbench: queues, cache, pieces and memory. */
-  state(): { worker: number; queued: { pipeline: number; splits: { id: number; attempt: number }[] }[]; cache: { key: string; buffer: number; hits: number }[]; pieces: ReturnType<LocalBuffers["counts"]>; memory: WorkerMemoryState } {
+  state(): { worker: number; queued: { pipeline: number; splits: { id: number; attempt: number; prefetch: PrefetchState | null }[] }[]; cache: { key: string; buffer: number; hits: number }[]; pieces: ReturnType<LocalBuffers["counts"]>; memory: WorkerMemoryState } {
     if (this.gone) return { worker: this.id, queued: [], cache: [], pieces: this.buffers.counts(), memory: this.memory.state() };
     return {
       worker: this.id, memory: this.memory.state(),
-      queued: [...this.queues].filter(([, q]) => q.length).map(([pipeline, q]) => ({ pipeline, splits: q.map((w) => ({ id: w.assigned.split.id, attempt: w.assigned.attempt })) })),
+      queued: [...this.queues].filter(([, q]) => q.length).map(([pipeline, q]) => ({ pipeline, splits: q.map((w) => ({ id: w.assigned.split.id, attempt: w.assigned.attempt, prefetch: prefetchState(w.prefetch) })) })),
       cache: [...this.cache.values()].map((c) => ({ key: c.key, buffer: c.buffer, hits: c.hits })),
       pieces: this.buffers.counts(),
     };
@@ -348,7 +498,7 @@ class SplitRun {
   readonly result: Row[] = [];
   readonly tables: string[] = [];
   private readonly w: WorkerNode;
-  private readonly work: Work;
+  readonly work: Work;
 
   constructor(w: WorkerNode, work: Work) {
     this.w = w;
@@ -375,23 +525,32 @@ class SplitRun {
         for (const k of keys) set.add(k);
         u.collected.set(filter, set);
       },
-      cache<T>(run: UnitContext, buffer: number, key: string, build: (holdKey: string) => T) {
+      cache<T>(run: UnitContext, buffer: number, partition: number, key: string, build: (holdKey: string) => T) {
         const c = w.cache.get(key);
         if (c) {
+          if (c.buffer !== buffer || c.partition !== partition) throw internal(`W${w.id} cached ${key} from partition ${c.partition} of B${c.buffer}, not from partition ${partition} of B${buffer}`);
           c.hits++;
           // another split on the worker built it: wait until it was ready
-          run.waitUntil(c.readyAt);
+          run.waitUntil(c.readyAt, "table");
           return { value: c.value as T, hit: true };
         }
         const holdKey = `cache:${key}`;
         const value = build(holdKey);
         // the table outlives the split: its memory is the cache's now
         u.holds.delete(holdKey);
-        w.cache.set(key, { buffer, key, value, holdKey, readyAt: run.cursor, hits: 0 });
+        w.cache.set(key, { buffer, partition, key, value, holdKey, readyAt: run.cursor, hits: 0 });
         return { value, hit: false };
       },
       tableBuilt(text) {
         u.tables.push(text);
+      },
+      prefetchedFile() {
+        const f = u.work.prefetch?.file;
+        return f && !f.dropped ? f : null;
+      },
+      prefetchedPiece(ref) {
+        const p = u.work.prefetch?.pieces.get(pieceKey(ref));
+        return p && !p.dropped ? p : null;
       },
       hold(run, key, kind, label, bytes, hint) {
         w.memory.hold(run, key, kind, label, bytes, null, advice(hint));
@@ -407,10 +566,12 @@ class SplitRun {
     };
   }
 
-  /** The split is done: what it still holds (a sink stopped early) is freed. */
+  /** The split is done: what it still holds (a sink stopped early), and the input
+   * prefetched for it, is freed. */
   close(): void {
     for (const k of this.holds) this.w.memory.release(k);
     this.holds.clear();
+    for (const k of this.work.prefetch?.keys ?? []) this.w.memory.release(k);
   }
 
   /** The split failed: undo it, so it can run again from scratch. */
@@ -423,4 +584,27 @@ class SplitRun {
     this.w.buffers.drop(this.written);
     this.written.length = 0;
   }
+}
+
+/** A queued split's prefetch, for the workbench: when it ran on the prefetch lane,
+ * the bytes it holds in memory and on disk, and the parts it did not keep (no room,
+ * a node gone, or dropped since to make room). */
+export interface PrefetchState {
+  readonly start_ms: number;
+  readonly end_ms: number;
+  readonly memory: number;
+  readonly disk: number;
+  readonly dropped: number;
+}
+
+function prefetchState(p: Prefetch | undefined): PrefetchState | null {
+  if (!p) return null;
+  const blocks = [...(p.file ? [p.file] : []), ...p.pieces.values()];
+  const kept = blocks.filter((b) => !b.dropped);
+  const sum = (bs: readonly Prefetched[]) => bs.reduce((a, b) => a + b.bytes, 0);
+  return {
+    start_ms: p.start / 1e6, end_ms: p.end / 1e6,
+    memory: sum(kept.filter((b) => !b.spilled)), disk: sum(kept.filter((b) => b.spilled)),
+    dropped: p.skipped + blocks.length - kept.length,
+  };
 }

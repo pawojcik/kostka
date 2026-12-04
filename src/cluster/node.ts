@@ -34,7 +34,7 @@ import type { BlockStore } from "./blocks.ts";
 import { Account, type AccountFrame } from "./account.ts";
 import { MetricsLog, type MetricResource, type NodeMetrics } from "./metrics.ts";
 import { Resource } from "./resource.ts";
-import { Thread } from "./thread.ts";
+import { Thread, type UnitOutcome } from "./thread.ts";
 
 export { CATEGORIES, type Category };
 
@@ -115,6 +115,12 @@ export class Node {
     return this.stoppedAt === null;
   }
 
+  /** When the node stopped (ns), or null while it is up: what another node read
+   * from it before then was read, what it would have read after never was. */
+  get stopped(): number | null {
+    return this.stoppedAt;
+  }
+
   /** The node fails at `at` (ns), with everything on it: its accounts drop to 0 (what
    * was in its memory and on its disk is gone), and its metrics show nothing after
    * `at`, from the step being recorded now on. Its threads run nothing more: the loop
@@ -192,10 +198,11 @@ export class Node {
   }
 
   /** Called by a thread when its unit ends, with the unit's time. A unit that failed
-   * only took the time: it counts in neither the runs nor the time. */
-  ended(time: Readonly<Record<Category, number>>, finished: boolean): void {
-    if (!finished) return;
-    this.runs++;
+   * only took the time: it counts in neither the runs nor the time. One that did work
+   * ahead for another counts in the time, not the runs. */
+  ended(time: Readonly<Record<Category, number>>, outcome: UnitOutcome): void {
+    if (outcome === "failed") return;
+    if (outcome === "finished") this.runs++;
     for (const c of CATEGORIES) this.time[c] += time[c];
   }
 

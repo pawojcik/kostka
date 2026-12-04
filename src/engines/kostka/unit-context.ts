@@ -6,6 +6,12 @@
 // books both nodes' networks); and it passes the rest (pieces written,
 // memory, inputs, filters, the cache, results) to the worker.
 //
+// What the worker prefetched for the split is read from the worker's copy instead:
+// nothing to pay if it is in memory, a read of the node's disk if it spilled, and a
+// wait if it is still being read. The prefetch itself runs in a PrefetchRun: a unit
+// on the worker's prefetch thread, which books the node's network, storage and disk
+// as a split does, while the worker's cores compute.
+//
 // CPU time is either the cost model's (operators report it with `cpu()`), or
 // measured: every operator instance is wrapped (`timed`), and the context keeps a
 // stack of the operators running. The time between two events (an operator called
@@ -23,9 +29,9 @@ import type { CpuMode } from "../../cluster/config.ts";
 import type { Category } from "../../core/time.ts";
 import type { Unit } from "../../cluster/thread.ts";
 import type { Node } from "../../cluster/node.ts";
-import { BlockLostError, type DataPlane } from "../../cluster/blocks.ts";
+import { BlockLostError, type Block, type DataPlane } from "../../cluster/blocks.ts";
 import { PieceLostError } from "./protocol.ts";
-import type { SplitHooks, UnitContext, Work } from "./worker/worker.ts";
+import type { PrefetchContext, Prefetched, SplitHooks, UnitContext, Work } from "./worker/worker.ts";
 
 export class RunContext implements UnitContext {
   readonly worker: number;
@@ -127,7 +133,21 @@ export class RunContext implements UnitContext {
   }
 
   readStorage(bytes: number, op: Charged): void {
-    this.addIo("storage", op, (u) => u.readTable(bytes));
+    const pre = this.hooks.prefetchedFile();
+    if (!pre) {
+      this.addIo("storage", op, (u) => u.readTable(bytes));
+      return;
+    }
+    // the worker prefetched the bytes its source reads: check it on both sides
+    if (pre.bytes !== bytes) throw internal(`split ${this.split.id} reads ${bytes} bytes of its data file, but ${pre.bytes} were prefetched`);
+    this.fromPrefetch(pre, op);
+  }
+
+  /** Reads a prefetched block: waits for it if it is still being read, and reads it
+   * from the node's disk if it spilled there. */
+  private fromPrefetch(pre: Prefetched, op: Charged): void {
+    this.waitUntil(pre.readyAt, "prefetch");
+    if (pre.spilled) this.addIo("spill_read", op, (u) => u.disk("read", pre.bytes));
   }
 
   pieces(): readonly PieceRef[] {
@@ -137,22 +157,23 @@ export class RunContext implements UnitContext {
   fetch(ref: PieceRef, op: Charged): readonly Row[] {
     // the piece is on the node of the worker that wrote it
     const from = this.nodeOf(ref.worker);
-    const block = this.aside(() => {
-      try {
-        return this.plane.read(from, ref.id);
-      } catch (e) {
-        // the worker's view of a block gone with its node
-        if (e instanceof BlockLostError) throw new PieceLostError(ref);
-        throw e;
-      }
-    });
-    const share = ref.bytes;
-    if (block.spilled) this.addIo("spill_read", op, (u) => u.disk("read", share));
-    // from another node: its network out and this node's network in, together; a
-    // piece written by a worker on this node is read here, with no network
-    if (from !== this.nodeOf(this.worker)) this.addIo("network", op, (u) => u.transfer(this.plane.holder(from), share));
-    op.metrics.bytesIn += share;
-    return block.rows;
+    const pre = this.hooks.prefetchedPiece(ref);
+    let rows: readonly Row[];
+    if (pre) {
+      // a copy the worker read ahead: usable even if the piece's node stopped since,
+      // but not if it stopped before the copy was read (that read never happened)
+      const stopped = this.plane.holder(from).stopped;
+      if (stopped !== null && stopped < pre.readAt) throw new PieceLostError(ref);
+      if (!pre.rows || pre.bytes !== ref.bytes) throw internal(`the copy of piece ${ref.id} of W${ref.worker} prefetched for split ${this.split.id} is not that piece`);
+      this.fromPrefetch(pre, op);
+      rows = pre.rows;
+    } else {
+      const block = this.aside(() => pieceBlock(this.plane, from, ref));
+      readPiece(this.plane, block, from, this.nodeOf(this.worker), ref, (kind, io) => this.addIo(kind, op, io));
+      rows = block.rows;
+    }
+    op.metrics.bytesIn += ref.bytes;
+    return rows;
   }
 
   store(buffer: OutputBuffer, partition: number, rows: Row[], op: Charged): PieceRef {
@@ -180,13 +201,13 @@ export class RunContext implements UnitContext {
     this.hooks.collectedKeys(filter, keys);
   }
 
-  cache<T>(buffer: number, key: string, build: (holdKey: string) => T): { value: T; hit: boolean } {
-    return this.hooks.cache(this, buffer, key, build);
+  cache<T>(buffer: number, partition: number, key: string, build: (holdKey: string) => T): { value: T; hit: boolean } {
+    return this.hooks.cache(this, buffer, partition, key, build);
   }
 
-  waitUntil(at: number): void {
+  waitUntil(at: number, waits: "table" | "prefetch"): void {
     this.lap();
-    this.unit.waitUntil(at);
+    this.unit.waitUntil(at, waits);
   }
 
   hold(key: string, kind: HoldKind, label: string, bytes: number, op: Charged, hint?: string): void {
@@ -252,4 +273,69 @@ export function timedSource(op: Charged, inst: SourceInstance): SourceInstance {
     next: (ctx) => asOp(op, ctx, () => inst.next(ctx)),
     state: inst.state,
   };
+}
+
+/** The block of piece `ref`, on node `from`. Throws PieceLostError if that node is
+ * gone. */
+function pieceBlock(plane: DataPlane<Node>, from: number, ref: PieceRef): Block {
+  try {
+    return plane.read(from, ref.id);
+  } catch (e) {
+    // the worker's view of a block gone with its node
+    if (e instanceof BlockLostError) throw new PieceLostError(ref);
+    throw e;
+  }
+}
+
+/** Charges reading piece `ref`'s block, on node `from`, to a unit on node `here`: a
+ * disk read if it spilled; from another node, its network out and this node's
+ * network in, together. A piece written by a worker on this node is read here, with
+ * no network. */
+function readPiece(plane: DataPlane<Node>, block: Block, from: number, here: number, ref: PieceRef, charge: (kind: "spill_read" | "network", io: (unit: Unit) => number) => void): void {
+  if (block.spilled) charge("spill_read", (u) => u.disk("read", ref.bytes));
+  if (from !== here) charge("network", (u) => u.transfer(plane.holder(from), ref.bytes));
+}
+
+/** The context a worker's prefetch runs in on the simulated cluster: its IO is laid
+ * out as a unit on the worker's prefetch thread, beside the threads of its cores. It
+ * books the node's network, storage and disk like a split's IO does, and waits for
+ * them when they are busy; it does no CPU work. */
+export class PrefetchRun implements PrefetchContext {
+  private readonly unit: Unit;
+  /** The node the worker is on. */
+  private readonly here: number;
+  /** The node a worker is on: where its pieces are read from. */
+  private readonly nodeOf: (worker: number) => number;
+  private readonly plane: DataPlane<Node>;
+
+  constructor(unit: Unit, worker: number, nodeOf: (worker: number) => number, plane: DataPlane<Node>) {
+    this.unit = unit;
+    this.here = nodeOf(worker);
+    this.nodeOf = nodeOf;
+    this.plane = plane;
+  }
+
+  get cursor(): number {
+    return this.unit.cursor;
+  }
+
+  readStorage(bytes: number): void {
+    this.unit.readTable(bytes);
+  }
+
+  fetch(ref: PieceRef): readonly Row[] {
+    const from = this.nodeOf(ref.worker);
+    if (from === this.here) throw internal(`a prefetch reads piece ${ref.id} of W${ref.worker}, which is on its own node: it needs no reading ahead`);
+    const block = pieceBlock(this.plane, from, ref);
+    readPiece(this.plane, block, from, this.here, ref, (_, io) => io(this.unit));
+    return block.rows;
+  }
+
+  spillWrite(bytes: number): void {
+    this.unit.disk("write", bytes);
+  }
+
+  end(): number {
+    return this.unit.endAhead().end;
+  }
 }

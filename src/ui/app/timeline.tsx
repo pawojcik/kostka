@@ -1,10 +1,11 @@
 // The timeline: a row per node and, inside it, a lane per thread, on the simulated
 // clock. A thread is the engine's lane on its node (a kostka worker, a Spark task
-// slot), named by the engine's views (engines/views.ts). Each unit of work is a
-// rectangle in its thread's lane, drawn as its engine says; the time it spent
-// waiting for one of the node's cores, its network, its disk or a hash table another
-// unit is building is hatched, a pattern for each, with a legend (the last only when
-// a unit waited for one). The line is the thread's clock: when it is free again.
+// slot, or a kostka worker's prefetch lane), named by the engine's views
+// (engines/views.ts). Each unit of work is a rectangle in its thread's lane, drawn as
+// its engine says; the time it spent waiting for one of the node's cores, its
+// network, its disk, a hash table another unit is building or its input being
+// prefetched is hatched, a pattern for each, with a legend (the last two only when a
+// unit waited for one). The line is the thread's clock: when it is free again.
 // (The Stop button, which stops a node, is on the Nodes tab: nodes.tsx.)
 
 import type { Json, Query } from "./store.ts";
@@ -12,7 +13,7 @@ import { ms } from "./format.ts";
 import { viewsOf } from "./engines/index.ts";
 
 /** What a unit can wait for, as its segments name it, and how the legend says it. */
-const WAITS = [["wait:cpu", "waiting for a core"], ["wait:network", "waiting for the network"], ["wait:disk", "waiting for the disk"], ["wait:table", "waiting for a hash table another split is building"]] as const;
+const WAITS = [["wait:cpu", "waiting for a core"], ["wait:network", "waiting for the network"], ["wait:disk", "waiting for the disk"], ["wait:table", "waiting for a hash table another split is building"], ["wait:prefetch", "waiting for its input, still being prefetched"]] as const;
 /** Waits the legend always shows; the others only when a unit waited for one. */
 const ALWAYS = new Set(["wait:cpu", "wait:network", "wait:disk"]);
 /** The CSS class of a wait segment's hatching ("wait:cpu" -> "wait-cpu"). */

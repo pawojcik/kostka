@@ -145,7 +145,7 @@ const SCENARIOS: Scenario[] = [
       see("What the step did", "banner", () => <>This banner says what the step shown did, with the messages it sent. Step again whenever you like: each step is kept.</>),
       act("A wave at a time", "wave", "Click Wave.", (t) => since(t, "wave") >= 1,
         () => <>A wave runs until every core of a worker that has work has processed one more split.</>),
-      see("What the wave did", "timeline", () => <>The timeline has a row per node, with a lane per core of its worker (these nodes have one), and a rectangle per split it ran, colored by pipeline. P1 can only start once each worker can build the zones hash table.</>),
+      see("What the wave did", "timeline", () => <>The timeline has a row per node, with a lane per core of its worker (these nodes have one), and a rectangle per split it ran, colored by pipeline. The last lane is the worker's <B>prefetch</B>: while a split computes, the worker reads the input of its next split ahead (the lighter, dashed rectangles), so that split pays less IO when it starts. P1 can only start once each worker can build the zones hash table.</>),
       openTab("state", "Query state", () => <>The Query state shows the query as the coordinator sees it.</>),
       see("Splits and outputs", "state-pipes", () => <>Each square is a split, colored by the worker that ran it: P1 has one per data file of trips. Below are the output buffers: what each split wrote to each partition, and which worker holds it. Hover over a square to see where it came from.</>),
       runToEnd(() => <>Now let it finish.</>),

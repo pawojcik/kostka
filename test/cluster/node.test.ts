@@ -1,8 +1,9 @@
 // A node's cores, network and disk, used by threads (cluster/node.ts, thread.ts), with
 // no engine: a unit waits for a core only for its CPU work, for the network only for
 // its transfers and for the disk only for its disk IO, each wait in a segment that
-// names what it waited for (and `waitUntil`, for a hash table another unit builds,
-// holds none); table reads come in over the network.
+// names what it waited for (and `waitUntil`, for a hash table another unit builds
+// or input it reads ahead, holds none); table reads come in over the network; a unit
+// that did work ahead for another counts in the node's time, not its runs.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { IO_PROFILES, ioCost, tableReadCost, type IOProfile } from "../../src/cluster/config.ts";
@@ -131,8 +132,8 @@ describe("a node's network and disk", () => {
     const n = node(1);
     const disk = ioCost(cloud, "disk", MB);
     const a = n.thread().begin(0), b = n.thread().begin(0);
-    a.waitUntil(5 * disk);
-    a.waitUntil(disk);
+    a.waitUntil(5 * disk, "table");
+    a.waitUntil(disk, "table");
     // b's disk read is not delayed by a's wait: a holds no resource meanwhile
     b.disk("read", MB);
     a.disk("read", MB);
@@ -181,7 +182,7 @@ describe("a thread", () => {
     const other = n.thread();
     assert.equal(other.id, 1);
     const stray = th.begin(20);
-    assert.throws(() => other.ended(stray, { start: 20, end: 20, time: stray.time, segments: [], peers: [] }, true), /not running that unit/);
+    assert.throws(() => other.ended(stray, { start: 20, end: 20, time: stray.time, segments: [], peers: [] }, "finished"), /not running that unit/);
   });
 
   test("Node.forget(t): each of its four resources refuses a booking before t", () => {
@@ -200,6 +201,20 @@ describe("a thread", () => {
     assert.equal(n.runs, 0);
     assert.equal(n.time.cpu, 0);
     assert.equal(th.clock, 3e6);
+  });
+
+  test("a unit that did work ahead for another counts in the node's time, not its runs; a wait for it is wait:prefetch", () => {
+    const n = node(1);
+    const disk = ioCost(cloud, "disk", MB);
+    const ahead = n.thread().begin(0);
+    ahead.disk("write", MB);
+    assert.equal(ahead.endAhead().end, disk);
+    assert.equal(n.runs, 0);
+    assert.equal(n.time.spill_write, disk);
+    const u = n.thread().begin(0);
+    u.waitUntil(disk, "prefetch");
+    assert.deepEqual(u.end(true).segments, [["wait:prefetch", 0, disk]]);
+    assert.equal(n.runs, 1);
   });
 
   test("frame(): plain data with the node's cores and each thread's clock", () => {

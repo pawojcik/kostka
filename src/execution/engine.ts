@@ -76,8 +76,9 @@ export interface UnitFrame {
   /** Why it failed, if it did. */
   readonly failed: string | null;
   /** Where its time went on its thread's timeline, in ms: CPU, IO, and waits for a
-   * core, the network, the disk or a hash table another unit is building
-   * ("wait:cpu", "wait:network", "wait:disk", "wait:table"). */
+   * core, the network, the disk, a hash table another unit is building, or input
+   * another unit reads ahead for it ("wait:cpu", "wait:network", "wait:disk",
+   * "wait:table", "wait:prefetch"). */
   readonly segments: readonly (readonly [kind: SegmentKind, start_ms: number, end_ms: number])[];
 }
 

@@ -359,7 +359,7 @@ export function SelPanel({ q, state }: { q: Query; state: Json }) {
     const f = findOp(state, String(s.id));
     if (!f) return null;
     const [p, o] = f;
-    const notes = (state.units ?? []).filter((u: Json) => u.pipeline === p.index).flatMap((u: Json) => u.ops[p.ops.indexOf(o)]?.notes ?? []).slice(-6);
+    const notes = (state.units ?? []).filter((u: Json) => !u.prefetch && u.pipeline === p.index).flatMap((u: Json) => u.ops[p.ops.indexOf(o)]?.notes ?? []).slice(-6);
     return (
       <section class="panel stack">
         <div class="row"><h3 class="grow"><i class={`sw ${pc(p.index)}`} /> {o.id} {o.label}</h3><button class="x" onClick={() => { q.sel = null; update(); }}>×</button></div>
@@ -382,7 +382,7 @@ export function SelPanel({ q, state }: { q: Query; state: Json }) {
 }
 
 function PipePanel({ q, state, p }: { q: Query; state: Json; p: Json }) {
-  const runs = state.units.filter((u: Json) => u.pipeline === p.index);
+  const runs = state.units.filter((u: Json) => !u.prefetch && u.pipeline === p.index);
   const by = new Map<number, number>();
   for (const u of runs) by.set(u.worker, (by.get(u.worker) ?? 0) + 1);
   const queued = state.splits.filter((x: Json) => x.pipeline === p.index && x.status === "queued");

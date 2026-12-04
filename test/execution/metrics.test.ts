@@ -90,10 +90,10 @@ describe("every node's metrics, in every engine", async () => {
       // can be compared span by span
       let compared = 0;
       // stop, at many steps, a node whose disk holds blocks then; the local tier stops
-      // once, where the node has work booked past the stop: after 2 steps with kostka,
+      // once, where the node has work booked past the stop: after 3 steps with kostka,
       // after 4 with the Spark-style engine
       const done = await stepsToDone(db.compile(sql, { engine, cluster }).start());
-      const stops = pick(Array.from({ length: 11 }, (_, i) => i + 1).filter((k) => k < done), (k) => k === (engine === "kostka" ? 2 : 4));
+      const stops = pick(Array.from({ length: 11 }, (_, i) => i + 1).filter((k) => k < done), (k) => k === (engine === "kostka" ? 3 : 4));
       let reached = 0;
       for (const k of stops) {
         const e = db.compile(sql, { engine, cluster }).start();

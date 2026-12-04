@@ -72,11 +72,11 @@ src/
         operators/  scan, streaming (filter, project, limit), aggregate, join, sort,
                   buffer sinks and sources, runtime filters
       coordinator/  the coordinator, its QueryState and recovery (domain)
-      worker/   workers: split queues, their pieces, the cache (domain)
+      worker/   workers: split queues, prefetch, their pieces, the cache (domain)
       protocol.ts  commands and events
       sim.ts    SimExecution: the coordinator, and its workers placed on the nodes
       trace.ts  exportTrace: a run in the terms of the model (tla/)
-      unit-context.ts  the context a split runs in: time, IO, fetching pieces
+      unit-context.ts  the context a split (or a prefetch) runs in: time, IO, pieces
     spark/      the Spark-style engine: engine.ts (its settings and kinds of step)
       physical/   the planner, the Spark operators (operators/), the cut into jobs
                   and stages, the TaskContext operators run in
@@ -588,20 +588,41 @@ of P1 that W0 runs.
   and pays for what its memory spills. A hash table two running splits need is
   built once: the first builds and caches it, and the second waits for it
   (`wait:table` on the timeline) or uses it, if it is built.
+- **Prefetch**: while its splits run, the worker reads ahead the input of the
+  splits it has queued, the oldest first, one split at a time, on a thread of its
+  own (its **prefetch** lane on the timeline, after its cores): the bytes of a
+  split's data file, and the pieces it reads that are on other nodes (the pieces of
+  a build side only while its hash table is not in the cache; a piece on its own
+  node costs no network, so it is not read ahead). The prefetch uses the node's
+  storage, network and disk like a split does, and waits for them when a running
+  split uses them, but no core: so it reads while the cores compute. Each part it
+  reads is a block its memory manager holds: in memory if there is room, else on the
+  node's disk, else it is not read at all. A split that starts reads what was
+  prefetched from the worker's copy: from memory for free, or from the node's disk
+  (a spill read) if it went there, and waits (`wait:prefetch`) for a part still
+  being read; it reads the rest itself, so it pays only the IO that is left. A copy
+  of a piece stays usable when the piece's node stops after it was read: the split
+  finishes with it. A piece not read yet when its node stopped (not prefetched, or
+  still being read then) fails the split with `SplitFailed` (lost), as before. A
+  split's prefetched blocks are freed when it ends or fails; when the worker's own
+  node stops they are gone with it. A prefetch never fails the query.
 - **The worker's memory manager** (`worker/memory.ts`) decides what spills. The
-  worker holds its pieces and its state (hash tables, groups, sort buffers) there,
-  within its **memory share**: all of its node's memory. It reserves what it holds
-  on the node's memory and disk accounts, through an interface it defines
-  (`NodeAccount`). When something new doesn't fit, pieces spill to the node's disk,
-  oldest first; a piece that still doesn't fit goes straight to disk; state that
-  cannot fit fails the split that holds it (only that one: the others go on) with
-  `OutOfMemoryError`, naming the share ("W0 (on node 0) ran out of memory: a hash
-  table needs 3.0 MB, but only 1.0 MB of its 4.0 MB are free … Give the workers
-  more memory …"), and a piece that doesn't fit on the disk with the disk's
-  `OutOfDiskError`. The simulation runs a worker's splits one after another, even
-  when their times overlap on two cores, so the state of two running splits is
-  never held at once: each may use the node's whole memory. The pieces they wrote
-  stay held, and count against it.
+  worker holds its pieces, the input it prefetched, and its state (hash tables,
+  groups, sort buffers) there, within its **memory share**: all of its node's
+  memory. It reserves what it holds on the node's memory and disk accounts, through
+  an interface it defines (`NodeAccount`). When something new doesn't fit,
+  prefetched blocks go to the node's disk first (or are dropped, if the disk has no
+  room for them: their split reads that input itself), then pieces spill, oldest
+  first; a piece that still doesn't fit goes straight to disk, dropping prefetched
+  blocks there if it must; state that cannot fit fails the split that holds it (only
+  that one: the others go on) with `OutOfMemoryError`, naming the share ("W0 (on
+  node 0) ran out of memory: a hash table needs 3.0 MB, but only 1.0 MB of its 4.0
+  MB are free … Give the workers more memory …"), and a piece that doesn't fit on
+  the disk with the disk's `OutOfDiskError`. A prefetch goes into memory only if it
+  fits without pushing anything out. The simulation runs a worker's splits one after
+  another, even when their times overlap on two cores, so the state of two running
+  splits is never held at once: each may use the node's whole memory. The pieces
+  they wrote, and the prefetched blocks, stay held, and count against it.
 
 Commands (coordinator → worker) and events (→ coordinator), `engines/kostka/protocol.ts`:
 
@@ -717,19 +738,21 @@ workers to it.
   `network_in`. Messages to and from the scheduler, and table reads, book only the
   node's own end: the scheduler and the shared storage are not machines here.
 - **Threads** (`thread.ts`): an engine starts the threads it needs on a node (kostka
-  one per core, Spark one per task slot). A thread runs one **unit** of work at a
-  time (for kostka, a split), on its own clock. A thread is not a core: its unit
-  asks the node for each piece of work in turn, and each piece starts at the
-  earliest time, from the unit's cursor on, when its resource is free for as long
-  as it takes. So a unit waits for a core only for its CPU work, for the network
-  only for its transfers, and for the disk only for its disk IO, and it holds no
-  core while it waits for or does IO. A unit is laid out as segments of CPU, storage
-  read, network, spill write and spill read, and the time it waited is a **wait**
-  segment that names what it waited for: `wait:cpu`, `wait:network` or `wait:disk`;
-  or `wait:table`, for a hash table another unit on the node is building
-  (`Unit.waitUntil`: it holds no resource meanwhile). On a node with 2 cores and 6
-  threads, at most 2 units do CPU work at once; the others wait for a core, or use
-  the network or the disk meanwhile.
+  one per core and one for prefetches, Spark one per task slot). A thread runs one
+  **unit** of work at a time (for kostka, a split or a prefetch), on its own clock.
+  A thread is not a core: its unit asks the node for each piece of work in turn,
+  and each piece starts at the earliest time, from the unit's cursor on, when its
+  resource is free for as long as it takes. So a unit waits for a core only for its
+  CPU work, for the network only for its transfers, and for the disk only for its
+  disk IO, and it holds no core while it waits for or does IO. A unit is laid out
+  as segments of CPU, storage read, network, spill write and spill read, and the
+  time it waited is a **wait** segment that names what it waited for: `wait:cpu`,
+  `wait:network` or `wait:disk`; or `wait:table`, for a hash table another unit on
+  the node is building, or `wait:prefetch`, for its input another unit is reading
+  ahead for it (`Unit.waitUntil`: it holds no resource meanwhile). A unit that did
+  work ahead for another (kostka's prefetch) counts in its node's time, not in its
+  runs. On a node with 2 cores and 6 threads, at most 2 units do CPU work at once;
+  the others wait for a core, or use the network or the disk meanwhile.
 - **Transport and executor** (`loop.ts`, the `EventLoop`): events go through a queue
   ordered by simulated time, so the scheduler (kostka's coordinator) handles them in
   the order they happened; commands reach a node at once. A thread runs a unit when
@@ -905,9 +928,9 @@ sets it to 2 × cores: one running and one next per core). A worker
 the model, so only its effect is modeled: a split may have taken a copy of a piece
 before the piece's node stopped, and then its read of that piece succeeds instead of
 failing with lost. The code has one worker per node, running a split per core, with
-the coordinator's limit of 2 × cores splits per worker, but until it prefetches,
-trace validation checks runs on nodes of 1 core, with `Cores` 1 (see Trace
-validation, below).
+the coordinator's limit of 2 × cores splits per worker, and prefetches; but trace
+validation still checks runs on nodes of 1 core, with `Cores` 1, and its traces
+don't yet say which reads a prefetch served (see Trace validation, below).
 
 **The plan's shape.** The constants describe a plan the way the coordinator sees
 it. Each pipeline has the pipelines it depends on, its source (files, or a buffer:
@@ -1607,23 +1630,24 @@ not available (another tab holds it, a private window) everything is in memory.
   each pipeline's splits as a grid colored by status and worker; each output
   buffer as partitions × outputs, by holder, with owners and lost outputs;
   lineage: hover a split or an output to see what it reads and what reads it;
-  runtime filters), workers (the timeline, with a row per node and a lane per core
-  of its worker; each worker with the node it is on, the split running on each of
-  its cores at the step shown, the time its splits took by category, its queues,
-  cached tables, and what its memory manager holds in its memory share (the node's
-  memory) and on disk; a worker whose node is gone says so), **nodes** (the
-  machines, the same for every engine: a card per node with its status, cores,
-  memory and disk, the engine's threads on it, the bytes it read, sent and received
-  and moved to and from its disk, a Stop button (a failure: the node is gone now,
-  with every runner on it; only at the latest step), and four charts over simulated
-  time drawn as SVG from the node's series in the state: CPU (busy cores, 0 to
-  100%), network in and out, disk read and write (bytes per second, scaled to the
-  busiest node), and memory and disk used (against their capacities); every chart
-  has the same time axis, to the latest step's time, and a dashed line at the step
-  shown, so going back in the history shows the charts as they were then
-  (`app/nodes.tsx`, `app/charts.ts`). A gone node's charts are flat from its stop
-  on, but its card's numbers (busy time, bytes moved, peaks) still count the work
-  its units had done ahead of the stop, work that was lost with it and runs again
+  runtime filters), workers (the timeline, with a row per node, a lane per core
+  of its worker and one for its prefetches; each worker with the node it is on,
+  the split running on each of its cores at the step shown, the time its splits
+  took by category, its queued splits with what was prefetched for each (reading,
+  in memory, on disk, or dropped), cached tables, and what its memory manager holds
+  in its memory share (the node's memory) and on disk; a worker whose node is gone
+  says so), **nodes** (the machines, the same for every engine: a card per node with
+  its status, cores, memory and disk, the engine's threads on it, the bytes it read,
+  sent and received and moved to and from its disk, a Stop button (a failure: the
+  node is gone now, with every runner on it; only at the latest step), and four
+  charts over simulated time drawn as SVG from the node's series in the state: CPU
+  (busy cores, 0 to 100%), network in and out, disk read and write (bytes per second,
+  scaled to the busiest node), and memory and disk used (against their capacities);
+  every chart has the same time axis, to the latest step's time, and a dashed line at
+  the step shown, so going back in the history shows the charts as they were then
+  (`app/nodes.tsx`, `app/charts.ts`). A gone node's charts are flat from its stop on,
+  but its card's numbers (busy time, bytes moved, peaks) still count the work its
+  units had done ahead of the stop, work that was lost with it and runs again
   elsewhere),
   steps (the list,
   filtered by kind, each with its commands and events; click one to go to it),
@@ -1780,9 +1804,10 @@ kostka's steps and rows are checked against a fixture
 (`test/fixtures/golden-kostka.json`), on 1 and 2 cores, recorded before the engine
 seam and again when nodes got threads and separate resources, which changed the
 times; the runs on 2 cores have their own entries, recorded when a worker began to
-run a split per core. A toy engine registered only in the tests runs through the
-Database and the Session, the cluster's parts have unit tests with no engine, and a
-test checks that the shared layers import no engine.
+run a split per core; all were recorded again when workers began to prefetch. A toy
+engine registered only in the tests runs through the Database and the Session, the
+cluster's parts have unit tests with no engine, and a test checks that the shared
+layers import no engine.
 Also: functions and casts (including int overflow), the parser and analyzer (errors
 and their spans), each optimizer rule, execution (the protocol's order, partition
 owners and moves, cutting splits from outputs, self-contained splits, limits,

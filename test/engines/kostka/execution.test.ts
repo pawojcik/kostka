@@ -1,8 +1,10 @@
 // kostka's execution on the simulated cluster: the coordinator's protocol, splits and
 // partition owners, limits, memory and disk, recovery from a worker or a node stopped
 // at many steps (every third or fourth step before the query is done; the local test
-// tier stops at one of them), one worker per node running a split per core, and the
-// coordinator's limit of 2 × cores splits per worker, of every pipeline together.
+// tier stops at one of them), one worker per node running a split per core, the
+// coordinator's limit of 2 × cores splits per worker, of every pipeline together,
+// and prefetch: a queued split's input read while other splits compute, and a piece
+// prefetched, or not, before its node stops.
 import assert from "node:assert/strict";
 import { before, describe, test } from "node:test";
 import { OutOfDiskError, OutOfMemoryError, ExecutionError } from "../../../src/core/errors.ts";
@@ -10,6 +12,7 @@ import type { Database } from "../../../src/api/database.ts";
 import type { QueryOptions } from "../../../src/api/query.ts";
 import type { ExecEvent, Execution } from "../../../src/execution/engine.ts";
 import { SimExecution } from "../../../src/engines/kostka/sim.ts";
+import type { Work } from "../../../src/engines/kostka/worker/worker.ts";
 import { sqliteCopy, tables } from "../../helpers/db.ts";
 import { stepsToDone } from "../../helpers/steps.ts";
 import { full, pick } from "../../helpers/tier.ts";
@@ -324,6 +327,54 @@ describe("execution: a coordinator and workers", () => {
   });
 });
 
+describe("execution: a worker prefetches its next splits' input", () => {
+  const o: QueryOptions = { cluster: { nodes: 2, cpu: "model", batchRows: 64, splitRows: 300 }, planner: { joinStrategy: "shuffle", shufflePartitions: 4 } };
+  const IO = new Set(["storage", "network", "spill_write", "spill_read"]);
+
+  test("on 2 nodes, a queued split's prefetch overlaps another split's CPU on its worker, and the split then reads no storage or network for it", async () => {
+    const { state, rows, execution } = await run(joinSql, o);
+    assert.equal(key(rows), key(await db.compile(joinSql, { ...o, cluster: { ...o.cluster, nodes: 1 } }).start().run()));
+    const prefetches = state.units.filter((u: any) => u.prefetch);
+    const splits = state.units.filter((u: any) => !u.prefetch);
+    assert.ok(prefetches.length > 0 && prefetches.every((p: any) => p.thread === 1), "prefetches run on each worker's prefetch thread, after its core's");
+    // a prefetch's IO and another split's CPU on the same worker, at the same time
+    const overlaps = prefetches.filter((p: any) => splits.some((u: any) => u.worker === p.worker && u.split !== p.split
+      && u.segments.some(([k, a, b]: any) => k === "cpu" && p.segments.some(([pk, pa, pb]: any) => IO.has(pk) && pa < b && a < pb))));
+    assert.ok(overlaps.length > 0, "a prefetch read while another split computed");
+    // each split that was prefetched reads none of that input from storage or the
+    // network when it runs (the root's splits send their rows to the coordinator, so
+    // they are left out)
+    const root = state.pipelines.find((p: any) => p.root).index;
+    const prefetched = splits.filter((u: any) => u.pipeline !== root && prefetches.some((p: any) => p.worker === u.worker && p.split === u.split && p.attempt === u.attempt));
+    const files = prefetched.filter((u: any) => state.pipelines[u.pipeline].reads === "files");
+    const pieces = prefetched.filter((u: any) => state.pipelines[u.pipeline].reads === "buffer");
+    assert.ok(files.length > 0 && pieces.length > 0, `prefetched splits that read files (${files.length}) and pieces (${pieces.length})`);
+    for (const u of prefetched) {
+      assert.equal(u.time_ms.storage, 0, `split ${u.split} read no storage`);
+      assert.equal(u.time_ms.network, 0, `split ${u.split} read nothing over the network`);
+    }
+    // the same splits read their input when nothing was prefetched for them: storage
+    // for a file, the network for a piece of the other node
+    const first = splits.filter((u: any) => !prefetched.includes(u) && u.pipeline !== root && state.pipelines[u.pipeline].reads === "files");
+    assert.ok(first.length > 0 && first.every((u: any) => u.time_ms.storage > 0), "a split not prefetched reads its file from storage");
+    // its prefetch ended no later than the split read it: a split that starts earlier
+    // waits for it (wait:prefetch), and is shown doing so
+    let early = 0;
+    for (const u of prefetched) {
+      const p = prefetches.find((x: any) => x.worker === u.worker && x.split === u.split && x.attempt === u.attempt);
+      if (p.end_ms <= u.start_ms) continue;
+      early++;
+      assert.ok(u.segments.some(([k]: any) => k === "wait:prefetch"), `split ${u.split} started before its prefetch ended, and waited for it`);
+    }
+    assert.ok(early > 0, "some split started before its prefetch ended");
+    // a split's prefetched blocks are freed when it ends: none is left
+    for (const w of execution.workers) {
+      const st = w.memory.state();
+      assert.ok(![...st.memory.held, ...st.disk.held].some((g) => g.kind === "prefetch"), `W${w.id} holds no prefetched block at the end`);
+    }
+  });
+});
+
 describe("execution: fault tolerance", () => {
   const queries: [string, QueryOptions][] = [
     ["select name, sum(v), count(*) from f join d on f.k = d.k group by name", { cluster: { nodes: 3, cpu: "model", batchRows: 64, splitRows: 300 }, planner: { joinStrategy: "shuffle", shufflePartitions: 4 } }],
@@ -358,6 +409,65 @@ describe("execution: fault tolerance", () => {
       assert.ok(reruns > 0, "some split ran again");
     });
   }
+
+  describe("a piece prefetched, or not, before its node stops", () => {
+    const [sql, shuffle] = queries[0]!;
+    const o = (io: string): QueryOptions => ({ ...shuffle, cluster: { ...shuffle.cluster, nodes: 2, io } });
+    /** The pieces on W1 that a split reads, as a stream and whole. */
+    const onW1 = (w: Work) => [...w.assigned.pieces, ...w.assigned.inputs.flatMap((i) => i.pieces)].filter((p) => p.worker === 1);
+    /** The split queued on W0 that reads pieces on W1 and that `choose` picks. */
+    const queued = (e: SimExecution, choose: (w: Work) => boolean) => [...e.workers[0]!.queues.values()].flat().find((w) => onW1(w).length > 0 && choose(w));
+    /** Runs the query until W0 has a queued split that `choose` picks, stops node 1
+     * then (if the split is `ok` with the time of the stop), and runs it to the end.
+     * A first run finds the steps after which W0 has such a split; each is tried in
+     * a run of its own. */
+    async function stopWhen(io: string, choose: (w: Work) => boolean, ok: (w: Work, stoppedNs: number) => boolean) {
+      const scout = kostka(db.compile(sql, o(io)).start());
+      const ks: number[] = [];
+      for (let k = 0; !scout.done; k++, await scout.step()) if (queued(scout, choose)) ks.push(k);
+      for (const k of ks) {
+        const e = kostka(db.compile(sql, o(io)).start());
+        for (let i = 0; i < k; i++) await e.step();
+        const work = queued(e, choose);
+        assert.ok(work, `after ${k} steps, as in the first run`);
+        e.stopNode(1);
+        if (!ok(work, e.cluster.nodes[1]!.stopped!)) continue;
+        const rows = await e.run();
+        const ran = e.units.filter((u) => u.worker === 0 && u.split === work.assigned.split.id);
+        return { e, work, rows, ran, k };
+      }
+      return assert.fail("no step had such a split queued on W0");
+    }
+    const copied = (w: Work) => !!w.prefetch && onW1(w).every((p) => w.prefetch!.pieces.has(`W1:${p.id}`));
+
+    test("a copy read before the stop: the split finishes with it, and the rows are the same", async () => {
+      const want = key(await db.compile(sql, o("none")).start().run());
+      // with no IO cost a prefetch takes no time, so the stop comes after its reads
+      const { e, work, rows, ran } = await stopWhen("none", copied, (w, at) => [...w.prefetch!.pieces.values()].every((b) => b.readAt <= at));
+      assert.equal(key(rows), want);
+      assert.equal(ran[0]?.attempt, work.assigned.attempt);
+      assert.ok(ran[0]!.report, `split ${work.assigned.split.id} finished with the copies of W1's pieces`);
+      assert.ok(!e.events.some((x) => x.kind === "split_failed" && x.refs.split === work.assigned.split.id), "and never failed");
+    });
+
+    test("a piece not prefetched yet: the split fails with a lost piece, runs again, and the rows are the same", async () => {
+      const want = key(await db.compile(sql, o("cloud")).start().run());
+      const { e, work, rows, ran } = await stopWhen("cloud", (w) => !w.prefetch, () => true);
+      assert.equal(key(rows), want);
+      assert.match(ran[0]?.failed ?? "", /PieceLostError: piece \d+ of B\d+ is gone with W1/);
+      assert.ok(e.events.some((x) => x.kind === "split_failed" && x.refs.split === work.assigned.split.id));
+      assert.ok(ran.some((u) => u.attempt > work.assigned.attempt && u.report), "it ran again, and finished");
+    });
+
+    test("a copy still being read when its node stopped was never read: the split fails with a lost piece", async () => {
+      const want = key(await db.compile(sql, o("cloud")).start().run());
+      // a prefetch is laid out ahead of the loop: the stop can come before its reads end
+      const { e, work, rows, ran } = await stopWhen("cloud", copied, (w, at) => [...w.prefetch!.pieces.values()].some((b) => b.readAt > at));
+      assert.equal(key(rows), want);
+      assert.match(ran[0]?.failed ?? "", /PieceLostError/);
+      assert.ok(e.events.some((x) => x.kind === "split_failed" && x.refs.split === work.assigned.split.id));
+    });
+  });
 
   test("stopWorker is kostka's name for stopNode: the worker on that node is gone", async () => {
     const [sql, o] = queries[2]!;
@@ -490,14 +600,16 @@ describe("execution: one worker per node, a split per core", () => {
   test("2 nodes of 2 cores: a worker on each, and two splits of one worker run at the same time, each on its own thread", async () => {
     const m = await run(sql, o(2, 2));
     assert.deepEqual(m.state.workers.map((w: any) => [w.worker, w.node, w.cores]), [[0, 0, 2], [1, 1, 2]]);
-    assert.deepEqual(m.state.nodes.map((n: any) => n.threads.length), [2, 2], "a thread per core");
+    assert.deepEqual(m.state.nodes.map((n: any) => n.threads.length), [3, 3], "a thread per core, and the worker's prefetch thread");
     assert.equal(m.physical.settings.workers, 2, "a plan for one worker per node");
-    const pairs = overlapping(m.state.units);
+    const splits = m.state.units.filter((u: any) => !u.prefetch);
+    const pairs = overlapping(splits);
     assert.ok(pairs.length > 0, "two splits of a worker ran at the same time");
     assert.ok(pairs.every(([a, b]) => a.thread !== b.thread), "each on its own thread: a thread runs one split at a time");
     // each worker ran splits on both of its threads: thread and worker ids differ
-    for (const w of [0, 1]) assert.deepEqual(new Set(m.state.units.filter((u: any) => u.worker === w).map((u: any) => u.thread)), new Set([0, 1]), `W${w} used both cores`);
-    assert.ok(m.state.units.every((u: any) => u.node === u.worker), "a split runs on its worker's node");
+    for (const w of [0, 1]) assert.deepEqual(new Set(splits.filter((u: any) => u.worker === w).map((u: any) => u.thread)), new Set([0, 1]), `W${w} used both cores`);
+    assert.ok(m.state.units.every((u: any) => u.node === u.worker), "a split, and a prefetch, runs on its worker's node");
+    assert.ok(m.state.units.every((u: any) => u.prefetch === (u.thread === 2)), "prefetches run on the prefetch thread, splits on the cores' threads");
     assert.equal(key(m.rows), key(await db.compile(sql, o(1, 1)).start().run()));
   });
 
@@ -512,7 +624,7 @@ describe("execution: one worker per node, a split per core", () => {
         assert.equal(new Set(cores).size, cores.length, `step ${at}: one split per core of W${w.worker}`);
         assert.ok(cores.every((c: number) => c >= 0 && c < 2), `step ${at}: W${w.worker}'s cores are 0 and 1`);
         for (const r of w.running) {
-          const u = st.units.find((x: any) => x.worker === w.worker && x.split === r.split && x.attempt === r.attempt);
+          const u = st.units.find((x: any) => !x.prefetch && x.worker === w.worker && x.split === r.split && x.attempt === r.attempt);
           assert.ok(u && u.thread === r.core && u.start_ms === r.start_ms && u.end_ms === r.end_ms, `step ${at}: W${w.worker} runs split ${r.split}, which it ran on core ${r.core}`);
         }
         if (cores.length === 2) both++;

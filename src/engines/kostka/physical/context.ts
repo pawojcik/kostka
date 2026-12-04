@@ -54,9 +54,11 @@ export interface ExecContext {
   filterKeys(filter: number): ReadonlySet<Value> | null;
   /** Reports the keys this split collected for a runtime filter (at its end). */
   collectedKeys(filter: number, keys: Iterable<Value>): void;
-  /** A value the worker keeps across splits until `buffer` is released: built by
-   * `build` the first time (which holds its memory under `holdKey`), reused after. */
-  cache<T>(buffer: number, key: string, build: (holdKey: string) => T): { value: T; hit: boolean };
+  /** A value the worker keeps across splits until `buffer` is released, built from
+   * its partition `partition` (read whole): built by `build` the first time (which
+   * holds its memory under `holdKey`), reused after. While it is cached, the worker
+   * prefetches none of that partition's pieces. */
+  cache<T>(buffer: number, partition: number, key: string, build: (holdKey: string) => T): { value: T; hit: boolean };
 
   /** Reserves memory for state that cannot spill (hash tables, groups, buffers).
    * Throws OutOfMemoryError if it doesn't fit after spilling pieces. `key` must be

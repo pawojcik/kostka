@@ -11,7 +11,11 @@
 // It was recorded again when the coordinator's limit became 2 × cores splits per
 // worker, of every pipeline together (it was 2 per worker and per pipeline): an
 // assign step's text says what the worker holds, and 6 runs' step counts changed
-// (5 of them on 2 cores, where a worker now holds 4 splits).
+// (5 of them on 2 cores, where a worker now holds 4 splits). It was recorded again
+// when a worker began to prefetch its queued splits' input: the times changed, and
+// with them the order of some steps, which worker some splits went to (and so some
+// steps' texts, and the float sums of 3 queries' rows, added in another order), and
+// one run's step count (214 to 209 on 4 nodes, 1 core).
 // The local test tier runs every query on 4 nodes with 1 core.
 import { before, describe, test } from "node:test";
 import assert from "node:assert/strict";

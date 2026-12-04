@@ -1,7 +1,8 @@
 // kostka's views, as the shared views see them (../views.ts): a node's worker is
-// "W1", with a lane per core ("W1 · core 0"), a unit is a split colored by its
-// pipeline, the trace has a row per pipeline, and the Program, Query state and
-// Workers tabs show kostka's own objects.
+// "W1", with a lane per core ("W1 · core 0") and one for its prefetches ("W1 ·
+// prefetch"), a unit is a split colored by its pipeline (or the prefetch of a
+// split's input, drawn lighter), the trace has a row per pipeline, and the Program,
+// Query state and Workers tabs show kostka's own objects.
 
 import { update, type Json, type Query } from "../../store.ts";
 import { ms, n, pc } from "../../format.ts";
@@ -20,20 +21,28 @@ export const KOSTKA_VIEWS: EngineViews = {
   nodeNoun: "worker",
   // the machine is named as a node; its worker has the same number
   nodeName: (node) => `node ${node}`,
-  // the node's worker runs a split per core, each on a thread of its own
+  // the node's worker runs a split per core, each on a thread of its own, and reads
+  // ahead for its queued splits on one more thread, after its cores'
   threadName: (state, node, thread) => {
     const w = state.workers?.find((x: Json) => x.node === node);
-    return w ? `W${w.worker} · core ${thread}` : `node ${node} · thread ${thread}`;
+    if (!w) return `node ${node} · thread ${thread}`;
+    return thread < w.cores ? `W${w.worker} · core ${thread}` : `W${w.worker} · prefetch`;
   },
   unitNoun: "split",
   unitColors: "colored by pipeline",
-  unit: (u: Json, q: Query) => ({
+  unit: (u: Json, q: Query) => u.prefetch ? {
+    cls: `${pc(u.pipeline)} prefetch ${u.attempt > 1 ? "again" : ""}`,
+    text: `P${u.pipeline} ${u.split}`,
+    title: `prefetch on W${u.worker} for split ${u.split}${u.attempt > 1 ? ` (attempt ${u.attempt})` : ""} of P${u.pipeline} (${u.label}): its input read ahead, while other splits ran\n${ms(u.start_ms)} → ${ms(u.end_ms)}${u.segments.length ? "" : "\nnothing read: no room in memory or on disk"}`,
+    on: q.sel?.kind === "split" && q.sel.id === u.split,
+    select: () => { q.sel = { kind: "split", id: u.split }; update(); },
+  } : {
     cls: `${pc(u.pipeline)} ${u.failed ? "failed" : ""} ${u.attempt > 1 ? "again" : ""}`,
     text: `P${u.pipeline}`,
     title: `P${u.pipeline} on W${u.worker}: split ${u.split}${u.attempt > 1 ? ` (attempt ${u.attempt})` : ""} (${u.label})${u.failed ? `\nfailed: ${u.failed}` : ""}\n${ms(u.start_ms)} → ${ms(u.end_ms)}\n${u.ops.map((o: Json, i: number) => `${i}: ${n(o.rows_in)} → ${n(o.rows_out)} rows`).join("\n")}`,
     on: q.sel?.kind === "split" && q.sel.id === u.split,
     select: () => { q.sel = { kind: "split", id: u.split }; update(); },
-  }),
+  },
   groups: (state: Json) => state.pipelines.map((p: Json) => ({
     group: `P${p.index}`,
     label: `P${p.index} ${p.ops.map((o: Json) => o.label.split("(")[0]).join(" → ")}`,

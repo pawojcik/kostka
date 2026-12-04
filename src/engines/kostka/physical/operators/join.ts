@@ -100,7 +100,7 @@ export class HashProbeOp extends Operator {
       if (table) return table;
       const partition = broadcast ? 0 : (ctx.split.partition ?? 0);
       const key = `hash:${this.id}:p${partition}`;
-      const c = ctx.cache(this.build.index, key, (holdKey) => buildTable(ctx, partition, holdKey));
+      const c = ctx.cache(this.build.index, partition, key, (holdKey) => buildTable(ctx, partition, holdKey));
       if (c.hit) ctx.note(me, `reused the cached ${c.value.info.where} hash table (${c.value.t.rows.toLocaleString("en")} rows)`);
       info = { ...c.value.info, builds: c.hit ? 0 : 1 };
       if (!sample.length) sample = [...c.value.t.buckets].slice(0, 12).map(([k, rows]) => ({ key: k, rows: rows.slice(0, 5), count: rows.length }));

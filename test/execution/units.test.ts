@@ -1,14 +1,15 @@
 // Every engine's units of work on threads (cluster/thread.ts), as the workbench gets
 // them: on 2 nodes of 2 cores, a query of several pipelines or stages lays out each
 // unit's segments in order, without overlaps, up to the unit's end, and every wait
-// names what it waited for: a core, the network or the disk.
+// names what it waited for: a core, the network, the disk, a hash table another unit
+// builds, or input read ahead for it (kostka's prefetch).
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { openDatabase } from "../../src/node.ts";
 import { QUERIES as SAMPLE } from "../../src/loaders/sample/queries.ts";
 import type { UnitFrame } from "../../src/execution/engine.ts";
 
-const WAITS = new Set(["wait:cpu", "wait:network", "wait:disk", "wait:table"]);
+const WAITS = new Set(["wait:cpu", "wait:network", "wait:disk", "wait:table", "wait:prefetch"]);
 const WORK = new Set(["cpu", "storage", "network", "spill_write", "spill_read"]);
 
 describe("units on threads, in every engine", async () => {

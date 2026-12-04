@@ -14,15 +14,16 @@
 // - spilling and reading spilled data need the node's disk.
 //
 // A unit can also wait for something another unit on the node makes (`waitUntil`: a
-// hash table being built), holding no resource.
+// hash table being built, or input being prefetched), holding no resource.
 //
 // A piece of work starts at the earliest time, from the unit's cursor on, when its
 // resource is free for as long as it takes. A unit is laid out as segments
 // [kind, start, end]: the work's category, or the time it waited, which names what
-// it waited for ("wait:cpu", "wait:network", "wait:disk", "wait:table"). While a
-// unit waits for or does IO it holds no core, so another thread's CPU work runs
-// meanwhile. Every piece of work is also recorded in the metrics of the nodes it
-// used (node.ts), with the bytes it moved: a transfer in the metrics of both.
+// it waited for ("wait:cpu", "wait:network", "wait:disk", "wait:table",
+// "wait:prefetch"). While a unit waits for or does IO it holds no core, so another
+// thread's CPU work runs meanwhile. Every piece of work is also recorded in the
+// metrics of the nodes it used (node.ts), with the bytes it moved: a transfer in the
+// metrics of both.
 //
 // Invariants: a thread's clock never goes back; it runs at most one unit at a time;
 // a unit's segments are in order, do not overlap, and end at the unit's end; a
@@ -37,6 +38,10 @@ import type { Resource } from "./resource.ts";
 
 export type { SegmentKind, WaitFor };
 export type Segment = [kind: SegmentKind, start: number, end: number];
+
+/** How a unit ended: it finished its work, it failed, or it did work ahead for
+ * another unit (which then finishes it). */
+export type UnitOutcome = "finished" | "failed" | "ahead";
 
 /** Where a unit's time went. */
 export interface UnitTiming {
@@ -87,12 +92,12 @@ export class Thread {
   }
 
   /** Called by its unit when it ends. */
-  ended(unit: Unit, timing: UnitTiming, finished: boolean): void {
+  ended(unit: Unit, timing: UnitTiming, outcome: UnitOutcome): void {
     if (this.running !== unit) throw internal(`thread ${this.id} of node ${this.node.id} is not running that unit`);
     this.running = null;
     this.lastTiming = timing;
     this.at = unit.cursor;
-    this.node.ended(unit.time, finished);
+    this.node.ended(unit.time, outcome);
   }
 }
 
@@ -205,11 +210,12 @@ export class Unit {
     return ns;
   }
 
-  /** Waits, holding no resource, until `at` (ns), for a hash table another unit on
-   * the node is building; nothing if `at` is not later than the cursor. */
-  waitUntil(at: number): void {
+  /** Waits, holding no resource, until `at` (ns), for what another unit on the node
+   * is making (`waits`: a hash table it builds, or input it prefetches); nothing if
+   * `at` is not later than the cursor. */
+  waitUntil(at: number, waits: Extract<WaitFor, "table" | "prefetch">): void {
     this.live();
-    if (at > this.cursor) this.put("wait:table", this.cursor, at - this.cursor);
+    if (at > this.cursor) this.put(`wait:${waits}`, this.cursor, at - this.cursor);
   }
 
   /** Writes or reads `bytes` on the node's local disk. */
@@ -222,10 +228,20 @@ export class Unit {
   /** Ends the unit: its thread is free from the unit's end. A unit that `finished`
    * counts in the node's runs and time; one that failed only took the time. */
   end(finished: boolean): UnitTiming {
+    return this.close(finished ? "finished" : "failed");
+  }
+
+  /** Ends a unit that did work ahead for another (it read the other's input before
+   * the other started): it counts in the node's time, not in its runs. */
+  endAhead(): UnitTiming {
+    return this.close("ahead");
+  }
+
+  private close(outcome: UnitOutcome): UnitTiming {
     if (this.over) throw internal("this unit has ended already");
     this.over = true;
     const timing: UnitTiming = { start: this.start, end: this.cursor, time: { ...this.time }, segments: this.segments, peers: [...this.peers] };
-    this.thread.ended(this, timing, finished);
+    this.thread.ended(this, timing, outcome);
     return timing;
   }
 }

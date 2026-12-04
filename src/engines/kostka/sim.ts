@@ -10,6 +10,12 @@
 //   when they are busy. The worker may hold the node's whole memory (its share), and
 //   keeps its pieces in the node's block store. It holds at most 2 × cores splits
 //   (one running and one next per core): the limit the coordinator keeps.
+// - Prefetch: the worker has one more thread on its node, its prefetch lane. When
+//   it is free, the worker reads ahead the input of its oldest queued split not
+//   prefetched yet (a PrefetchRun: storage, network and disk, no CPU), while the
+//   threads of its cores compute. On a tie, a split that can start on a core goes
+//   first: a split that starts at once needs no prefetch. A prefetch makes no step
+//   of its own (it sends no message); the next step shows what it did on the node.
 // - Transport and executor: the shared event loop (cluster/loop.ts). Commands reach
 //   their worker at once; a worker's events go through the loop's queue, so the
 //   coordinator handles them in the order they happened. A split runs atomically,
@@ -54,7 +60,7 @@ import { Coordinator, type Decision, type Refs, type StepKind } from "./coordina
 import type { SplitState } from "./coordinator/state.ts";
 import { describeMessage, type Command, type CoordinatorEvent, type Message, type UnitReport, type WorkerEvent } from "./protocol.ts";
 import { WorkerNode, type SplitHooks, type Work } from "./worker/worker.ts";
-import { RunContext, timed, timedSource } from "./unit-context.ts";
+import { PrefetchRun, RunContext, timed, timedSource } from "./unit-context.ts";
 
 export interface UnitRecord {
   id: number;
@@ -92,17 +98,38 @@ interface Noted {
   readonly sent: SentMessage;
 }
 
-/** A split a worker could start: on the thread of its worker that is free first. */
+/** What a worker could start: a split, on the thread of its cores that is free
+ * first, or the prefetch of a queued split's input, on its prefetch thread. */
 interface QueuedSplit extends Runnable {
+  readonly kind: "split" | "prefetch";
   readonly worker: WorkerNode;
   readonly work: Work;
+}
+
+/** A prefetch a worker ran: the input of a queued split, read ahead on its
+ * prefetch thread. */
+export interface PrefetchRecord {
+  readonly id: number;
+  readonly pipeline: number;
+  readonly worker: number;
+  /** Its worker's prefetch thread, by its number on the node (after its cores). */
+  readonly thread: number;
+  readonly split: number;
+  readonly attempt: number;
+  readonly label: string;
+  readonly start: number;
+  readonly end: number;
+  readonly time: UnitReport["time"];
+  readonly segments: UnitReport["segments"];
+  /** The step it shows from: the next one recorded after it ran. */
+  readonly seq: number;
 }
 
 /** A worker as kostka's views show it: its queues and cache, and the node it is on. */
 export type WorkerFrame = ReturnType<WorkerNode["state"]> & {
   readonly node: number;
   /** Its threads, one per core of its node: thread c is its lane c on the
-   * timeline. */
+   * timeline. Its prefetch thread comes after them: thread `cores`. */
   readonly cores: number;
   /** "gone" once its node is. */
   readonly status: "up" | "gone";
@@ -142,6 +169,14 @@ export class SimExecution implements Execution {
   readonly workers: WorkerNode[];
   /** Each worker's threads, one per core: `threads[w]` run worker w's splits. */
   private readonly threads: readonly (readonly Thread[])[];
+  /** Each worker's prefetch thread: `ahead[w]` reads ahead for worker w's queued
+   * splits. */
+  private readonly ahead: readonly Thread[];
+  readonly prefetches: PrefetchRecord[] = [];
+  /** Units laid out so far, splits and prefetches: the next one's id. */
+  private unitIds = 0;
+  /** The nodes prefetches changed since the last step: the next step records them. */
+  private readonly prefetched = new Set<number>();
   /** The thread the split about to run starts on (runUnit sets it; the worker's
    * port `begin` takes it). */
   private starting: Thread | null = null;
@@ -174,6 +209,8 @@ export class SimExecution implements Execution {
     const config = cluster.config;
     this.plane = cluster.plane;
     this.threads = cluster.nodes.map((n) => Array.from({ length: config.cores }, () => cluster.thread(n.id)));
+    // started after the cores' threads: thread `cores` of each node
+    this.ahead = cluster.nodes.map((n) => cluster.thread(n.id));
     const nodeOf = (w: number) => this.nodeOf(w);
     const measured = config.cpu === "measured";
     const ports = {
@@ -182,6 +219,12 @@ export class SimExecution implements Execution {
         this.starting = null;
         if (!t || t.node.id !== this.nodeOf(w.id)) throw internal(`W${w.id} began split ${work.assigned.split.id} with no thread of its own to run it on`);
         return new RunContext(t.begin(start), w.id, nodeOf, work, hooks, config.batchRows, config.cpu, this.plane);
+      },
+      prefetch: (w: WorkerNode, work: Work, start: number) => {
+        const t = this.starting;
+        this.starting = null;
+        if (!t || t !== this.ahead[w.id]) throw internal(`W${w.id} prefetched for split ${work.assigned.split.id} on a thread that is not its prefetch thread`);
+        return new PrefetchRun(t.begin(start), w.id, nodeOf, this.plane);
       },
       instrument: measured ? timed : (_: unknown, i: OperatorInstance) => i,
       instrumentSource: measured ? timedSource : (_: unknown, i: SourceInstance) => i,
@@ -199,14 +242,23 @@ export class SimExecution implements Execution {
         this.handled();
       },
       // the oldest split of each worker, on its thread that is free first: the next
-      // split to start when a core is free
-      runnable: () => this.workers.flatMap((w) => {
-        const work = w.next();
-        return work ? [{ thread: this.freeFirst(w.id), arrived: work.at, worker: w, work }] : [];
-      }),
+      // split to start when a core is free; then each worker's next prefetch, on its
+      // prefetch thread (offered last, so a split that can start at once goes first)
+      runnable: () => [
+        ...this.workers.flatMap((w): QueuedSplit[] => {
+          const work = w.next();
+          return work ? [{ kind: "split", thread: this.freeFirst(w.id), arrived: work.at, worker: w, work }] : [];
+        }),
+        ...this.workers.flatMap((w): QueuedSplit[] => {
+          const work = w.nextPrefetch();
+          const t = this.ahead[w.id];
+          if (!t) throw internal(`W${w.id} has no prefetch thread`);
+          return work ? [{ kind: "prefetch", thread: t, arrived: work.at, worker: w, work }] : [];
+        }),
+      ],
       run: (u, start) => {
         this.now = start;
-        return this.runUnit(u.worker, u.work, u.thread, start);
+        return u.kind === "split" ? this.runUnit(u.worker, u.work, u.thread, start) : Promise.resolve(this.runPrefetch(u.worker, u.work, u.thread, start));
       },
     });
     this.history = new History(cluster.nodes, (n) => [this.frameOf(this.workerOf(n.id))]);
@@ -316,6 +368,8 @@ export class SimExecution implements Execution {
   }
 
   private record(kind: StepKind, text: string, now: number, r: Refs, messages: readonly Noted[], touched: Set<number>): void {
+    for (const n of this.prefetched) touched.add(n);
+    this.prefetched.clear();
     const s = this.history.record({ ms: now / 1e6, kind, text, node: r.worker === undefined ? null : this.nodeOf(r.worker), refs: refsOf(r), messages: messages.map((m) => m.logged) }, touched);
     this.sent.push(messages.map((m) => m.sent));
     this.times.push(this.now);
@@ -340,7 +394,7 @@ export class SimExecution implements Execution {
     const done = out.find((e): e is Extract<WorkerEvent, { type: "SplitDone" }> => e.type === "SplitDone");
     const failed = out.find((e): e is Extract<WorkerEvent, { type: "SplitFailed" }> => e.type === "SplitFailed");
     this.units.push({
-      id: this.units.length, pipeline: work.pipeline.index, worker: w.id, thread: thread.id, split: s.id, attempt: work.assigned.attempt, label: s.label,
+      id: this.unitIds++, pipeline: work.pipeline.index, worker: w.id, thread: thread.id, split: s.id, attempt: work.assigned.attempt, label: s.label,
       report: done?.unit ?? null, failed: failed?.error ?? null, start, end, seq: this.events.length,
     });
     const refs: Refs = { worker: w.id, pipeline: work.pipeline.index, split: s.id, partition: s.partition ?? undefined };
@@ -359,6 +413,25 @@ export class SimExecution implements Execution {
     // the nodes it read pieces from served them: their network out changed too
     this.record("process", text, end, refs, msgs, new Set([this.nodeOf(w.id), ...(thread.last?.peers ?? [])]));
     if (error) this.error = error;
+  }
+
+  /** Reads ahead the input of queued split `work` of worker `w`, on its prefetch
+   * thread from `start`. It makes no step: the nodes it changed (its own, and those
+   * it read pieces from) are recorded with the next step. */
+  private runPrefetch(w: WorkerNode, work: Work, thread: Thread, start: number): void {
+    if (this.starting) throw internal(`a split is already starting on thread ${this.starting.id} of node ${this.starting.node.id}`);
+    this.starting = thread;
+    w.prefetch(work, start);
+    if (this.starting) throw internal(`W${w.id} prefetched for split ${work.assigned.split.id} without beginning it on thread ${thread.id}`);
+    const t = thread.last;
+    if (!t) throw internal(`W${w.id}'s prefetch thread ran a prefetch and has no timing of it`);
+    const s = work.assigned.split;
+    this.prefetches.push({
+      id: this.unitIds++, pipeline: work.pipeline.index, worker: w.id, thread: thread.id, split: s.id, attempt: work.assigned.attempt, label: s.label,
+      start: t.start, end: t.end, time: t.time, segments: t.segments, seq: this.events.length,
+    });
+    this.prefetched.add(this.nodeOf(w.id));
+    for (const p of t.peers) this.prefetched.add(p);
   }
 
   /** A failure: node `n` (and its worker) stops just before the next thing happens.
@@ -422,7 +495,7 @@ export class SimExecution implements Execution {
       if (this.done) break;
       const a = this.loop.peek();
       if (!a) break;
-      if (a.kind === "unit") {
+      if (a.kind === "unit" && a.unit.kind === "split") {
         if (used.has(a.unit.thread)) break;
         used.add(a.unit.thread);
         ran++;
@@ -472,7 +545,7 @@ export class SimExecution implements Execution {
     if (!a) return null;
     if (a.kind === "deliver") return { node: null, kind: "event", label: describeMessage(a.event), refs: {} };
     const s = a.unit.work.assigned.split;
-    return { node: this.nodeOf(a.unit.worker.id), kind: "split", label: s.label, refs: { pipeline: a.unit.work.pipeline.index, split: s.id } };
+    return { node: this.nodeOf(a.unit.worker.id), kind: a.unit.kind, label: a.unit.kind === "prefetch" ? `prefetch for ${s.label}` : s.label, refs: { pipeline: a.unit.work.pipeline.index, split: s.id } };
   }
 
   /** Why a pending split was blocked right after step `at` (the coordinator's rule,
@@ -521,8 +594,12 @@ export class SimExecution implements Execution {
     const running = (w: number): RunningSplit[] => units.filter((u) => u.worker === w && u.start <= now && now < u.end)
       .map((u) => ({ core: u.thread, pipeline: u.pipeline, split: u.split, attempt: u.attempt, start_ms: u.start / 1e6, end_ms: u.end / 1e6 }))
       .sort((a, b) => a.core - b.core);
+    // a queued split's prefetch is reading while its end is later than the step
     const workers = frames.flatMap((f) => f.engine).sort((a, b) => a.worker - b.worker)
-      .map((w) => ({ ...w, running: w.status === "gone" ? [] : running(w.worker) }));
+      .map((w) => ({
+        ...w, running: w.status === "gone" ? [] : running(w.worker),
+        queued: w.queued.map((q) => ({ ...q, splits: q.splits.map((s) => ({ ...s, prefetch: s.prefetch && { ...s.prefetch, reading: s.prefetch.end_ms * 1e6 > now } })) })),
+      }));
     const ownersAt = (partitioning: number) => qs.owners.get(partitioning)?.after(at) ?? {};
     const splits = qs.splits.filter((s) => s.h.since <= at).map((s) => {
       const i = s.h.after(at)!;
@@ -591,13 +668,23 @@ export class SimExecution implements Execution {
       units_run: units.length, elapsed_ms: elapsed, next: done || failed ? null : this.nextAfter(at),
       cluster: this.cluster.config, settings: this.plan.settings, queue_depth: this.coordinator.settings.queueDepth,
       pipelines, splits,
-      units: units.map((u) => ({
-        id: u.id, node: this.nodeOf(u.worker), thread: u.thread, group: `P${u.pipeline}`, pipeline: u.pipeline, worker: u.worker, split: u.split, attempt: u.attempt, label: u.label, seq: u.seq, failed: u.failed,
-        start_ms: u.start / 1e6, end_ms: u.end / 1e6,
-        time_ms: Object.fromEntries(CATEGORIES.map((c) => [c, (u.report?.time[c] ?? 0) / 1e6])),
-        segments: (u.report?.segments ?? []).map(([k, a, b]) => [k, a / 1e6, b / 1e6] as const),
-        ops: (u.report?.ops ?? []).map((o) => ({ rows_in: o.rowsIn, rows_out: o.rowsOut, cpu_ms: o.time.cpu / 1e6, io_ms: (o.time.storage + o.time.network + o.time.spill_read + o.time.spill_write) / 1e6, notes: o.notes })),
-      })),
+      units: [
+        ...units.map((u) => ({
+          id: u.id, node: this.nodeOf(u.worker), thread: u.thread, group: `P${u.pipeline}`, pipeline: u.pipeline, worker: u.worker, split: u.split, attempt: u.attempt, label: u.label, seq: u.seq, failed: u.failed,
+          prefetch: false, start_ms: u.start / 1e6, end_ms: u.end / 1e6,
+          time_ms: Object.fromEntries(CATEGORIES.map((c) => [c, (u.report?.time[c] ?? 0) / 1e6])),
+          segments: (u.report?.segments ?? []).map(([k, a, b]) => [k, a / 1e6, b / 1e6] as const),
+          ops: (u.report?.ops ?? []).map((o) => ({ rows_in: o.rowsIn, rows_out: o.rowsOut, cpu_ms: o.time.cpu / 1e6, io_ms: (o.time.storage + o.time.network + o.time.spill_read + o.time.spill_write) / 1e6, notes: o.notes })),
+        })),
+        // the prefetches, on each worker's prefetch thread: in no pipeline's group
+        ...this.prefetches.filter((p) => p.seq <= at).map((p) => ({
+          id: p.id, node: this.nodeOf(p.worker), thread: p.thread, group: "prefetch", pipeline: p.pipeline, worker: p.worker, split: p.split, attempt: p.attempt, label: p.label, seq: p.seq, failed: null,
+          prefetch: true, start_ms: p.start / 1e6, end_ms: p.end / 1e6,
+          time_ms: Object.fromEntries(CATEGORIES.map((c) => [c, p.time[c] / 1e6])),
+          segments: p.segments.map(([k, a, b]) => [k, a / 1e6, b / 1e6] as const),
+          ops: [],
+        })),
+      ],
       nodes, workers, buffers,
       filters: this.plan.filters.map((rf) => {
         const f = qs.filters[rf.id]!;

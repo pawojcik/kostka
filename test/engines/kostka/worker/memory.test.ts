@@ -3,11 +3,14 @@
 // that still doesn't fit goes straight to disk, state that doesn't fit fails with
 // OutOfMemoryError ending in the advice it was held with, a full disk is the disk's
 // OutOfDiskError, the node's accounts always hold exactly what the manager holds,
-// and two splits running at once share it, one failing alone.
+// and two splits running at once share it, one failing alone. Prefetched blocks go
+// into memory only if they fit without spilling anything, else to disk, else
+// nowhere; state pushes them to disk before pieces, or drops them if the disk is
+// full; and a piece drops them from a full disk rather than fail.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { OutOfDiskError, OutOfMemoryError } from "../../../../src/core/errors.ts";
-import { WorkerMemory, type NodeAccount, type SpillSink, type SpillableBlock } from "../../../../src/engines/kostka/worker/memory.ts";
+import { WorkerMemory, type NodeAccount, type PrefetchedBlock, type SpillSink, type SpillableBlock } from "../../../../src/engines/kostka/worker/memory.ts";
 
 /** An account that records what is reserved, and refuses what doesn't fit. */
 function account(capacity: number, kind: "memory" | "disk" = "memory") {
@@ -160,5 +163,93 @@ describe("kostka's worker memory manager", () => {
     assert.equal(st.memory.used, 30);
     assert.equal(st.memory.share, 100);
     assert.deepEqual(structuredClone(st), st);
+  });
+});
+
+describe("kostka's worker memory manager: prefetched blocks", () => {
+  const prefetched = (bytes: number): PrefetchedBlock => ({ bytes, spilled: false, dropped: false });
+
+  test("a prefetch goes into memory only if it fits without spilling anything, else to disk, else nowhere (and never throws)", () => {
+    const { m, memory, disk } = manager(100, 50);
+    const piece = block(70);
+    m.hold(sink(), "piece", "output", "P0 output B0", 70, piece, "");
+    // 30 bytes are free: a prefetch of 20 goes into memory
+    const a = prefetched(20), s = sink();
+    assert.equal(m.wherePrefetch(20), "memory");
+    assert.equal(m.holdPrefetch(s, "a", "P1 prefetched input", a), "memory");
+    assert.ok(!a.spilled && !a.dropped);
+    // 10 are free: a prefetch of 40 does not spill the piece; it goes to disk, and the
+    // prefetch pays for writing it
+    const b = prefetched(40);
+    assert.equal(m.wherePrefetch(40), "disk");
+    assert.equal(m.holdPrefetch(s, "b", "P1 prefetched input", b), "disk");
+    assert.ok(b.spilled && !piece.spilled, "the prefetch went to disk; the piece stayed in memory");
+    assert.deepEqual(s.written, [40]);
+    // 10 free in memory and 10 on disk: a prefetch of 30 fits nowhere, and is not held
+    const c = prefetched(30);
+    assert.equal(m.wherePrefetch(30), "dropped");
+    assert.equal(m.holdPrefetch(s, "c", "P1 prefetched input", c), "dropped");
+    assert.ok(c.dropped && !m.has("c"));
+    assert.deepEqual(s.written, [40], "nothing more was written");
+    assert.equal(memory.used, 90);
+    assert.equal(disk.used, 40);
+    assert.deepEqual(m.state().memory.held.map((g) => g.kind), ["output", "prefetch"]);
+    assert.deepEqual(m.state().disk.held, [{ kind: "prefetch", label: "P1 prefetched input", bytes: 40, count: 1 }]);
+  });
+
+  test("a running split's state that needs memory pushes prefetched blocks to disk before pieces, though the pieces are older", () => {
+    const { m, memory, disk } = manager(100);
+    const piece = block(40), pre = prefetched(40);
+    m.hold(sink(), "piece", "output", "P0 output B0", 40, piece, "");
+    m.holdPrefetch(sink(), "pre", "P1 prefetched input", pre);
+    // a hash table of 50 needs 30 more than is free: one block must go
+    const s = sink();
+    m.hold(s, "h", "hash", "P1 hash table", 50, null, "");
+    assert.ok(pre.spilled && !pre.dropped, "the prefetched block went to disk");
+    assert.ok(!piece.spilled, "the piece, held first, stayed in memory");
+    assert.deepEqual(s.written, [40], "the split that needed the room paid for the spill");
+    assert.equal(memory.used, 90);
+    assert.equal(disk.used, 40);
+    // more state: now the piece spills too
+    m.hold(s, "g", "groups", "P1 groups", 50, null, "");
+    assert.ok(piece.spilled);
+    assert.equal(m.state().spills, 2);
+  });
+
+  test("a prefetched block that must leave memory and has no room on disk is dropped, not an OutOfDiskError", () => {
+    const { m, memory, disk } = manager(100, 30);
+    const pre = prefetched(60);
+    assert.equal(m.holdPrefetch(sink(), "pre", "P1 prefetched input", pre), "memory");
+    m.hold(sink(), "h", "hash", "P1 hash table", 70, null, "");
+    assert.ok(pre.dropped && !pre.spilled && !m.has("pre"), "dropped: its split reads that input itself");
+    assert.equal(memory.used, 70);
+    assert.equal(disk.used, 0);
+    assert.equal(m.state().dropped, 1);
+    // releasing it when its split ends is harmless
+    m.release("pre");
+    assert.equal(memory.used, 70);
+  });
+
+  test("a piece that must go to a full disk drops the prefetched blocks there first, oldest first", () => {
+    const { m, disk } = manager(10, 100);
+    const old = prefetched(50), young = prefetched(40);
+    assert.equal(m.holdPrefetch(sink(), "old", "P1 prefetched input", old), "disk");
+    assert.equal(m.holdPrefetch(sink(), "young", "P1 prefetched input", young), "disk");
+    assert.equal(disk.used, 90);
+    const piece = block(30), s = sink();
+    m.hold(s, "piece", "output", "P0 output B0", 30, piece, "");
+    assert.ok(piece.spilled);
+    assert.ok(old.dropped && !young.dropped, "only the oldest had to go");
+    assert.equal(disk.used, 70);
+    assert.deepEqual(s.written, [30]);
+    // a piece too big for the disk even with every prefetch dropped: OutOfDiskError
+    assert.throws(() => m.hold(sink(), "big", "output", "P0 output B0", 200, block(200), ""), OutOfDiskError);
+  });
+
+  test("a prefetched block cannot grow, and a key is held once", () => {
+    const { m } = manager(100);
+    m.holdPrefetch(sink(), "pre", "P1 prefetched input", prefetched(10));
+    assert.throws(() => m.grow(sink(), "pre", 20), /cannot grow pre: it is a prefetched block/);
+    assert.throws(() => m.holdPrefetch(sink(), "pre", "P1 prefetched input", prefetched(10)), /already holds pre/);
   });
 });

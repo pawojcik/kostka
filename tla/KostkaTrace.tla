@@ -68,9 +68,10 @@ TraceOwnerChoices(todo, up) ==
          ELSE {}
 
 \* What the splits of other workers prefetched from a node before it
-\* stopped: nothing, since the code does not prefetch yet. It replaces
-\* Prefetchable (Trace_<query>.cfg), which would try every choice at each
-\* stop of a trace and follow the trace once per choice.
+\* stopped: nothing, since a trace does not say yet which reads the code's
+\* prefetch served. It replaces Prefetchable (Trace_<query>.cfg), which
+\* would try every choice at each stop of a trace and follow the trace once
+\* per choice.
 TracePrefetchable(n) == {}
 
 \* A node stops, and the events it loses are the ones the code lost.

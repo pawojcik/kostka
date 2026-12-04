@@ -324,6 +324,7 @@ details.panel > summary { cursor: pointer; }
 .k-hash { background-image: repeating-linear-gradient(45deg, rgba(255, 255, 255, .5) 0 2px, transparent 2px 5px); }
 .k-groups { background-image: radial-gradient(rgba(255, 255, 255, .7) 1px, transparent 1.6px); background-size: 4px 4px; }
 .k-sort { background-image: repeating-linear-gradient(0deg, rgba(255, 255, 255, .5) 0 1px, transparent 1px 4px); }
+.k-prefetch { opacity: .55; }
 .hist { display: flex; flex-direction: column; gap: 2px; }
 .hist > .row { gap: 8px; flex-wrap: nowrap; }
 .hist input[type=range] { flex: 1; min-width: 0; accent-color: var(--accent); }
@@ -345,6 +346,8 @@ b.wait.wait-cpu { background: repeating-linear-gradient(45deg, rgba(0, 0, 0, .45
 b.wait.wait-network { background: repeating-linear-gradient(-45deg, rgba(0, 0, 0, .45) 0 2px, transparent 2px 5px); }
 b.wait.wait-disk { background: repeating-linear-gradient(90deg, rgba(0, 0, 0, .5) 0 2px, transparent 2px 4px); }
 b.wait.wait-table { background: radial-gradient(rgba(0, 0, 0, .5) 1px, transparent 1.5px) 0 0 / 4px 4px; }
+b.wait.wait-prefetch { background: repeating-linear-gradient(0deg, rgba(0, 0, 0, .45) 0 2px, transparent 2px 5px); }
+.tlt > i.prefetch { opacity: .55; outline: 1px dashed rgba(0, 0, 0, .5); outline-offset: -1px; }
 .tlegend { padding-left: calc(var(--tll, 34px) + 8px); margin-top: 2px; }
 .wswatch { position: relative; display: inline-block; width: 20px; height: 12px; border-radius: 2px; background: var(--accent); overflow: hidden; }
 .wswatch > b.wait { left: 0; right: 0; }

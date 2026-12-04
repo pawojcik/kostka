@@ -73,6 +73,7 @@ describe("kostka's worker: one per node", () => {
     const e = kostka(db.compile("select count(*) from f", { cluster: { nodes: 1 } }).start());
     const ports = {
       begin: () => assert.fail("no split runs"),
+      prefetch: () => assert.fail("no prefetch runs"),
       instrument: (_: unknown, i: never) => i,
       instrumentSource: (_: unknown, i: never) => i,
     };
@@ -119,6 +120,7 @@ describe("kostka's worker: one per node", () => {
     const e = kostka(db.compile("select count(*) from f", { cluster: { nodes: 1 } }).start());
     const ports = {
       begin: () => assert.fail("no split runs"),
+      prefetch: () => assert.fail("no prefetch runs"),
       instrument: (_: unknown, i: never) => i,
       instrumentSource: (_: unknown, i: never) => i,
     };
