@@ -37,10 +37,11 @@
 // running on its cores at the time of the step.
 //
 // Beside each step's text, it keeps the step's commands and events as the values they
-// were (the same objects, by reference), lost events included; and which node stopped
-// before which step. trace.ts reads them to export the run in the model's terms
-// (tla/). Every event the coordinator takes makes a step (asserted): none is dropped
-// from the history, so none is missing from a trace.
+// were (the same objects, by reference), lost events included; which node stopped
+// before which step; and, at each stop, the copies the other workers' queued splits
+// held of the pieces on it, read before the stop. trace.ts reads them to export the
+// run in the model's terms (tla/). Every event the coordinator takes makes a step
+// (asserted): none is dropped from the history, so none is missing from a trace.
 
 import { ExecutionError, internal } from "../../core/errors.ts";
 import { toJson } from "../../core/json.ts";
@@ -59,7 +60,7 @@ import type { PhysicalPlan } from "./physical/pipeline.ts";
 import { Coordinator, type Decision, type Refs, type StepKind } from "./coordinator/coordinator.ts";
 import type { SplitState } from "./coordinator/state.ts";
 import { describeMessage, type Command, type CoordinatorEvent, type Message, type UnitReport, type WorkerEvent } from "./protocol.ts";
-import { WorkerNode, type SplitHooks, type Work } from "./worker/worker.ts";
+import { WorkerNode, copyUsable, type QueuedCopy, type SplitHooks, type Work } from "./worker/worker.ts";
 import { PrefetchRun, RunContext, timed, timedSource } from "./unit-context.ts";
 
 export interface UnitRecord {
@@ -90,6 +91,17 @@ export interface SentMessage {
 export interface NodeStop {
   readonly node: number;
   readonly before: number;
+  /** When it stopped (ns). */
+  readonly at: number;
+  /** The pieces on it that the queued splits of the other workers read, each with
+   * the copy their prefetch had read before the stop (null if none). */
+  readonly copies: readonly StopCopy[];
+}
+
+/** A piece on a stopped node that a queued split of another worker reads, and the
+ * copy of it the worker held at the stop, read before it (null if none). */
+export interface StopCopy extends QueuedCopy {
+  readonly worker: number;
 }
 
 /** A message of the step being made: its line in the log, and its value. */
@@ -443,10 +455,14 @@ export class SimExecution implements Execution {
     const { at, lost } = this.loop.stop(n, last ? last.ms * 1e6 : 0);
     this.now = at;
     const w = this.workerOf(n);
+    // which reads of its pieces the other workers' queued splits will find a copy for
+    const copies = this.workers.filter((v) => v !== w && !v.gone).flatMap((v) => v.copiesOf(w.id).map((c): StopCopy => ({
+      ...c, worker: v.id, copy: c.copy && copyUsable(c.copy, at) ? c.copy : null,
+    })));
     w.gone = true;
     // what it sent and was not delivered is lost with the node
     const extra = lost.map((q): Noted => ({ logged: { ...this.log(q.event, "lost", q.at), text: `lost with node ${n}: ${describeMessage(q.event)}` }, sent: { dir: "lost", message: q.event } }));
-    this.nodeStops.push({ node: n, before: this.events.length });
+    this.nodeStops.push({ node: n, before: this.events.length, at, copies });
     const event: CoordinatorEvent = { type: "WorkerGone", worker: w.id };
     this.handling = { event, at, extra };
     this.coordinator.on(event, at);

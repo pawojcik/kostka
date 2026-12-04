@@ -1,14 +1,15 @@
 // Trace validation's side in Node (tools/tla-traces.ts), with no Java and no TLC: the
-// model's steps of a run with a node stopped (one worker per node), the TLA+ text of a
-// trace module, the check that the runs show what they are for, the grouping of runs
-// into modules, and how TLC's verdicts are read back.
+// model's steps of a run with a node stopped (one worker per node), and of one on 2
+// cores (2 splits of a worker running at once), the TLA+ text of a trace module, the
+// check that the runs show what they are for, the grouping of runs into modules, and
+// how TLC's verdicts are read back.
 import assert from "node:assert/strict";
 import { before, describe, test } from "node:test";
 import type { Database } from "../../src/api/database.ts";
 import { SimExecution } from "../../src/engines/kostka/sim.ts";
 import { exportTrace, type Trace } from "../../src/engines/kostka/trace.ts";
 import {
-  byPlan, coverageProblems, describeStep, fileTokenOf, modelSteps, parseVerdicts, parseWhy, runName, tla, traceDatabase, traceModule,
+  byPlan, coverageProblems, describeStep, fileTokenOf, modelSteps, mostRunning, parseVerdicts, parseWhy, runName, tla, traceDatabase, traceModule,
   TRACE_QUERIES, type ModelStep, type TraceRun,
 } from "../../tools/tla-traces.ts";
 
@@ -38,7 +39,7 @@ describe("modelSteps", () => {
   let trace: Trace;
   let steps: ModelStep[];
   before(async () => {
-    ({ trace } = await run(join, 36, 0));
+    ({ trace } = await run(join, 37, 0));
     steps = modelSteps(trace);
   });
 
@@ -50,23 +51,45 @@ describe("modelSteps", () => {
     trace.records.forEach((r, i) => assert.ok(covered.has(i) || r.kind === "start", `record ${i} (${r.kind}) has a step`));
   });
 
-  test("a split a worker ran is a Start, then a Run, numbered from 1, with the partitions its SplitDone wrote", () => {
+  test("a split a worker ran is a Start at its record, numbered from 1, and a Run right before its event is taken or lost", () => {
+    const starts = steps.filter((s) => s.kind === "start");
+    assert.equal(starts.length, trace.records.filter((r) => r.kind === "process").length, "a Start for each split a worker ran");
     const runs = steps.filter((s) => s.kind === "run");
-    assert.equal(runs.length, trace.records.filter((r) => r.kind === "process").length);
+    let lostWithNode = 0;
     for (const s of runs) {
-      const start = steps[steps.indexOf(s) - 1]!;
-      assert.ok(start.kind === "start" && start.rec === s.rec && start.worker === s.worker && start.split === s.split && start.attempt === s.attempt, `the Start of split ${s.split} comes right before its Run`);
-      const r = trace.records[s.rec]!;
-      const m = r.messages.find((x) => x.message.type === "SplitDone" || x.message.type === "SplitFailed")!.message;
+      assert.ok(s.kind === "run");
+      const start = starts.find((x) => x.kind === "start" && x.worker === s.worker && x.split === s.split && x.attempt === s.attempt);
+      assert.ok(start && steps.indexOf(start) < steps.indexOf(s), `split ${s.split} starts before it ends`);
+      const ran = trace.records[start.rec]!;
+      assert.equal(ran.kind, "process");
+      const m = ran.messages.find((x) => x.message.type === "SplitDone" || x.message.type === "SplitFailed")!.message;
       assert.ok(m.type === "SplitDone" || m.type === "SplitFailed");
       assert.equal(s.split, m.split + 1);
-      assert.equal(s.worker, r.worker);
+      assert.equal(s.worker, ran.worker);
       assert.deepEqual(s.parts, m.type === "SplitDone" ? m.partitions : []);
       assert.equal(s.outcome, m.type === "SplitDone" ? "done" : "lost");
+      // it ends at the record that takes its event: the next step is that Receive, or
+      // the record's stop loses it
+      const at = trace.records[s.rec]!;
+      const next = steps[steps.indexOf(s) + 1]!;
+      if (at.messages.some((x) => x.dir === "lost" && JSON.stringify(x.message) === JSON.stringify(m))) {
+        assert.ok(at.stopped === s.worker, `split ${s.split} ends right before the stop that loses its event`);
+        lostWithNode++;
+      } else {
+        assert.ok(next.kind === "receive" && next.type === m.type && next.worker === s.worker && next.split === s.split && next.attempt === s.attempt, `split ${s.split} ends right before its ${m.type} is taken`);
+      }
     }
-    assert.ok(runs.some((s) => s.outcome === "lost"), "a split failed for a lost piece");
-    assert.equal(steps.filter((s) => s.kind === "start").length, runs.length, "a Start for each Run, and no other");
-    assert.ok(runs.some((s) => s.worker === 2), "worker 2 ran a split");
+    assert.ok(runs.some((s) => s.kind === "run" && s.outcome === "lost"), "a split failed for a lost piece");
+    assert.ok(lostWithNode > 0, "a split's event was lost with its node");
+    assert.ok(runs.some((s) => s.kind === "run" && s.worker === 2), "worker 2 ran a split");
+  });
+
+  test("on nodes with 2 cores, a worker runs 2 splits at once in the model, and never more", async () => {
+    const cores = TRACE_QUERIES.find((q) => q.name === "shuffle_join_cores")!;
+    const { trace: t } = await run(cores, null);
+    assert.equal(t.plan.cores, 2);
+    assert.equal(mostRunning(t), 2);
+    assert.equal(mostRunning(trace), 1, "on 1 core, one at a time");
   });
 
   test("a node stopped is a StopNode before the first WorkerGone, with the events lost", () => {
@@ -77,6 +100,7 @@ describe("modelSteps", () => {
     assert.equal(stop.node, 0);
     const lost = trace.records[stop.rec]!.messages.filter((m) => m.dir === "lost");
     assert.equal(stop.lost.length, lost.length);
+    assert.deepEqual(stop.copies, trace.records[stop.rec]!.copies.map((c) => [c.worker, c.split + 1, c.attempt, c.output.split + 1, c.output.partition]));
     const next = steps[steps.indexOf(stop) + 1]!;
     assert.ok(next.kind === "receive" && next.type === "WorkerGone" && next.worker === 0 && next.split === 0 && next.attempt === 0);
     // node 0's one worker is gone
@@ -167,7 +191,11 @@ describe("traceModule", () => {
     assert.match(text, /\\\* 1: count, node 1 stopped after 3 steps/);
     assert.match(text, /\[kind \|-> "stop", rec \|-> \d+, node \|-> 1, lost \|-> /);
     assert.match(text, /\n====\n$/);
-    for (const line of ["Outs <- TraceOuts", "OwnerChoices <- TraceOwnerChoices", "Prefetchable <- TracePrefetchable", "Traces <- TTraces", "MaxStops = 1", "Cores = 1", "QueueDepth = 2", "CoresBounded", "INIT TraceInit", "NEXT TraceNext", "CHECK_DEADLOCK FALSE"]) assert.ok(cfg.includes(line), line);
+    assert.match(text, /\[kind \|-> "stop", rec \|-> \d+, node \|-> 1, lost \|-> [^\]]*, copies \|-> \{/);
+    for (const line of ["Outs <- TraceOuts", "OwnerChoices <- TraceOwnerChoices", "PrefetchChoices <- TracePrefetchChoices", "Traces <- TTraces", "MaxStops = 1", "Cores = 1", "QueueDepth = 2", "CoresBounded", "INIT TraceInit", "NEXT TraceNext", "CHECK_DEADLOCK FALSE"]) assert.ok(cfg.includes(line), line);
+    // the cores and the queue depth are the trace's
+    const two = traceModule("Trace_x", { ...trace, plan: { ...trace.plan, cores: 2, queueDepth: 4 } }, [], 1).cfg;
+    assert.ok(two.includes("Cores = 2") && two.includes("QueueDepth = 4"));
     assert.throws(() => traceModule("Trace-x", trace, [], 1), /a module name is a word/);
     // the model has one worker per node, worker w on node w
     const placed = { ...trace, plan: { ...trace.plan, workers: [{ worker: 0, node: 0 }, { worker: 1, node: 0 }] } };
@@ -180,22 +208,29 @@ describe("coverageProblems and byPlan", () => {
   before(async () => {
     const plain = await run(count, null);
     const stopped = await run(count, 3);
+    // on 2 cores, stopped after a split of W0 prefetched a piece on node 1
+    const cores = await run(TRACE_QUERIES.find((q) => q.name === "shuffle_join_cores")!, 45);
     runs = [
       { query: "count", stop: null, trace: plain.trace },
       { query: "count", stop: { afterSteps: 3, node: 1 }, trace: stopped.trace },
+      { query: "shuffle_join_cores", stop: { afterSteps: 45, node: 1 }, trace: cores.trace },
     ];
   });
 
-  test("runs with a stop and a split sent again show what they are for", () => {
-    const queries = [count];
-    assert.deepEqual(coverageProblems(runs, queries), []);
+  test("runs with a stop, a split sent again, 2 splits at once and a prefetched piece show what they are for", () => {
+    assert.deepEqual(coverageProblems(runs, [count]), []);
   });
 
   test("with the stops turned off, the runs do not, and it says why", () => {
     const noStops = runs.filter((r) => r.stop === null);
-    assert.deepEqual(coverageProblems(noStops, [count]), ["no run of count has a stopped node", "no split was sent again (attempt 2) in any run"]);
+    assert.deepEqual(coverageProblems(noStops, [count]), [
+      "no run of count has a stopped node", "no split was sent again (attempt 2) in any run", "no worker ran two splits at once in any run",
+      "no stop came after a queued split had prefetched a piece on the stopped node",
+    ]);
     // a query with no stops needs no stopped run
     assert.deepEqual(coverageProblems(runs, [{ ...count, stops: false }]), []);
+    // without the run on 2 cores
+    assert.deepEqual(coverageProblems(runs.slice(0, 2), [count]), ["no worker ran two splits at once in any run", "no stop came after a queued split had prefetched a piece on the stopped node"]);
   });
 
   test("runs of a query go in modules of at most perModule runs; runs of other queries apart", () => {
@@ -257,7 +292,7 @@ describe("parseVerdicts, parseWhy and describeStep", () => {
     assert.equal(describeStep({ kind: "dispatch", rec: 1, split: 4, worker: 2, attempt: 2, refs: [], whole: [] }), "Dispatch or Move: split 4 (the code's 3), attempt 2, to W2");
     assert.equal(describeStep({ kind: "receive", rec: 1, type: "WorkerGone", worker: 1, split: 0, attempt: 0 }), "Receive: WorkerGone of W1");
     assert.equal(describeStep({ kind: "receive", rec: 1, type: "SplitDone", worker: 1, split: 2, attempt: 1 }), "Receive: SplitDone of split 2 (the code's 1), attempt 1, from W1");
-    assert.equal(describeStep({ kind: "stop", rec: 1, node: 1, lost: [] }), "StopNode(1)");
+    assert.equal(describeStep({ kind: "stop", rec: 1, node: 1, lost: [], copies: [] }), "StopNode(1)");
     assert.equal(describeStep({ kind: "check", rec: 1, what: "done", pipeline: -1, released: [], releasedTo: [] }), "a check that the query is done");
     assert.equal(describeStep({ kind: "start", rec: 1, worker: 3, split: 1, attempt: 1 }), "Start: a core of W3 starts split 1 (the code's 0), attempt 1");
     assert.match(describeStep({ kind: "run", rec: 1, worker: 3, pipeline: 0, split: 1, attempt: 1, outcome: "lost", parts: [] }), /^Finish: W3 runs split 1 \(the code's 0\) of P0, attempt 1, and it ends lost$/);

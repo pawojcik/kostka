@@ -928,9 +928,9 @@ sets it to 2 × cores: one running and one next per core). A worker
 the model, so only its effect is modeled: a split may have taken a copy of a piece
 before the piece's node stopped, and then its read of that piece succeeds instead of
 failing with lost. The code has one worker per node, running a split per core, with
-the coordinator's limit of 2 × cores splits per worker, and prefetches; but trace
-validation still checks runs on nodes of 1 core, with `Cores` 1, and its traces
-don't yet say which reads a prefetch served (see Trace validation, below).
+the coordinator's limit of 2 × cores splits per worker, and prefetches; trace
+validation checks runs on nodes of 1 and of 2 cores, and its traces say which reads
+of a lost piece a prefetch served (see Trace validation, below).
 
 **The plan's shape.** The constants describe a plan the way the coordinator sees
 it. Each pipeline has the pipelines it depends on, its source (files, or a buffer:
@@ -1288,31 +1288,45 @@ CI, in the `tla (--mutations)` job.
 **The trace of a run** (`engines/kostka/trace.ts`). The model checks the design; a
 **trace** ties it to the code. `exportTrace(execution)` returns a run of kostka's
 engine in the model's terms, as plain data (it survives `JSON.stringify`): the
-plan's shape (the workers and the node each is on, the pipelines, the buffers and
-the queue depth, as the model's constants); the **file tokens**, one per file split a
-scan made, named by its split (`f3` for split 3), so a file a runtime filter ruled
-out has no token and is named among the scan's skipped files; and one **record** per
-step of the history, in order. A record holds the step's commands and events as
-values (`AddSplits`, `ReleaseBuffer`, `SplitDone`, `SplitFailed`, `WorkerGone`,
-without rows, metrics, filter keys or piece sizes), the events lost with a stopped
-node, the node that stopped just before the step, the splits made at the step with
-what each reads, and the partition owners right after it. `sim.ts` keeps each step's
-messages as values for it, beside their text, and asserts that every event the
-coordinator takes makes a step, so no event is missing from a trace. The coordinator
-and the workers know nothing of traces.
+plan's shape (the workers and the node each is on, the pipelines, the buffers, the
+cores of a node and the queue depth, as the model's constants); the **file tokens**,
+one per file split a scan made, named by its split (`f3` for split 3), so a file a
+runtime filter ruled out has no token and is named among the scan's skipped files;
+and one **record** per step of the history, in order. A record holds the step's
+commands and events as values (`AddSplits`, `ReleaseBuffer`, `SplitDone`,
+`SplitFailed`, `WorkerGone`, without rows, metrics, filter keys or piece sizes), the
+events lost with a stopped node, the node that stopped just before the step, the
+splits made at the step with what each reads, and the partition owners right after
+it. A stop's record also holds its **copies**: the outputs on the stopped node that
+a queued split of another worker had a copy of, prefetched before the stop (every
+piece of the output that it reads, read before the node stopped). A copy the worker
+dropped later, to make room, counts only if its split did not fail for a lost piece:
+the split read it before it was dropped. `sim.ts` keeps each step's messages as
+values for it, beside their text, and at a stop the copies each worker held then
+(`WorkerNode.copiesOf`); it asserts that every event the coordinator takes makes a
+step, so no event is missing from a trace. The coordinator and the workers know
+nothing of traces.
 
 **Trace validation** (`tla/KostkaTrace.tla`, `tools/tla-traces.ts`). TLC checks that
 real runs are behaviours of the model: that the model, making the choices the code
 made, can take every step the code took. `npm run tla -- --traces` runs the 3 queries
 of the recovery test (a shuffle join with aggregates, a broadcast join with a
-`Limit`, a count), each with no stop and with a node stopped after every third step
-(one run per stop), and the runtime filter query, all with one worker per node, as
-the model has, on nodes of 1 core, with `Cores` 1. It first checks that the runs
-show what they are for (each of the 3 queries has a run with a stopped node, and
-some split ran again), and fails if they do not.
+`Limit`, a count) on nodes of 1 core, and 2 queries on 2 nodes of 2 cores (the
+shuffle join with no IO cost, so that a prefetch is done before the next thing
+happens, and a scan with a `Limit` whose gather stops at enough rows), each with no
+stop and with a node stopped after every third step (one run per stop), and the
+runtime filter query; all with one worker per node, as the model has, and `Cores`
+set to the nodes' cores. It first checks that the runs show what they are for (each
+query with stops has a run with a stopped node, some split ran again, a worker ran
+2 splits at once, and a stop came after a queued split had prefetched a piece on the
+stopped node), and fails if they do not.
 
 Each record of a run's trace becomes one or more steps of the model: a split a
-worker ran is a `Start` and a `Finish`, a node stopped is a `StopNode`, a pipeline
+worker ran is a `Start` at its record and a `Finish` right before the record that
+takes its event (or before the stop that loses it), so the splits a worker runs at
+once on its cores run at once in the model too (the loop delivers an event before it
+starts a unit at the same time, so a core is free in the model when it is in the
+code); a node stopped is a `StopNode`, a pipeline
 made ready is a `Ready` with the splits the code made (numbered from 1: split `s` of
 the code is `s + 1` in the model), and any other decision of the coordinator is a
 `Receive` of the event it handled, then a `Dispatch` (or a `Move`) per split its
@@ -1338,7 +1352,12 @@ In a trace, which partitions a split writes come from the code (`TraceOuts` repl
 So a trace's tokens say nothing of the data, and the properties about tokens are
 checked on the instances only. In the same way, the partition owners a step gives
 come from the record (`TraceOwnerChoices` replaces `OwnerChoices`): the model could
-give 8 partitions to 4 workers in 65,536 ways, too many to try at each step.
+give 8 partitions to 4 workers in 65,536 ways, too many to try at each step. And
+what the splits of other workers prefetched from a node before it stopped comes from
+the stop's copies (`TracePrefetchChoices` replaces `PrefetchChoices`): a split a core
+runs read all its pieces already (in the code it ran before the stop), and a queued
+split has a copy of an output when the record says so. A copy the model says no
+queued split could have taken rejects the trace at the stop.
 
 **Reading a rejected trace.** TLC prints `<<"took", tr, l>>` for each step it takes
 and `<<"accepted", tr>>` when it took them all. When no action of the model can take
@@ -1367,8 +1386,13 @@ again), with each piece where it was before it was lost, to a worker that owns t
 split's partition and has room. Only the rule that a blocked split is not sent
 refuses it: with `~Blocked` taken out of the model, TLC takes the step.
 `old-attempt.ts` puts in a copy of a split's first `SplitDone` after the split was
-sent again; it is rejected because that event is no longer in the inbox. `npm run
-tla -- --traces` passes only when each is rejected at the record it names.
+sent again; it is rejected because that event is no longer in the inbox.
+`third-split.ts` moves the record of a split a worker of 2 cores ran to before the
+record that takes the event of one of the 2 splits it was running then: the worker
+starts a third split while both its cores run one. Only the rule that a core is free
+(`Start`: fewer than `Cores` of its splits run) refuses it; with that rule taken out,
+the invariant `CoresBounded` fails at once. `npm run tla -- --traces` passes only
+when each is rejected at the record it names.
 
 **Changing the protocol** (`engines/kostka/protocol.ts`, the coordinator or the
 workers) changes the model in the same change, and `npm run tla` passes.

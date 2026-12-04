@@ -3,7 +3,9 @@
 // stopped (the records' messages, one to one with the history's; the plan's shape;
 // the splits made; a split's worker, not its thread), on the runtime filter query
 // (fewer file tokens than files, the skipped files named), and that the trace is
-// plain data.
+// plain data; what a stop finds prefetched, on trace validation's join on 2 cores
+// (a split that finishes with a copy, one that fails for a piece not prefetched),
+// and how copiesAt counts an output's copies.
 import assert from "node:assert/strict";
 import { before, describe, test } from "node:test";
 import type { Database } from "../../../src/api/database.ts";
@@ -11,8 +13,11 @@ import type { QueryOptions } from "../../../src/api/query.ts";
 import type { Execution } from "../../../src/execution/engine.ts";
 import { emptyTotals } from "../../../src/engines/kostka/coordinator/state.ts";
 import { describeMessage } from "../../../src/engines/kostka/protocol.ts";
-import { SimExecution } from "../../../src/engines/kostka/sim.ts";
-import { exportTrace, fileToken, traceMessage, type Trace, type TraceMessage } from "../../../src/engines/kostka/trace.ts";
+import type { PieceRef } from "../../../src/engines/kostka/physical/buffer.ts";
+import { SimExecution, type NodeStop } from "../../../src/engines/kostka/sim.ts";
+import { copiesAt, exportTrace, fileToken, traceMessage, type Trace, type TraceMessage } from "../../../src/engines/kostka/trace.ts";
+import type { Prefetched } from "../../../src/engines/kostka/worker/worker.ts";
+import { TRACE_QUERIES } from "../../../tools/tla-traces.ts";
 import { tables } from "../../helpers/db.ts";
 
 let db: Database;
@@ -197,6 +202,86 @@ describe("exportTrace", () => {
 
   test("plain data: JSON.stringify, parsed back, is deep equal to it", () => {
     assert.deepEqual(JSON.parse(JSON.stringify(trace)), trace);
+  });
+});
+
+describe("exportTrace: what a stop finds prefetched", () => {
+  // trace validation's run on 2 nodes of 2 cores (shuffle_join_cores in
+  // tools/tla-traces.ts), with node `at % 2` stopped after every third call of step()
+  const q = TRACE_QUERIES.find((x) => x.name === "shuffle_join_cores")!;
+  /** The run stopped after `at` calls of step(), to the end, with its trace. */
+  async function stopped(at: number): Promise<{ e: SimExecution; trace: Trace } | null> {
+    const e = kostka(db.compile(q.sql, q.options).start());
+    for (let i = 0; i < at; i++) await e.step();
+    if (e.done) return null;
+    e.stopNode(at % 2);
+    await e.run();
+    return { e, trace: exportTrace(e) };
+  }
+  /** The events the coordinator took, of every record. */
+  const taken = (t: Trace) => t.records.flatMap((r) => r.messages.filter((m) => m.dir === "event").map((m) => m.message));
+
+  test("among the traces: a split that finishes with a piece prefetched before its node stopped, and one that fails with a piece lost before it was prefetched", async () => {
+    let finished: string | null = null, failed: string | null = null;
+    for (let at = 0; !(finished && failed); at += 3) {
+      const run = await stopped(at);
+      if (!run) break;
+      const { e, trace } = run;
+      const stop = e.stops[0]!;
+      const rec = trace.records[stop.before]!;
+      assert.equal(rec.stopped, stop.node);
+      assert.ok(trace.records.every((r) => r === rec || r.copies.length === 0), "only the stop's record has copies");
+      for (const c of rec.copies) {
+        // the code had a copy of every piece of the output that the split reads,
+        // read before the stop
+        const pieces = stop.copies.filter((x) => x.worker === c.worker && x.split === c.split && x.attempt === c.attempt && x.ref.split === c.output.split && x.ref.partition === c.output.partition);
+        assert.ok(pieces.length > 0 && pieces.every((x) => x.copy !== null && x.copy.readAt <= stop.at && x.ref.worker === stop.node));
+        const done = taken(trace).some((m) => m.type === "SplitDone" && m.worker === c.worker && m.split === c.split && m.attempt === c.attempt);
+        if (done) finished ??= `split ${c.split} after ${at} steps`;
+      }
+      for (const m of taken(trace)) {
+        if (m.type !== "SplitFailed" || m.lost?.worker !== stop.node) continue;
+        // queued at the stop, reading a piece on the stopped node, with no copy of it
+        const queued = stop.copies.find((x) => x.worker === m.worker && x.split === m.split && x.attempt === m.attempt && x.ref.id === m.lost!.piece);
+        if (queued && queued.copy === null && !rec.copies.some((c) => c.worker === m.worker && c.split === m.split && c.attempt === m.attempt && c.output.split === queued.ref.split && c.output.partition === queued.ref.partition)) {
+          failed ??= `split ${m.split} after ${at} steps`;
+        }
+      }
+    }
+    assert.ok(finished, "a split finished with a copy prefetched before the stop");
+    assert.ok(failed, "a split failed for a piece lost before it was prefetched");
+  });
+
+});
+
+describe("copiesAt", () => {
+  const ref = (id: number, split: number, partition: number): PieceRef => ({ id, buffer: 0, partition, worker: 1, split, rows: 1, bytes: 10 });
+  const copy = (readAt: number, dropped = false): Prefetched => ({ bytes: 10, rows: [], readAt, readyAt: readAt, spilled: false, dropped });
+  const stop = (copies: NodeStop["copies"]): NodeStop => ({ node: 1, before: 5, at: 100, copies });
+
+  test("an output counts when the split had a copy of each of its pieces, by worker, split, attempt and output, in order", () => {
+    const s = stop([
+      { worker: 0, split: 9, attempt: 1, ref: ref(1, 3, 0), copy: copy(50) },
+      { worker: 0, split: 9, attempt: 1, ref: ref(2, 3, 0), copy: copy(60) },
+      // one piece of output (4, 0) with no copy: the split will not find it
+      { worker: 0, split: 9, attempt: 1, ref: ref(3, 4, 0), copy: copy(60) },
+      { worker: 0, split: 9, attempt: 1, ref: ref(4, 4, 0), copy: null },
+      { worker: 0, split: 8, attempt: 2, ref: ref(1, 3, 0), copy: copy(70) },
+    ]);
+    assert.deepEqual(copiesAt(s, new Set()), [
+      { worker: 0, split: 8, attempt: 2, output: { split: 3, partition: 0 } },
+      { worker: 0, split: 9, attempt: 1, output: { split: 3, partition: 0 } },
+    ]);
+  });
+
+  test("a copy dropped after the stop counts only if its split did not fail for a lost piece", () => {
+    const s = stop([{ worker: 0, split: 9, attempt: 1, ref: ref(1, 3, 0), copy: copy(50, true) }]);
+    // the split finished: it read the copy before it was dropped
+    assert.deepEqual(copiesAt(s, new Set()), [{ worker: 0, split: 9, attempt: 1, output: { split: 3, partition: 0 } }]);
+    // it failed for a lost piece: the copy was dropped before it read it
+    assert.deepEqual(copiesAt(s, new Set(["0:9:1"])), []);
+    // another attempt's failure says nothing of this one
+    assert.equal(copiesAt(s, new Set(["0:9:2"])).length, 1);
   });
 });
 

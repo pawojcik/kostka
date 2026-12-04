@@ -8,16 +8,18 @@
 // - the plan's shape, as the model's constants: the workers and the node each is on,
 //   the pipelines (what each depends on, reads, reads whole and writes, and whether a
 //   runtime filter may rule out its files), the buffers (mode, partitions,
-//   partitioning, producer, consumers, enough) and the queue depth;
+//   partitioning, producer, consumers, enough), the cores of a node and the queue
+//   depth;
 // - the file tokens: one per file split a scan made, named by that split (`f3` for
 //   split 3), so a file a runtime filter ruled out has no token; the scan names it
 //   among its skipped files;
 // - one record per step of the history, in order: the pipeline it is about, if any;
 //   the step's commands and events as values (AddSplits, ReleaseBuffer, SplitDone,
 //   SplitFailed, WorkerGone), with no rows, metrics, filter keys or piece sizes; the
-//   events lost with a stopped node; the node that stopped just before the step; the
-//   splits made at the step, with what each reads; and the partition owners right
-//   after it.
+//   events lost with a stopped node; the node that stopped just before the step, and
+//   the outputs on it that queued splits of other workers had a copy of (prefetched
+//   before the stop); the splits made at the step, with what each reads; and the
+//   partition owners right after it.
 //
 // The coordinator and the workers know nothing of it: it reads the simulation's
 // history (sim.ts keeps every message as a value) and the coordinator's QueryState
@@ -26,7 +28,7 @@
 import { internal } from "../../core/errors.ts";
 import type { PieceRef } from "./physical/buffer.ts";
 import type { Message } from "./protocol.ts";
-import type { SentMessage, SimExecution } from "./sim.ts";
+import type { NodeStop, SentMessage, SimExecution } from "./sim.ts";
 
 /** A worker, and the node it is on (the model has one worker per node, worker w on
  * node w: trace validation refuses a trace where they differ). */
@@ -83,6 +85,8 @@ export interface TracePlan {
   readonly workers: readonly TraceWorker[];
   readonly pipelines: readonly TracePipeline[];
   readonly buffers: readonly TraceBuffer[];
+  /** The cores of each node: the splits a worker runs at once at most. */
+  readonly cores: number;
   /** Splits a worker holds at most, of every pipeline together (2 × cores). */
   readonly queueDepth: number;
 }
@@ -158,6 +162,16 @@ export type TraceSplit =
   | { readonly kind: "file"; readonly split: number; readonly pipeline: number; readonly token: string; readonly path: string }
   | { readonly kind: "buffer"; readonly split: number; readonly pipeline: number; readonly buffer: number; readonly partition: number; readonly reads: readonly TraceOutputRef[] };
 
+/** A queued split (split, attempt) of `worker` had a copy of every piece of `output`
+ * that it reads, prefetched before the output's node stopped: its read of the output
+ * will not find it lost. */
+export interface TraceCopy {
+  readonly worker: number;
+  readonly split: number;
+  readonly attempt: number;
+  readonly output: TraceOutputRef;
+}
+
 /** Partition `partition` of `partitioning` is owned by `worker`. */
 export interface TraceOwner {
   readonly partitioning: number;
@@ -180,6 +194,9 @@ export interface TraceRecord {
   readonly pipeline: number | null;
   /** The node that stopped just before this step, or null. */
   readonly stopped: number | null;
+  /** If a node stopped: the outputs on it that queued splits of other workers had a
+   * copy of, by split; else none. */
+  readonly copies: readonly TraceCopy[];
   /** Its messages, one to one with the step's log. */
   readonly messages: readonly TraceStepMessage[];
   /** The splits made at this step (a pipeline became ready). */
@@ -254,7 +271,7 @@ function planOf(e: SimExecution): TracePlan {
     buffer: b.index, mode: b.mode, n: b.n, partitioning: b.partitioning, producer: b.producer, consumers: [...b.consumers], enough: b.enough,
   }));
   const workers = e.workers.map((w) => ({ worker: w.id, node: e.nodeOf(w.id) }));
-  return { workers, pipelines, buffers, queueDepth: e.coordinator.settings.queueDepth };
+  return { workers, pipelines, buffers, cores: e.cluster.config.cores, queueDepth: e.coordinator.settings.queueDepth };
 }
 
 /** The splits made at step `seq`, with what each reads. */
@@ -277,6 +294,25 @@ function ownersAt(e: SimExecution, seq: number): TraceOwner[] {
   return out.sort((a, b) => a.partitioning - b.partitioning || a.partition - b.partition);
 }
 
+/** The outputs on the node of `stop` that queued splits of other workers had a copy
+ * of: every piece of the output the split reads, prefetched before the stop. A copy
+ * the worker dropped later (to make room) counts only if its split did not fail for
+ * a lost piece: dropped after the split read it, it was used. The split's run is
+ * atomic, so a copy dropped before it ran made it fail. `failedLost` holds the
+ * attempts that failed for a lost piece, as `worker:split:attempt`. */
+export function copiesAt(stop: NodeStop, failedLost: ReadonlySet<string>): TraceCopy[] {
+  const byOutput = new Map<string, { copy: TraceCopy; all: boolean }>();
+  for (const c of stop.copies) {
+    const has = c.copy !== null && !(c.copy.dropped && failedLost.has(`${c.worker}:${c.split}:${c.attempt}`));
+    const key = `${c.worker}:${c.split}:${c.attempt}:${c.ref.split}:${c.ref.partition}`;
+    const seen = byOutput.get(key);
+    if (seen) seen.all &&= has;
+    else byOutput.set(key, { copy: { worker: c.worker, split: c.split, attempt: c.attempt, output: { split: c.ref.split, partition: c.ref.partition } }, all: has });
+  }
+  return [...byOutput.values()].filter((x) => x.all).map((x) => x.copy)
+    .sort((a, b) => a.worker - b.worker || a.split - b.split || a.attempt - b.attempt || a.output.split - b.output.split || a.output.partition - b.output.partition);
+}
+
 /** The trace of a kostka run: its plan in the model's terms, its file tokens, and one
  * record per step of its history, in order. */
 export function exportTrace(e: SimExecution): Trace {
@@ -290,12 +326,17 @@ export function exportTrace(e: SimExecution): Trace {
       return { token: fileToken(x.id), pipeline: p.pipeline, split: x.id, path: x.file.path };
     });
   });
-  const stopped = new Map<number, number>();
+  const stopped = new Map<number, NodeStop>();
   for (const s of e.stops) {
     const other = stopped.get(s.before);
-    if (other !== undefined) throw internal(`nodes ${other} and ${s.node} both stopped before step ${s.before}: a stop makes a step`);
-    stopped.set(s.before, s.node);
+    if (other !== undefined) throw internal(`nodes ${other.node} and ${s.node} both stopped before step ${s.before}: a stop makes a step`);
+    stopped.set(s.before, s);
   }
+  // the attempts that failed for a lost piece, by worker, split and attempt
+  const failedLost = new Set<string>();
+  e.events.forEach((_, seq) => {
+    for (const { message: m } of e.messagesAt(seq)) if (m.type === "SplitFailed" && m.lost) failedLost.add(`${m.worker}:${m.split}:${m.attempt}`);
+  });
   const records = e.events.map((step, seq): TraceRecord => {
     if (step.seq !== seq) throw internal(`step ${seq} of the history says it is step ${step.seq}`);
     const sent = e.messagesAt(seq);
@@ -306,9 +347,10 @@ export function exportTrace(e: SimExecution): Trace {
       if (logged.type !== m.message.type || logged.dir !== m.dir) throw internal(`message ${i} of step ${seq} is logged as ${logged.dir} ${logged.type}, but its value is ${m.dir} ${m.message.type}`);
     });
     const ran = step.kind === "process" ? messages.find((m) => m.message.type === "SplitDone" || m.message.type === "SplitFailed") : undefined;
+    const stop = stopped.get(seq);
     return {
       seq, kind: step.kind, text: step.text, node: step.node, worker: ran ? ran.message.worker : null, pipeline: step.refs.pipeline ?? null,
-      stopped: stopped.get(seq) ?? null, messages,
+      stopped: stop ? stop.node : null, copies: stop ? copiesAt(stop, failedLost) : [], messages,
       made: madeAt(e, seq), owners: ownersAt(e, seq),
     };
   });

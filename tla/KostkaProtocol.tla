@@ -618,19 +618,25 @@ Prefetchable(n) ==
     IN UNION {UNION {{<<v, j, x>> : x \in on(v, j)} : j \in DOMAIN queue[v]} :
                 v \in Workers \ {n}}
 
+\* The ways the splits of other workers may have prefetched from node n
+\* before it stops: any of what they could have. Trace validation replaces
+\* it (KostkaTrace.tla, TracePrefetchChoices) with the one way the code's
+\* prefetch took.
+PrefetchChoices(n) == SUBSET Prefetchable(n)
+
 \* StopNode(n): node n stops, at most MaxStops times, while the query runs.
 \* Its worker loses its queue, pieces and hash tables, the events it sent
 \* that are still in the inbox are lost, and a WorkerGone is sent. Any of
 \* the pieces on n that splits of other workers read may have been
-\* prefetched by them before the stop (TLC tries every choice): those
-\* splits keep a copy and read it when they finish.
+\* prefetched by them before the stop (TLC tries every choice,
+\* PrefetchChoices): those splits keep a copy and read it when they finish.
 StopNode(n) ==
     /\ Idle
     /\ stops < MaxStops
     /\ workerUp[n]
     /\ stops' = stops + 1
     /\ workerUp' = [workerUp EXCEPT ![n] = FALSE]
-    /\ \E got \in SUBSET Prefetchable(n) :
+    /\ \E got \in PrefetchChoices(n) :
          LET copies(v, j) == {t[3] : t \in {u \in got : u[1] = v /\ u[2] = j}}
          IN queue' = [v \in Workers |->
                         IF v = n THEN <<>>

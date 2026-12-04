@@ -185,6 +185,20 @@ export interface Prefetch {
   end: number;
 }
 
+/** Whether a copy of a piece can stand in for it, when the piece's node stopped at
+ * `stoppedAt` (ns; null: it is up): only a copy read before then. A read that came
+ * later never happened. */
+export const copyUsable = (copy: Prefetched, stoppedAt: number | null): boolean => stoppedAt === null || copy.readAt <= stoppedAt;
+
+/** A piece a queued split reads, and the copy of it the worker holds for the split,
+ * if any. */
+export interface QueuedCopy {
+  readonly split: number;
+  readonly attempt: number;
+  readonly ref: PieceRef;
+  readonly copy: Prefetched | null;
+}
+
 /** A part of a split's input to read ahead. */
 type PrefetchPart = { readonly kind: "file"; readonly bytes: number } | { readonly kind: "piece"; readonly ref: PieceRef };
 
@@ -365,12 +379,15 @@ export class WorkerNode {
       const bytes = r.bytes(a.split.file);
       if (bytes > 0) parts.push({ kind: "file", bytes });
     }
-    for (const ref of a.pieces) if (ref.worker !== this.id) parts.push({ kind: "piece", ref });
-    for (const i of a.inputs) {
-      if ([...this.cache.values()].some((c) => c.buffer === i.buffer && c.partition === i.partition)) continue;
-      for (const ref of i.pieces) if (ref.worker !== this.id) parts.push({ kind: "piece", ref });
-    }
+    for (const ref of this.piecesToRead(a)) if (ref.worker !== this.id) parts.push({ kind: "piece", ref });
     return parts;
+  }
+
+  /** The pieces a split reads: those it reads as a stream, and those of the build
+   * sides it reads whole whose hash table is not in the cache. */
+  private piecesToRead(a: Assigned): PieceRef[] {
+    const cached = (i: Assigned["inputs"][number]) => [...this.cache.values()].some((c) => c.buffer === i.buffer && c.partition === i.partition);
+    return [...a.pieces, ...a.inputs.filter((i) => !cached(i)).flatMap((i) => i.pieces)];
   }
 
   /** Reads ahead the input of queued split `work` (the one `nextPrefetch` gave),
@@ -415,6 +432,26 @@ export class WorkerNode {
       else pf.pieces.set(pieceKey(part.ref), block);
     });
     pf.end = ctx.end();
+  }
+
+  /** The pieces of worker `of` that its queued splits read, each with the copy the
+   * split's prefetch kept of it (null if none: not read ahead yet, dropped, or
+   * never kept). The infrastructure reads them when `of`'s node stops, to say which
+   * reads of a lost piece will find a copy (trace validation). */
+  copiesOf(of: number): QueuedCopy[] {
+    if (of === this.id) throw internal(`W${this.id} reads its own pieces on its own node: it holds no copies of them`);
+    const out: QueuedCopy[] = [];
+    for (const q of this.queues.values()) {
+      for (const work of q) {
+        const a = work.assigned;
+        for (const ref of this.piecesToRead(a)) {
+          if (ref.worker !== of) continue;
+          const copy = work.prefetch?.pieces.get(pieceKey(ref));
+          out.push({ split: a.split.id, attempt: a.attempt, ref, copy: copy && !copy.dropped ? copy : null });
+        }
+      }
+    }
+    return out;
   }
 
   /** Runs a split starting at `start`; returns when it ended, and the error if it

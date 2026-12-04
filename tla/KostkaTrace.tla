@@ -6,7 +6,10 @@
 (* tools/tla.mjs runs queries on the simulated cluster, exports each run's *)
 (* trace (src/engines/kostka/trace.ts), and turns each step of its history *)
 (* into the model's steps (tools/tla-traces.ts): a split a worker ran is a *)
-(* Start, then a Finish; a node stopped is a StopNode; a coordinator      *)
+(* Start at its record, and a Finish right before the record that takes   *)
+(* its event (or the stop that loses it), so splits a worker runs at once *)
+(* on its cores run at once here too; a node stopped is a StopNode, with  *)
+(* the copies the code's prefetch had taken from it; a coordinator        *)
 (* decision is a Receive of the event it handled, then a Dispatch (or     *)
 (* Move) per split it sent, or a Ready with the splits it made. It writes *)
 (* them, with the plan as the model's constants, into a module that       *)
@@ -67,12 +70,29 @@ TraceOwnerChoices(todo, up) ==
          THEN {[k \in todo |-> (CHOOSE o \in Step.owners : o[1] = k[1] /\ o[2] = k[2])[3]]}
          ELSE {}
 
-\* What the splits of other workers prefetched from a node before it
-\* stopped: nothing, since a trace does not say yet which reads the code's
-\* prefetch served. It replaces Prefetchable (Trace_<query>.cfg), which
-\* would try every choice at each stop of a trace and follow the trace once
-\* per choice.
-TracePrefetchable(n) == {}
+\* What the splits of other workers prefetched from node n before it
+\* stopped, as the code's prefetch did: of what the model says they could
+\* have (Prefetchable), a split a core runs read it all (in the code it ran
+\* before the stop), and a queued split has a copy of an output if the
+\* stop's record says so (Step.copies: <<worker, split, attempt, output's
+\* split, output's partition>>).
+TracePrefetchable(n) ==
+    {u \in Prefetchable(n) :
+        LET e == queue[u[1]][u[2]]
+        IN e.running \/ <<u[1], e.split, e.attempt, u[3].key[1], u[3].key[2]>> \in Step.copies}
+
+\* The one choice the code made at a stop. It replaces PrefetchChoices
+\* (Trace_<query>.cfg), which would try every choice at each stop of a
+\* trace and follow the trace once per choice. A copy the code had that the
+\* model says could not be prefetched (no queued split of that worker reads
+\* that output on n) leaves no choice: the trace is rejected at the stop.
+TracePrefetchChoices(n) ==
+    IF \A c \in Step.copies :
+         \E u \in Prefetchable(n) :
+           LET e == queue[u[1]][u[2]]
+           IN <<u[1], e.split, e.attempt, u[3].key[1], u[3].key[2]>> = c /\ ~e.running
+    THEN {TracePrefetchable(n)}
+    ELSE {}
 
 \* A node stops, and the events it loses are the ones the code lost.
 StopStep(st) ==

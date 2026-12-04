@@ -32,7 +32,9 @@ was blocked forever. Now it skips only the pending splits never sent (attempt 0)
 The mutation `SkipSentBefore` brings the old rule back, and `MCLimit` catches it
 with `ReleasedNotNeeded`.
 
-No run is rejected now either. Until the coordinator gave a worker at most
-`QueueDepth` splits of all pipelines together, trace validation rejected the runs
-where the code queued 2 splits per worker and per pipeline and so sent a worker a
-third split; they were listed in `KNOWN_TRACES` until the code kept the new limit.
+No run is rejected now either, of nodes of 1 core or of 2 (with splits running at
+once on a worker, and stops that find pieces prefetched, or not yet). Until the
+coordinator gave a worker at most `QueueDepth` splits of all pipelines together,
+trace validation rejected the runs where the code queued 2 splits per worker and per
+pipeline and so sent a worker a third split; they were listed in `KNOWN_TRACES`
+until the code kept the new limit.

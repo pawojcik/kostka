@@ -8,15 +8,17 @@
 //   those with stops) once per stop of a node after every third step, as the recovery
 //   test in test/engines/kostka/execution.test.ts does, with one worker per node.
 // - `coverageProblems` says what the runs fail to show: a run with a stopped node for
-//   each query that has stops, and a split that ran again (attempt 2).
+//   each query that has stops, a split that ran again (attempt 2), a worker that ran 2
+//   splits at once, and a stop that found a piece prefetched.
 // - `modelSteps` maps a trace's records to the model's steps. A split a worker ran is a
-//   Start, then a Finish (a "run" step); a node stopped is a StopNode; a coordinator
-//   decision is a Receive of the event it handled, then a Dispatch (or Move) per split
-//   its AddSplits sent; a pipeline made ready is a Ready with the splits made; a
-//   pipeline or the query done is a check of the model's state. The last step of a
-//   record also checks the partition owners. Splits are numbered from 1 in the model
-//   (a TLA+ sequence), so split s of the code is s + 1 there; a file's token is its
-//   pipeline and path.
+//   Start at its record, and a Finish (a "run" step) right before the record that
+//   takes its event or the stop that loses it; a node stopped is a StopNode, with the
+//   copies prefetched from it; a coordinator decision is a Receive of the event it
+//   handled, then a Dispatch (or Move) per split its AddSplits sent; a pipeline made
+//   ready is a Ready with the splits made; a pipeline or the query done is a check of
+//   the model's state. The last step of a record also checks the partition owners.
+//   Splits are numbered from 1 in the model (a TLA+ sequence), so split s of the code
+//   is s + 1 there; a file's token is its pipeline and path.
 // - `traceModule` writes the plan as the model's constants and the traces' steps as a
 //   sequence of sequences of records (`Trace_<name>.tla` and its .cfg).
 // - `parseVerdicts` reads what KostkaTrace prints for each trace: accepted, or rejected
@@ -41,17 +43,13 @@ export interface TraceQuery {
   readonly stops: boolean;
 }
 
-/** The model's Cores for the traces: the cores of the nodes the trace queries run on
- * (none of them sets `cores`, so the default, 1). The code's worker runs a split per
- * core, so it runs one at a time there. */
-const CODE_CORES = 1;
 /** A node stops after 0, 3, 6... steps (calls of step()), one run each. */
 const STOP_EVERY_STEPS = 3;
 /** More steps than this is a run that never ends. */
 const MAX_STEPS = 100_000;
 
-/** The 3 queries of the recovery test, and the runtime filter query of
- * test/engines/kostka/execution.test.ts. */
+/** The 3 queries of the recovery test, 2 queries on nodes of 2 cores, and the runtime
+ * filter query of test/engines/kostka/execution.test.ts. */
 export const TRACE_QUERIES: readonly TraceQuery[] = [
   {
     name: "shuffle_join", sql: "select name, sum(v), count(*) from f join d on f.k = d.k group by name", stops: true,
@@ -64,6 +62,19 @@ export const TRACE_QUERIES: readonly TraceQuery[] = [
   {
     name: "count", sql: "select count(*) from f", stops: true,
     options: { cluster: { nodes: 2, cpu: "model" }, settings: {} },
+  },
+  // on nodes with 2 cores: a worker runs 2 splits at once and holds 4, and reads
+  // ahead the pieces its queued splits read. The join has no IO cost, so a prefetch
+  // has read its pieces before the next thing happens, and some stops find a copy
+  // (with IO, a prefetch's reads end later than the stop that comes next). The scan's
+  // Limit has a gather that stops at enough rows, with stops.
+  {
+    name: "shuffle_join_cores", sql: "select name, sum(v), count(*) from f join d on f.k = d.k group by name", stops: true,
+    options: { cluster: { nodes: 2, cores: 2, io: "none", cpu: "model", batchRows: 64, splitRows: 300 }, settings: { joinStrategy: "shuffle", shufflePartitions: 4 } },
+  },
+  {
+    name: "limit_cores", sql: "select k, v from f where v > 100 limit 30", stops: true,
+    options: { cluster: { nodes: 2, cores: 2, cpu: "model" }, settings: {} },
   },
   {
     name: "runtime_filter", sql: "select count(*) from f join d on f.k = d.k where d.name = 'name-3'", stops: false,
@@ -142,8 +153,22 @@ export async function runTraces(db: Database, queries: readonly TraceQuery[]): P
   return runs;
 }
 
-/** What the runs fail to show: each query with stops has a run with a stopped node, and
- * some split was sent again (attempt 2). Empty when they show it all. */
+/** The most splits one worker runs at once in the model's steps of a trace. */
+export function mostRunning(trace: Trace): number {
+  const running = new Map<number, number>();
+  let most = 0;
+  for (const s of modelSteps(trace)) {
+    if (s.kind === "start") running.set(s.worker, (running.get(s.worker) ?? 0) + 1);
+    else if (s.kind === "run") running.set(s.worker, (running.get(s.worker) ?? 0) - 1);
+    most = Math.max(most, ...running.values());
+  }
+  return most;
+}
+
+/** What the runs fail to show: each query with stops has a run with a stopped node;
+ * some split was sent again (attempt 2); a worker ran two splits at once; and a stop
+ * came after a queued split of another worker had prefetched a piece on the stopped
+ * node. Empty when they show it all. */
 export function coverageProblems(runs: readonly TraceRun[], queries: readonly TraceQuery[]): string[] {
   const problems: string[] = [];
   for (const q of queries.filter((x) => x.stops)) {
@@ -151,6 +176,8 @@ export function coverageProblems(runs: readonly TraceRun[], queries: readonly Tr
   }
   const again = runs.some((r) => r.trace.records.some((rec) => rec.messages.some((m) => m.message.type === "AddSplits" && m.message.splits.some((s) => s.attempt >= 2))));
   if (!again) problems.push("no split was sent again (attempt 2) in any run");
+  if (!runs.some((r) => mostRunning(r.trace) >= 2)) problems.push("no worker ran two splits at once in any run");
+  if (!runs.some((r) => r.trace.records.some((rec) => rec.copies.length > 0))) problems.push("no stop came after a queued split had prefetched a piece on the stopped node");
   return problems;
 }
 
@@ -160,6 +187,9 @@ export function coverageProblems(runs: readonly TraceRun[], queries: readonly Tr
 export type Place = readonly [number, number, number];
 /** An event as the model names it: <<type, worker, split, attempt>>. */
 export type EventKey = readonly [string, number, number, number];
+/** A copy a queued split had at a stop of the output it reads: <<worker, split,
+ * attempt, output's split, output's partition>>, with the model's split numbers. */
+export type Copy = readonly [number, number, number, number, number];
 /** A partition owner: <<partitioning, partition, worker>>. */
 export type OwnerTriple = readonly [number, number, number];
 
@@ -180,7 +210,7 @@ interface StepBase {
 
 /** A step of the model, with the choices the code made (tla/KostkaTrace.tla). */
 export type ModelStep = StepBase & (
-  | { readonly kind: "stop"; readonly node: number; readonly lost: readonly EventKey[] }
+  | { readonly kind: "stop"; readonly node: number; readonly lost: readonly EventKey[]; readonly copies: readonly Copy[] }
   | { readonly kind: "ready"; readonly pipeline: number; readonly first: number; readonly splits: readonly ModelSplit[] }
   | { readonly kind: "dispatch"; readonly split: number; readonly worker: number; readonly attempt: number; readonly refs: readonly Place[]; readonly whole: readonly Place[] }
   | { readonly kind: "start"; readonly worker: number; readonly split: number; readonly attempt: number }
@@ -222,23 +252,46 @@ function eventKey(m: TraceMessage): EventKey {
   }
 }
 
-/** The steps of record `r` (at index `rec` of its trace), before the owners check. */
-function stepsOf(r: TraceRecord, rec: number): ModelStep[] {
+/** The event a split a worker ran sent: the one event of its record. */
+function ranEvent(r: TraceRecord, rec: number): Extract<TraceMessage, { type: "SplitDone" | "SplitFailed" }> {
+  const sent = r.messages.filter((m) => m.dir === "event");
+  const m = sent[0]?.message;
+  if (sent.length !== 1 || !m || (m.type !== "SplitDone" && m.type !== "SplitFailed")) {
+    throw new Error(`record ${rec} (${r.text}) is a split a worker ran, and has ${sent.length} events, not one SplitDone or SplitFailed`);
+  }
+  return m;
+}
+
+/** A split's run ends (the model's Finish, or RunFails) where its event is taken:
+ * right before the record whose decision handles it, or before the stop that loses
+ * it. Until then it runs on a core of its worker. */
+type Ends = Map<string, Extract<ModelStep, { kind: "run" }>>;
+
+/** The steps of record `r` (at index `rec` of its trace), before the owners check.
+ * `ends` are the runs that end with an event, by the event's key. */
+function stepsOf(r: TraceRecord, rec: number, ends: Ends): ModelStep[] {
   const steps: ModelStep[] = [];
+  /** The end of the run that sent event `m`, at this record. An event no run is
+   * left to send (a run of the code never takes one; a bad trace may, such as a copy
+   * of an event taken before) gets no Finish: the model rejects its Receive, since
+   * the event is not in the inbox. */
+  const end = (m: TraceMessage) => {
+    const key = eventKey(m).join();
+    const run = ends.get(key);
+    if (!run) return;
+    ends.delete(key);
+    steps.push({ ...run, rec });
+  };
   if (r.stopped !== null) {
-    const lost = r.messages.filter((m) => m.dir === "lost").map((m) => eventKey(m.message));
-    steps.push({ kind: "stop", rec, node: r.stopped, lost });
+    const lost = r.messages.filter((m) => m.dir === "lost");
+    for (const m of lost) end(m.message);
+    const copies = r.copies.map((c): Copy => [c.worker, id(c.split), c.attempt, id(c.output.split), c.output.partition]);
+    steps.push({ kind: "stop", rec, node: r.stopped, lost: lost.map((m) => eventKey(m.message)), copies });
   }
   if (r.kind === "start") return steps;
   if (r.kind === "process") {
-    const sent = r.messages.filter((m) => m.dir === "event");
-    const m = sent[0]?.message;
-    if (sent.length !== 1 || !m || (m.type !== "SplitDone" && m.type !== "SplitFailed")) {
-      throw new Error(`record ${rec} (${r.text}) is a split a worker ran, and has ${sent.length} events, not one SplitDone or SplitFailed`);
-    }
-    const outcome = m.type === "SplitDone" ? "done" : m.lost ? "lost" : "error";
+    const m = ranEvent(r, rec);
     steps.push({ kind: "start", rec, worker: m.worker, split: id(m.split), attempt: m.attempt });
-    steps.push({ kind: "run", rec, worker: m.worker, pipeline: m.pipeline, split: id(m.split), attempt: m.attempt, outcome, parts: m.type === "SplitDone" ? m.partitions : [] });
     return steps;
   }
   if (r.kind === "plan") {
@@ -260,6 +313,7 @@ function stepsOf(r: TraceRecord, rec: number): ModelStep[] {
   if (e) {
     const [type, worker, split, attempt] = eventKey(e.message);
     if (type !== "SplitDone" && type !== "SplitFailed" && type !== "WorkerGone") throw new Error(`record ${rec} handles a ${type}`);
+    if (type !== "WorkerGone") end(e.message);
     steps.push({ kind: "receive", rec, type, worker, split, attempt });
   }
   const released: number[] = [], releasedTo = new Set<number>();
@@ -296,12 +350,30 @@ function stepsOf(r: TraceRecord, rec: number): ModelStep[] {
   return steps;
 }
 
+/** The runs of a trace's splits, by the key of the event each sent (its outcome). */
+function runEnds(trace: Trace): Ends {
+  const ends = new Map<string, Extract<ModelStep, { kind: "run" }>>();
+  trace.records.forEach((r, rec) => {
+    if (r.kind !== "process") return;
+    const m = ranEvent(r, rec);
+    const key = eventKey(m).join();
+    if (ends.has(key)) throw new Error(`record ${rec} (${r.text}) runs split ${m.split}, attempt ${m.attempt}, on W${m.worker} a second time`);
+    const outcome = m.type === "SplitDone" ? "done" : m.lost ? "lost" : "error";
+    ends.set(key, { kind: "run", rec, worker: m.worker, pipeline: m.pipeline, split: id(m.split), attempt: m.attempt, outcome, parts: m.type === "SplitDone" ? m.partitions : [] });
+  });
+  return ends;
+}
+
 /** The model's steps of a trace, in order; a record's last step carries the partition
- * owners after it. */
+ * owners after it. A split a worker ran starts at its record (Start) and ends where
+ * its event is taken or lost (Finish), so splits of a worker whose times overlap run
+ * on its cores at once in the model too. A split whose event is never taken (the
+ * query was over first) never ends there. */
 export function modelSteps(trace: Trace): ModelStep[] {
   const out: ModelStep[] = [];
+  const ends = runEnds(trace);
   trace.records.forEach((r, rec) => {
-    const steps = stepsOf(r, rec);
+    const steps = stepsOf(r, rec, ends);
     const owners = r.owners.map((o): OwnerTriple => [o.partitioning, o.partition, o.worker]);
     steps.forEach((s, i) => out.push(i === steps.length - 1 ? { ...s, owners } : s));
   });
@@ -354,7 +426,7 @@ function stepValue(s: ModelStep, diagnose: boolean): Tla {
   const extra: Record<string, Tla> = { diagnose, ...(s.owners ? { owners: tuples(s.owners) } : {}) };
   switch (s.kind) {
     case "stop":
-      return { rec: { kind: s.kind, rec: s.rec, node: s.node, lost: set(s.lost.map((e) => seq(e))), ...extra } };
+      return { rec: { kind: s.kind, rec: s.rec, node: s.node, lost: set(s.lost.map((e) => seq(e))), copies: tuples(s.copies), ...extra } };
     case "ready":
       return {
         rec: {
@@ -463,14 +535,14 @@ CONSTANTS
     Pipes <- TPipes
     Bufs <- TBufs
     Part <- TPart
-    Cores = ${CODE_CORES}
+    Cores = ${plan.plan.cores}
     QueueDepth = ${plan.plan.queueDepth}
     MaxStops = ${maxStops}
     Errors = TRUE
     Traces <- TTraces
     Outs <- TraceOuts
     OwnerChoices <- TraceOwnerChoices
-    Prefetchable <- TracePrefetchable
+    PrefetchChoices <- TracePrefetchChoices
 
 INIT TraceInit
 NEXT TraceNext

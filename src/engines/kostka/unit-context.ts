@@ -31,7 +31,7 @@ import type { Unit } from "../../cluster/thread.ts";
 import type { Node } from "../../cluster/node.ts";
 import { BlockLostError, type Block, type DataPlane } from "../../cluster/blocks.ts";
 import { PieceLostError } from "./protocol.ts";
-import type { PrefetchContext, Prefetched, SplitHooks, UnitContext, Work } from "./worker/worker.ts";
+import { copyUsable, type PrefetchContext, type Prefetched, type SplitHooks, type UnitContext, type Work } from "./worker/worker.ts";
 
 export class RunContext implements UnitContext {
   readonly worker: number;
@@ -162,8 +162,7 @@ export class RunContext implements UnitContext {
     if (pre) {
       // a copy the worker read ahead: usable even if the piece's node stopped since,
       // but not if it stopped before the copy was read (that read never happened)
-      const stopped = this.plane.holder(from).stopped;
-      if (stopped !== null && stopped < pre.readAt) throw new PieceLostError(ref);
+      if (!copyUsable(pre, this.plane.holder(from).stopped)) throw new PieceLostError(ref);
       if (!pre.rows || pre.bytes !== ref.bytes) throw internal(`the copy of piece ${ref.id} of W${ref.worker} prefetched for split ${this.split.id} is not that piece`);
       this.fromPrefetch(pre, op);
       rows = pre.rows;

@@ -28,7 +28,7 @@ OldAttemptStopNode(n) ==
     /\ workerUp[n]
     /\ stops' = stops + 1
     /\ workerUp' = [workerUp EXCEPT ![n] = FALSE]
-    /\ \E got \in SUBSET Prefetchable(n) :
+    /\ \E got \in PrefetchChoices(n) :
          LET copies(v, j) == {t[3] : t \in {u \in got : u[1] = v /\ u[2] = j}}
          IN queue' = [v \in Workers |->
                         IF v = n THEN <<>>
