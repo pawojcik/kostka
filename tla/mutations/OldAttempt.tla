@@ -23,18 +23,21 @@
 EXTENDS MCScan
 
 OldAttemptStopNode(n) ==
-    LET gone == {w \in Workers : NodeOf[w] = n}
-    IN /\ Idle
-       /\ stops < MaxStops
-       /\ \E w \in gone : workerUp[w]
-       /\ stops' = stops + 1
-       /\ workerUp' = [w \in Workers |-> IF w \in gone THEN FALSE ELSE workerUp[w]]
-       /\ queue' = [w \in Workers |-> IF w \in gone THEN [p \in Pipelines |-> <<>>] ELSE queue[w]]
-       /\ store' = [w \in Workers |-> IF w \in gone THEN {} ELSE store[w]]
-       /\ cache' = [w \in Workers |-> IF w \in gone THEN {} ELSE cache[w]]
-       /\ inbox' = inbox \cup {WorkerGone(w) : w \in gone}   \* was: {e \in inbox : e.worker \notin gone} \cup ...
-       /\ UNCHANGED <<cluster, pipeStatus, splits, outputs, bufStatus, owners,
-                      result, query, failure>>
+    /\ Idle
+    /\ stops < MaxStops
+    /\ workerUp[n]
+    /\ stops' = stops + 1
+    /\ workerUp' = [workerUp EXCEPT ![n] = FALSE]
+    /\ \E got \in SUBSET Prefetchable(n) :
+         queue' = [v \in Workers |->
+                     IF v = n THEN <<>>
+                     ELSE [j \in DOMAIN queue[v] |->
+                             [queue[v][j] EXCEPT !.fetched = @ \cup {t[3] : t \in {u \in got : u[1] = v /\ u[2] = j}}]]]
+    /\ store' = [store EXCEPT ![n] = {}]
+    /\ cache' = [cache EXCEPT ![n] = {}]
+    /\ inbox' = inbox \cup {WorkerGone(n)}   \* was: {e \in inbox : e.worker # n} \cup ...
+    /\ UNCHANGED <<cluster, pipeStatus, splits, outputs, bufStatus, owners,
+                   result, query, failure>>
 
 OldAttemptReceive(e) ==
     /\ query = "running"

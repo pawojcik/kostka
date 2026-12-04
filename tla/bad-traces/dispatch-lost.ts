@@ -37,8 +37,8 @@ function replay(records: readonly TraceRecord[], end: number) {
       }
     }
   }
-  /** How many splits of pipeline p are queued on worker w. */
-  const queued = (w: number, p: number) => [...queuedOn].filter(([s, x]) => x === w && status.get(s) === "queued" && pipelineOf(records, s) === p).length;
+  /** How many splits are queued on worker w, of every pipeline. */
+  const queued = (w: number) => [...queuedOn].filter(([s, x]) => x === w && status.get(s) === "queued").length;
   return { status, holder, queued };
 }
 
@@ -47,8 +47,6 @@ function made(records: readonly TraceRecord[], split: number) {
   for (const r of records) for (const s of r.made) if (s.split === split) return s;
   throw new Error(`split ${split} was never made`);
 }
-
-const pipelineOf = (records: readonly TraceRecord[], split: number) => made(records, split).pipeline;
 
 /** The split sent in a record's AddSplits, with the worker it went to. */
 function sends(r: TraceRecord): { a: TraceAssigned; worker: number }[] {
@@ -83,7 +81,7 @@ export const badTrace: BadTrace = {
           if (s.kind !== "buffer") continue;
           const partitioning = trace.plan.buffers[s.buffer]!.partitioning;
           if (!owners.some((o) => o.partitioning === partitioning && o.partition === s.partition && o.worker === worker)) continue;
-          if (queued(worker, s.pipeline) >= trace.plan.queueDepth) continue;
+          if (queued(worker) >= trace.plan.queueDepth) continue;
           if (records.slice(again, send).some((r) => sends(r).some((x) => x.a.split === a.split))) continue;
           // each piece where its output was last made before the record `again`
           const before = (p: TracePiece): TracePiece => ({ ...p, worker: holder.get(`${p.split}:${p.partition}`) ?? p.worker });

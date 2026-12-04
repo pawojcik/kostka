@@ -6,12 +6,12 @@
 (* tools/tla.mjs runs queries on the simulated cluster, exports each run's *)
 (* trace (src/engines/kostka/trace.ts), and turns each step of its history *)
 (* into the model's steps (tools/tla-traces.ts): a split a worker ran is a *)
-(* Run; a node stopped is a StopNode; a coordinator decision is a Receive  *)
-(* of the event it handled, then a Dispatch (or Move) per split it sent,   *)
-(* or a Ready with the splits it made. It writes them, with the plan as    *)
-(* the model's constants, into a module that extends this one             *)
-(* (.cache/tla/traces/Trace_<query>.tla): Traces is a sequence of traces,  *)
-(* each a sequence of steps.                                               *)
+(* Start, then a Finish; a node stopped is a StopNode; a coordinator      *)
+(* decision is a Receive of the event it handled, then a Dispatch (or     *)
+(* Move) per split it sent, or a Ready with the splits it made. It writes *)
+(* them, with the plan as the model's constants, into a module that       *)
+(* extends this one (.cache/tla/traces/Trace_<query>.tla): Traces is a    *)
+(* sequence of traces, each a sequence of steps.                           *)
 (*                                                                         *)
 (* The behaviour below picks a trace (tr) and follows it one step at a    *)
 (* time (l is the step it is at). Each step is the model's action, with   *)
@@ -99,15 +99,24 @@ DispatchStep(st) ==
        /\ Places(splits[i].reads) = st.refs
        /\ Places(WholeKeys(splits[i])) = st.whole
 
-\* A worker runs the head of its queue for a pipeline: the code's split and
-\* attempt, and it sends the event the code's worker sent.
+\* A core of a worker starts the code's split and attempt: the oldest in
+\* its queue that is not running.
+StartStep(st) ==
+    LET w == st.worker
+    IN /\ Start(w)
+       /\ \E j \in DOMAIN queue[w] :
+            /\ ~queue[w][j].running /\ queue'[w][j].running
+            /\ queue[w][j].split = st.split /\ queue[w][j].attempt = st.attempt
+
+\* A running split of a worker ends: the code's split and attempt, and it
+\* sends the event the code's worker sent.
 RunStep(st) ==
     LET w == st.worker
-        p == st.pipeline
-    IN /\ queue[w][p] # <<>>
-       /\ Head(queue[w][p]).split = st.split
-       /\ Head(queue[w][p]).attempt = st.attempt
-       /\ IF st.outcome = "error" THEN RunFails(w, p) ELSE Run(w, p)
+    IN /\ \E j \in RunningOn(w) :
+            /\ queue[w][j].split = st.split
+            /\ queue[w][j].attempt = st.attempt
+            /\ queue[w][j].pipeline = st.pipeline
+            /\ IF st.outcome = "error" THEN RunFails(w, j) ELSE Finish(w, j)
        /\ \E e \in inbox' \ inbox :
             /\ e.worker = w /\ e.split = st.split /\ e.attempt = st.attempt
             /\ IF st.outcome = "done" THEN e.type = "SplitDone"
@@ -147,6 +156,7 @@ Act(st) ==
     CASE st.kind = "stop" -> StopStep(st)
       [] st.kind = "ready" -> ReadyStep(st)
       [] st.kind = "dispatch" -> DispatchStep(st)
+      [] st.kind = "start" -> StartStep(st)
       [] st.kind = "run" -> RunStep(st)
       [] st.kind = "receive" -> ReceiveStep(st)
       [] st.kind = "check" -> CheckStep(st)
@@ -174,10 +184,10 @@ Why ==
                     ELSE [split |-> i, status |-> "not made"]
     IN CASE st.kind = "dispatch" ->
               [split |-> split(st.split), up |-> cluster[st.worker],
-               queued |-> IF st.split \in SplitIds THEN Cardinality(QueuedOn(splits[st.split].pipeline, st.worker)) ELSE 0]
-         [] st.kind = "run" ->
-              [queue |-> [j \in DOMAIN queue[st.worker][st.pipeline] |->
-                            <<queue[st.worker][st.pipeline][j].split, queue[st.worker][st.pipeline][j].attempt>>],
+               queued |-> Cardinality(QueuedOn(st.worker))]
+         [] st.kind \in {"start", "run"} ->
+              [queue |-> [j \in DOMAIN queue[st.worker] |->
+                            <<queue[st.worker][j].split, queue[st.worker][j].attempt, queue[st.worker][j].running>>],
                down |-> {w \in Workers : ~workerUp[w]},
                tables |-> cache[st.worker]]
          [] st.kind = "receive" ->

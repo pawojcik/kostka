@@ -241,10 +241,11 @@ function checkMutation(name) {
 // --- traces ---------------------------------------------------------------------
 
 /**
- * Runs the model rejects because of a known bug in the code, recorded in
- * tla/KNOWN.md: { query, stop, bug }, where `query` is a name in TRACE_QUERIES
- * (tools/tla-traces.ts) and `stop` the steps after which a node stopped (null: no
- * stop). Such a run passes only when the model rejects it.
+ * Runs the model rejects because the code does not follow it yet, recorded in
+ * tla/KNOWN.md: { query, stop, rec, bug }, where `query` is a name in TRACE_QUERIES
+ * (tools/tla-traces.ts), `stop` the steps after which a node stopped (null: no stop)
+ * and `rec` the record of its history the model rejects. Such a run passes only when
+ * the model rejects it at that record.
  */
 const KNOWN_TRACES = [];
 
@@ -315,8 +316,11 @@ async function checkTraces() {
       } else if (v.accepted) {
         lines.push(`  ${traces[i].name}: the known bug (${known.bug}) no longer happens. If it was fixed, remove its entry from KNOWN_TRACES in tools/tla.mjs and from tla/KNOWN.md.`);
         ok = false;
+      } else if (known && traces[i].steps[v.step - 1]?.rec === known.rec) {
+        lines.push(`  ${traces[i].name}: known: ${known.bug} (tla/KNOWN.md); ${rejection(t, `${name}_${i + 1}`, run.trace, traces[i].steps, v)}`);
       } else if (known) {
-        lines.push(`  ${traces[i].name}: known bug: ${known.bug} (tla/KNOWN.md); ${rejection(t, `${name}_${i + 1}`, run.trace, traces[i].steps, v)}`);
+        lines.push(`  ${traces[i].name}: known to be rejected at record ${known.rec} (${known.bug}), and it was ${rejection(t, `${name}_${i + 1}`, run.trace, traces[i].steps, v)}. Fix the entry in KNOWN_TRACES in tools/tla.mjs, or the code.`);
+        ok = false;
       } else {
         lines.push(`  ${traces[i].name}: ${rejection(t, `${name}_${i + 1}`, run.trace, traces[i].steps, v)}`);
         ok = false;

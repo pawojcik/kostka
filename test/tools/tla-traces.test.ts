@@ -1,5 +1,5 @@
 // Trace validation's side in Node (tools/tla-traces.ts), with no Java and no TLC: the
-// model's steps of a run with a node stopped (2 workers per node), the TLA+ text of a
+// model's steps of a run with a node stopped (one worker per node), the TLA+ text of a
 // trace module, the check that the runs show what they are for, the grouping of runs
 // into modules, and how TLC's verdicts are read back.
 import assert from "node:assert/strict";
@@ -32,7 +32,7 @@ async function run(q: typeof count, after: number | null, node = 1): Promise<{ e
   return { e, trace: exportTrace(e) };
 }
 
-const KINDS = ["stop", "ready", "dispatch", "run", "receive", "check"] as const;
+const KINDS = ["stop", "ready", "dispatch", "start", "run", "receive", "check"] as const;
 
 describe("modelSteps", () => {
   let trace: Trace;
@@ -50,10 +50,12 @@ describe("modelSteps", () => {
     trace.records.forEach((r, i) => assert.ok(covered.has(i) || r.kind === "start", `record ${i} (${r.kind}) has a step`));
   });
 
-  test("a split a worker ran is a Run, numbered from 1, with the partitions its SplitDone wrote", () => {
+  test("a split a worker ran is a Start, then a Run, numbered from 1, with the partitions its SplitDone wrote", () => {
     const runs = steps.filter((s) => s.kind === "run");
     assert.equal(runs.length, trace.records.filter((r) => r.kind === "process").length);
     for (const s of runs) {
+      const start = steps[steps.indexOf(s) - 1]!;
+      assert.ok(start.kind === "start" && start.rec === s.rec && start.worker === s.worker && start.split === s.split && start.attempt === s.attempt, `the Start of split ${s.split} comes right before its Run`);
       const r = trace.records[s.rec]!;
       const m = r.messages.find((x) => x.message.type === "SplitDone" || x.message.type === "SplitFailed")!.message;
       assert.ok(m.type === "SplitDone" || m.type === "SplitFailed");
@@ -63,7 +65,8 @@ describe("modelSteps", () => {
       assert.equal(s.outcome, m.type === "SplitDone" ? "done" : "lost");
     }
     assert.ok(runs.some((s) => s.outcome === "lost"), "a split failed for a lost piece");
-    assert.ok(runs.some((s) => s.worker === 4), "worker 4 (on node 1) ran a split");
+    assert.equal(steps.filter((s) => s.kind === "start").length, runs.length, "a Start for each Run, and no other");
+    assert.ok(runs.some((s) => s.worker === 2), "worker 2 ran a split");
   });
 
   test("a node stopped is a StopNode before the first WorkerGone, with the events lost", () => {
@@ -76,9 +79,9 @@ describe("modelSteps", () => {
     assert.equal(stop.lost.length, lost.length);
     const next = steps[steps.indexOf(stop) + 1]!;
     assert.ok(next.kind === "receive" && next.type === "WorkerGone" && next.worker === 0 && next.split === 0 && next.attempt === 0);
-    // both workers of node 0 are gone (W0 and W3, with 3 nodes), W3's after decisions on W0's
+    // node 0's one worker is gone
     const gone = steps.filter((s) => s.kind === "receive" && s.type === "WorkerGone").map((s) => s.kind === "receive" ? s.worker : -1);
-    assert.deepEqual(gone, [0, 3]);
+    assert.deepEqual(gone, [0]);
   });
 
   test("an AddSplits is a Dispatch per split, with where its pieces are", () => {
@@ -159,13 +162,16 @@ describe("traceModule", () => {
     const { tla: text, cfg } = traceModule("Trace_x", trace, [{ name: "count, node 1 stopped after 3 steps", steps: modelSteps(trace) }], 1);
     assert.match(text, /^---- MODULE Trace_x ----\n/);
     assert.match(text, /EXTENDS KostkaTrace/);
-    assert.match(text, /TWorkers == \{0, 1, 2, 3\}/);
-    assert.match(text, /TNodeOf == \(0 :> 0\) @@ \(1 :> 1\) @@ \(2 :> 0\) @@ \(3 :> 1\)/);
+    assert.match(text, /TWorkers == \{0, 1\}/);
+    assert.doesNotMatch(text + cfg, /NodeOf/);
     assert.match(text, /\\\* 1: count, node 1 stopped after 3 steps/);
     assert.match(text, /\[kind \|-> "stop", rec \|-> \d+, node \|-> 1, lost \|-> /);
     assert.match(text, /\n====\n$/);
-    for (const line of ["Outs <- TraceOuts", "OwnerChoices <- TraceOwnerChoices", "Traces <- TTraces", "MaxStops = 1", "QueueDepth = 2", "INIT TraceInit", "NEXT TraceNext", "CHECK_DEADLOCK FALSE"]) assert.ok(cfg.includes(line), line);
+    for (const line of ["Outs <- TraceOuts", "OwnerChoices <- TraceOwnerChoices", "Traces <- TTraces", "MaxStops = 1", "Cores = 1", "QueueDepth = 2", "CoresBounded", "INIT TraceInit", "NEXT TraceNext", "CHECK_DEADLOCK FALSE"]) assert.ok(cfg.includes(line), line);
     assert.throws(() => traceModule("Trace-x", trace, [], 1), /a module name is a word/);
+    // the model has one worker per node, worker w on node w
+    const placed = { ...trace, plan: { ...trace.plan, workers: [{ worker: 0, node: 0 }, { worker: 1, node: 0 }] } };
+    assert.throws(() => traceModule("Trace_x", placed, [], 1), /worker 1 of the trace is on node 0: the model has one worker per node/);
   });
 });
 
@@ -253,7 +259,8 @@ describe("parseVerdicts, parseWhy and describeStep", () => {
     assert.equal(describeStep({ kind: "receive", rec: 1, type: "SplitDone", worker: 1, split: 2, attempt: 1 }), "Receive: SplitDone of split 2 (the code's 1), attempt 1, from W1");
     assert.equal(describeStep({ kind: "stop", rec: 1, node: 1, lost: [] }), "StopNode(1)");
     assert.equal(describeStep({ kind: "check", rec: 1, what: "done", pipeline: -1, released: [], releasedTo: [] }), "a check that the query is done");
-    assert.match(describeStep({ kind: "run", rec: 1, worker: 3, pipeline: 0, split: 1, attempt: 1, outcome: "lost", parts: [] }), /^Run: W3 runs split 1 \(the code's 0\) of P0, attempt 1, and it ends lost$/);
+    assert.equal(describeStep({ kind: "start", rec: 1, worker: 3, split: 1, attempt: 1 }), "Start: a core of W3 starts split 1 (the code's 0), attempt 1");
+    assert.match(describeStep({ kind: "run", rec: 1, worker: 3, pipeline: 0, split: 1, attempt: 1, outcome: "lost", parts: [] }), /^Finish: W3 runs split 1 \(the code's 0\) of P0, attempt 1, and it ends lost$/);
     assert.equal(describeStep({ kind: "ready", rec: 1, pipeline: 2, first: 5, splits: [] }), "Ready(P2) with 0 splits from split 5");
   });
 });

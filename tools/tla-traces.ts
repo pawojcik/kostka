@@ -6,11 +6,11 @@
 //
 // - `runTraces` runs the queries of TRACE_QUERIES: each once with no stop, and (for
 //   those with stops) once per stop of a node after every third step, as the recovery
-//   test in test/engines/kostka/execution.test.ts does, here with 2 workers per node.
+//   test in test/engines/kostka/execution.test.ts does, with one worker per node.
 // - `coverageProblems` says what the runs fail to show: a run with a stopped node for
 //   each query that has stops, and a split that ran again (attempt 2).
 // - `modelSteps` maps a trace's records to the model's steps. A split a worker ran is a
-//   Run; a node stopped is a StopNode; a coordinator decision is a Receive of the event
+//   Start, then a Finish (a "run" step); a node stopped is a StopNode; a coordinator decision is a Receive of the event
 //   it handled, then a Dispatch (or Move) per split its AddSplits sent; a pipeline made
 //   ready is a Ready with the splits made; a pipeline or the query done is a check of
 //   the model's state. The last step of a record also checks the partition owners.
@@ -40,8 +40,9 @@ export interface TraceQuery {
   readonly stops: boolean;
 }
 
-/** The workers each node runs in the traces: 2, so that worker and node ids differ. */
-const WORKERS_PER_NODE = 2;
+/** The splits a worker of the code runs at once: one, until the code gives a worker a
+ * split per core (the model's Cores). */
+const CODE_CORES = 1;
 /** A node stops after 0, 3, 6... steps (calls of step()), one run each. */
 const STOP_EVERY_STEPS = 3;
 /** More steps than this is a run that never ends. */
@@ -52,19 +53,19 @@ const MAX_STEPS = 100_000;
 export const TRACE_QUERIES: readonly TraceQuery[] = [
   {
     name: "shuffle_join", sql: "select name, sum(v), count(*) from f join d on f.k = d.k group by name", stops: true,
-    options: { cluster: { nodes: 3, cpu: "model", batchRows: 64, splitRows: 300 }, settings: { joinStrategy: "shuffle", shufflePartitions: 4, workersPerNode: WORKERS_PER_NODE } },
+    options: { cluster: { nodes: 3, cpu: "model", batchRows: 64, splitRows: 300 }, settings: { joinStrategy: "shuffle", shufflePartitions: 4 } },
   },
   {
     name: "broadcast_limit", sql: "select name, sum(v) from f join d on f.k = d.k group by name order by 2 desc limit 7", stops: true,
-    options: { cluster: { nodes: 2, cpu: "model" }, settings: { joinStrategy: "broadcast", workersPerNode: WORKERS_PER_NODE } },
+    options: { cluster: { nodes: 2, cpu: "model" }, settings: { joinStrategy: "broadcast" } },
   },
   {
     name: "count", sql: "select count(*) from f", stops: true,
-    options: { cluster: { nodes: 2, cpu: "model" }, settings: { workersPerNode: WORKERS_PER_NODE } },
+    options: { cluster: { nodes: 2, cpu: "model" }, settings: {} },
   },
   {
     name: "runtime_filter", sql: "select count(*) from f join d on f.k = d.k where d.name = 'name-3'", stops: false,
-    options: { cluster: { nodes: 2 }, settings: { workersPerNode: WORKERS_PER_NODE } },
+    options: { cluster: { nodes: 2 }, settings: {} },
   },
 ];
 
@@ -180,6 +181,7 @@ export type ModelStep = StepBase & (
   | { readonly kind: "stop"; readonly node: number; readonly lost: readonly EventKey[] }
   | { readonly kind: "ready"; readonly pipeline: number; readonly first: number; readonly splits: readonly ModelSplit[] }
   | { readonly kind: "dispatch"; readonly split: number; readonly worker: number; readonly attempt: number; readonly refs: readonly Place[]; readonly whole: readonly Place[] }
+  | { readonly kind: "start"; readonly worker: number; readonly split: number; readonly attempt: number }
   | { readonly kind: "run"; readonly worker: number; readonly pipeline: number; readonly split: number; readonly attempt: number; readonly outcome: "done" | "lost" | "error"; readonly parts: readonly number[] }
   | { readonly kind: "receive"; readonly type: "SplitDone" | "SplitFailed" | "WorkerGone"; readonly worker: number; readonly split: number; readonly attempt: number }
   | { readonly kind: "check"; readonly what: "pipeline_done" | "enough" | "done" | "failed"; readonly pipeline: number; readonly released: readonly number[]; readonly releasedTo: readonly number[] }
@@ -233,6 +235,7 @@ function stepsOf(r: TraceRecord, rec: number): ModelStep[] {
       throw new Error(`record ${rec} (${r.text}) is a split a worker ran, and has ${sent.length} events, not one SplitDone or SplitFailed`);
     }
     const outcome = m.type === "SplitDone" ? "done" : m.lost ? "lost" : "error";
+    steps.push({ kind: "start", rec, worker: m.worker, split: id(m.split), attempt: m.attempt });
     steps.push({ kind: "run", rec, worker: m.worker, pipeline: m.pipeline, split: id(m.split), attempt: m.attempt, outcome, parts: m.type === "SplitDone" ? m.partitions : [] });
     return steps;
   }
@@ -365,6 +368,8 @@ function stepValue(s: ModelStep, diagnose: boolean): Tla {
       };
     case "dispatch":
       return { rec: { kind: s.kind, rec: s.rec, split: s.split, worker: s.worker, attempt: s.attempt, refs: tuples(s.refs), whole: tuples(s.whole), ...extra } };
+    case "start":
+      return { rec: { kind: s.kind, rec: s.rec, worker: s.worker, split: s.split, attempt: s.attempt, ...extra } };
     case "run":
       return { rec: { kind: s.kind, rec: s.rec, worker: s.worker, pipeline: s.pipeline, split: s.split, attempt: s.attempt, outcome: s.outcome, parts: set(s.parts), ...extra } };
     case "receive":
@@ -378,10 +383,14 @@ function stepValue(s: ModelStep, diagnose: boolean): Tla {
   }
 }
 
-/** The plan of a trace as the model's constants (TWorkers, TNodeOf, TPipes, TBufs,
- * TPart), as TLA+ definitions. */
+/** The plan of a trace as the model's constants (TWorkers, TPipes, TBufs, TPart), as
+ * TLA+ definitions. The model has one worker per node, worker w on node w: a trace of
+ * a run with another placement is refused. */
 function planDefinitions(trace: Trace): string {
   const { plan } = trace;
+  for (const w of plan.workers) {
+    if (w.worker !== w.node) throw new Error(`worker ${w.worker} of the trace is on node ${w.node}: the model has one worker per node, worker w on node w`);
+  }
   const files: string[] = [];
   const pipes = plan.pipelines.map((p): readonly [number, Tla] => {
     let source: Tla;
@@ -407,7 +416,6 @@ function planDefinitions(trace: Trace): string {
   }]);
   return [
     `TWorkers == ${tla(set(plan.workers.map((w) => w.worker)))}`,
-    `TNodeOf == ${tla({ fn: plan.workers.map((w) => [w.worker, w.node] as const) })}`,
     `TPipes ==\n    ${tla({ fn: pipes }).replaceAll(" @@ ", "\n @@ ")}`,
     `TBufs ==\n    ${tla({ fn: bufs }).replaceAll(" @@ ", "\n @@ ")}`,
     // the model reads Part only in Outs, which trace validation replaces
@@ -450,10 +458,10 @@ ${body}
   const cfg = `\\* Written by tools/tla.mjs: checks the traces of ${name}.tla against the model.
 CONSTANTS
     Workers <- TWorkers
-    NodeOf <- TNodeOf
     Pipes <- TPipes
     Bufs <- TBufs
     Part <- TPart
+    Cores = ${CODE_CORES}
     QueueDepth = ${plan.plan.queueDepth}
     MaxStops = ${maxStops}
     Errors = TRUE
@@ -469,6 +477,7 @@ NEXT TraceNext
 INVARIANTS
     OneOwner
     QueuesBounded
+    CoresBounded
     ReleasedNotNeeded
     WholeReadsWait
 
@@ -534,7 +543,8 @@ export function describeStep(s: ModelStep): string {
     case "stop": return `StopNode(${s.node})`;
     case "ready": return `Ready(P${s.pipeline}) with ${s.splits.length} splits from split ${s.first}`;
     case "dispatch": return `Dispatch or Move: split ${s.split} (the code's ${s.split - 1}), attempt ${s.attempt}, to W${s.worker}`;
-    case "run": return `Run: W${s.worker} runs split ${s.split} (the code's ${s.split - 1}) of P${s.pipeline}, attempt ${s.attempt}, and it ends ${s.outcome}`;
+    case "start": return `Start: a core of W${s.worker} starts split ${s.split} (the code's ${s.split - 1}), attempt ${s.attempt}`;
+    case "run": return `Finish: W${s.worker} runs split ${s.split} (the code's ${s.split - 1}) of P${s.pipeline}, attempt ${s.attempt}, and it ends ${s.outcome}`;
     case "receive": return s.type === "WorkerGone" ? `Receive: WorkerGone of W${s.worker}` : `Receive: ${s.type} of split ${s.split} (the code's ${s.split - 1}), attempt ${s.attempt}, from W${s.worker}`;
     case "check": return `a check that ${s.what === "pipeline_done" ? `P${s.pipeline} is done` : s.what === "enough" ? `P${s.pipeline}'s pending splits never sent are skipped` : `the query is ${s.what}`}`;
     default: {

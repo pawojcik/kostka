@@ -15,7 +15,6 @@
 EXTENDS KostkaProtocol
 
 MCWorkers == {0, 1}
-MCNodeOf == (0 :> 0) @@ (1 :> 1)
 
 Scan(files, sink) ==
     [dependsOn |-> {},
