@@ -115,7 +115,7 @@ describe("longLines in Markdown", () => {
       "~~~",
       long,
       "~~~",
-      `See ${long} https://example.com/a`,
+      `See ${prose(10)} https://example.com/${"u".repeat(90)}`,
       `- \`${"x".repeat(100)}\``,
     ].join("\n");
     assert.deepEqual(longLines("SKILL.md", text, every(text)), []);
@@ -155,9 +155,22 @@ describe("longLines in code", () => {
     ]);
   });
 
-  test("a comment with a URL or of one word passes", () => {
-    const text = [`// ${prose(90)} https://example.com`, `// ${"x".repeat(100)}`, `   * ${"y".repeat(100)}`].join("\n");
+  test("a comment of one word, or whose URL can't fit on a line of its own, passes", () => {
+    const url = `https://example.com/${"u".repeat(80)}`;
+    const text = [`// ${prose(20)} ${url}`, `// ${"x".repeat(100)}`, `   * ${"y".repeat(100)}`].join("\n");
     assert.deepEqual(longLines("tools/x.mjs", text, every(text)), []);
+  });
+
+  test("a long comment with a URL that fits on a line of its own fails: the words around it can move", () => {
+    // tools/build.mjs's header once had a 130-column line ending in a short URL
+    const text = `// ${prose(100)} https://127.0.0.1:8765 (the workbench needs http)`;
+    assert.deepEqual(longLines("tools/build.mjs", text, [1]), [{ path: "tools/build.mjs", line: 1, columns: [...text].length, limit: 90 }]);
+    assert.equal(longLines("README.md", `${prose(90)} https://example.com/a`, [1]).length, 1, "in Markdown too");
+  });
+
+  test("comments in .js files are checked like .ts", () => {
+    assert.deepEqual(widthOf("docs/x.js"), { kind: "comments", columns: 90 });
+    assert.equal(longLines("tools/x.js", prose(91, "// "), [1]).length, 1);
   });
 
   test("a file that is not checked gives nothing", () => {

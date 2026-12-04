@@ -7,18 +7,20 @@
 //
 // The widths (columns are Unicode code points):
 // - Markdown (`.md`): 85 columns, the width the README is wrapped to.
-// - Comments in code (`.ts`, `.tsx`, `.mjs`): 90 columns, indentation included. A
-//   comment line is one that starts, after its indentation, with `//`, `/*` or `*`.
-//   Code is not checked, nor a comment at the end of a line of code. Most comments in
-//   the repository end by column 88, so 90 leaves a little slack.
+// - Comments in code (`.ts`, `.tsx`, `.js`, `.mjs`): 90 columns, indentation
+//   included. A comment line is one that starts, after its indentation, with `//`,
+//   `/*` or `*`. Code is not checked, nor a comment at the end of a line of code. Most
+//   comments in the repository end by column 88, so 90 leaves a little slack.
 // Other files are not checked: `.tla` comments sit among formulas, whose lines can't
 // be rewrapped like prose.
 //
 // A line that can't be wrapped is not prose, and is skipped:
 // - in Markdown: a fenced code block (Mermaid included) with its fences, the YAML
 //   front matter at the top of a file (a skill's description), a table row, a heading;
-// - anywhere: a line with a URL, and a line that is one word after its indentation,
-//   list marker or comment marker (a long path): a wrap can't shorten it.
+// - anywhere: a line that is one word after its indentation, list marker or comment
+//   marker, and a line whose longest word (a URL, a long path) does not fit on a line
+//   of its own after them: a wrap can't make it fit. A long line with a short URL in
+//   it is checked: the words around the URL can move to other lines.
 // Two kinds of Markdown file are skipped whole, since they are not wrapped by hand and
 // no review reads their wrap: the notes of a project in `work/` (task Logs, written by
 // agents and committed by the orchestrator), and `LEARNINGS.md` (`fold-learnings`
@@ -51,7 +53,7 @@ export function widthOf(path: string): Width | null {
     if (SKIPPED_MARKDOWN.some((s) => (s.endsWith("/") ? path.startsWith(s) : path === s))) return null;
     return { kind: "markdown", columns: MARKDOWN_COLUMNS };
   }
-  if (/\.(ts|tsx|mjs)$/.test(path)) return { kind: "comments", columns: COMMENT_COLUMNS };
+  if (/\.(ts|tsx|js|mjs)$/.test(path)) return { kind: "comments", columns: COMMENT_COLUMNS };
   return null;
 }
 
@@ -104,19 +106,17 @@ export function longLines(path: string, text: string, lines: readonly number[]):
   return out;
 }
 
-const HAS_URL = /\bhttps?:\/\//;
-
 /** For each line of a file, whether it is prose that a wrap can shorten. The whole file
  * is read, since whether a line is in a fenced block or in the front matter depends on
  * the lines before it. */
 function proseLines(width: Width, lines: readonly string[]): boolean[] {
   switch (width.kind) {
     case "markdown":
-      return markdownProse(lines);
+      return markdownProse(lines, width.columns);
     case "comments":
       return lines.map((l) => {
         const m = /^\s*(?:\/\/+|\/\*+|\*+\/?)\s*(.*)$/.exec(l);
-        return m !== null && wrappable(m[1] ?? "");
+        return m !== null && wrappable(l, m[1] ?? "", width.columns);
       });
     default: {
       const never: never = width;
@@ -125,7 +125,7 @@ function proseLines(width: Width, lines: readonly string[]): boolean[] {
   }
 }
 
-function markdownProse(lines: readonly string[]): boolean[] {
+function markdownProse(lines: readonly string[], columns: number): boolean[] {
   const out: boolean[] = [];
   // The front matter runs from a `---` on the first line to the next `---`.
   let inFrontMatter = lines[0] === "---";
@@ -154,15 +154,20 @@ function markdownProse(lines: readonly string[]): boolean[] {
     const isTable = trimmed.startsWith("|");
     const isHeading = trimmed.startsWith("#");
     const body = trimmed.replace(/^(?:[-*+>]|\d+[.)])\s+/, "");
-    out.push(!isTable && !isHeading && wrappable(body));
+    out.push(!isTable && !isHeading && wrappable(line, body, columns));
   }
   return out;
 }
 
-/** Whether a line's text (after its markers) could be wrapped: it has no URL, and it
- * has a space to break at. */
-function wrappable(body: string): boolean {
-  return !HAS_URL.test(body) && /\s/.test(body.trim());
+/** Whether a wrap could make `line` fit in `columns`: its text after its markers
+ * (`body`) has a space to break at, and its longest word (a URL, a path) fits on a
+ * line of its own, after the line's indentation and markers. */
+function wrappable(line: string, body: string, columns: number): boolean {
+  const text = body.trim();
+  if (!/\s/.test(text)) return false;
+  const prefix = [...line.trimEnd()].length - [...body.trimEnd()].length;
+  const longestWord = Math.max(...text.split(/\s+/).map((w) => [...w].length));
+  return prefix + longestWord <= columns;
 }
 
 /** The lines that report the long lines. */

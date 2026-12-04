@@ -1814,14 +1814,15 @@ takes about as long as `npm test`. That is correct: those tests do depend on it.
 compare with a commit other than `HEAD`): `tools/prose-width.ts` fails when a line of
 prose added or changed since that commit is longer than its file's width, and names
 each one with its file, line and length. Markdown is 85 columns wide (this README's
-width); a comment in code (`.ts`, `.tsx`, `.mjs`) is 90 columns, indentation
+width); a comment in code (`.ts`, `.tsx`, `.js`, `.mjs`) is 90 columns, indentation
 included. Only the changed lines count (`git diff` against the merge base, and every
 line of an untracked file), so the long lines already in the repository don't fail
 it. Lines that can't be wrapped are skipped: code blocks and Mermaid, a file's front
-matter, table rows, headings, a line with a URL, and a line that is one word. So are
-the notes in `work/` and `LEARNINGS.md`, which are not wrapped by hand. Run it before
-you push; CI runs it as the `prose` job on every push: on a task branch it compares
-with `origin/main`, on `main` with the commit `main` was at before the push.
+matter, table rows, headings, a line that is one word, and a line whose longest word
+(a URL, a path) doesn't fit on a line of its own. So are the notes in `work/` and
+`LEARNINGS.md`, which are not wrapped by hand. Run it before you push; CI runs it as
+the `prose` job on every push: on a task branch it compares with `origin/main`, on
+`main` with the commit `main` was at before the push.
 
 What the full tier checks: query results against SQLite (`node:sqlite`) on the same
 rows: hand-written queries over small tables (on kostka,
