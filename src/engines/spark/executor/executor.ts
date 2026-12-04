@@ -17,7 +17,7 @@
 // so it can run again anywhere. Time, IO cost and where a task runs are
 // infrastructure: they come from the ports.
 
-import { ExecutionError, KostkaError, OutOfDiskError, OutOfMemoryError, internal } from "../../../core/errors.ts";
+import { ExecutionError, ExtensionError, KostkaError, OutOfDiskError, OutOfMemoryError, internal } from "../../../core/errors.ts";
 import { rowsBytes } from "../../../core/rows.ts";
 import type { Row } from "../../../core/types.ts";
 import type { Charged, SpilledRun, TaskContext } from "../physical/context.ts";
@@ -366,5 +366,7 @@ export function taskFailure(last: Error | null, message: string): Error {
   const cause = last ? { cause: last } : undefined;
   if (last instanceof OutOfMemoryError) return new OutOfMemoryError(message, cause);
   if (last instanceof OutOfDiskError) return new OutOfDiskError(message, cause);
+  // an extension's function failed: the error says which, and is not the engine's
+  if (last instanceof ExtensionError) return new ExtensionError(message, { cause: last, line: last.line, column: last.column });
   return new ExecutionError(message, cause);
 }

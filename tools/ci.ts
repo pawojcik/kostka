@@ -39,7 +39,7 @@ export const TEST_GROUPS: readonly TestGroup[] = [
     name: "kostka-and-the-rest",
     paths: [
       "test/api/", "test/architecture.test.ts", "test/catalog/", "test/cluster/", "test/core/",
-      "test/engines/kostka/", "test/execution/", "test/helpers/", "test/sql/", "test/storage/",
+      "test/engines/kostka/", "test/execution/", "test/extend/", "test/helpers/", "test/sql/", "test/storage/",
       "test/tools/", "test/ui/",
     ],
   },

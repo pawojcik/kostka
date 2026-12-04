@@ -42,7 +42,7 @@ The code is split by phase. Each layer only imports from the layers above it in 
 list. The shared layers (everything but `engines/`) know an engine only through
 `execution/engine.ts`; `src/node.ts` and the workbench's worker give a Database every
 engine there is (`engines/index.ts`), and the UI imports everything. The two engines
-never import each other.
+never import each other. Only the UI (and the tests) import `extend/`.
 
 ```
 src/
@@ -88,6 +88,8 @@ src/
   loaders/      CSV import, column generators, the users/orders sample's queries,
                 NYC taxi, SSB and TPC-DS data and queries
   node.ts       openDatabase on Node, with every engine
+  extend/       extensions: the extension API (the `kostka` object), the scope of
+                an install, and the loader (TypeScript source to a module)
   ui/           the workbench: Session (in a Web Worker), RPC, the SQL editor, the
                 Preact app (app/; each engine's own views in app/engines/)
 test/           mirrors src/; results are checked against SQLite (node:sqlite)
@@ -179,7 +181,9 @@ Every error kostka raises on purpose is a `KostkaError` (`core/errors.ts`):
 `CatalogError` (`TableExistsError`, `TableNotFoundError`), `SchemaError` (bad table
 definitions or values on load), `SqlError` (`ParseError`, `AnalysisError`, each with
 the span of the offending text), `ExecutionError` (`OutOfMemoryError`),
-`CommitConflictError`. Anything else is a bug (`internal()`).
+`CommitConflictError`, and `ExtensionError` (an extension that can't be installed,
+or whose function failed in a query; see Extending kostka). Anything else is a bug
+(`internal()`).
 
 ### Row order
 
@@ -250,7 +254,10 @@ and `compile(argEvaluators)`. `overloads([...])` builds `resolve` from a table o
 signatures, picking the one the call's types match exactly, else widen to; each
 gives a null-propagating `impl` (wrapped by `strict`) or its own `compile`. Adding a
 function is one `register({...})` call; it then shows up in completion and the
-reference.
+reference. `register` replaces a function of the same name silently; an extension
+adds functions from outside the source tree, through a scope that refuses a name
+that exists and can remove them again (`unregister`): see Extending kostka
+(`extend/`).
 
 Built in: arithmetic and comparisons; `and or not`; `coalesce nullif`; strings
 `upper lower length trim ltrim rtrim contains starts_with ends_with replace
@@ -1586,6 +1593,64 @@ broadcasts, and in `settings` the placement: `executors`, `slots_per_executor`,
   `loadTpcds`, `loadSsb`, `loadTaxi`) and queries (`compile`, `query` → `{columns, rows}`).
 - `openDatabase(folder?)` (`src/node.ts`): the catalog in `node:sqlite`, data files in
   the folder (in memory without one), and every engine.
+
+## Extending kostka (`extend/`)
+
+An **extension** is a TypeScript module whose default export is `install(kostka)`.
+`kostka` is the **extension API**: one frozen object through which the extension
+registers what it adds. Today that is scalar functions:
+
+```ts
+export default function install(kostka: Kostka): void {
+  kostka.functions.register({
+    name: "twice", category: "math", doc: "x times two",
+    signature: "twice(x int) → int",
+    resolve: kostka.functions.overloads([
+      { args: ["int"], returns: "int", impl: (x) => (x as number) * 2 },
+    ]),
+  });
+}
+```
+
+`installExtension(source, name)` (`extension.ts`) loads the source, runs its
+`install` and returns an `Extension`. Its functions then work in queries on every
+engine, and `uninstall()` removes them. The registry is the process's own, so an
+extension installed in a process is seen by every Database in it.
+
+- **The API** (`api.ts`): `createApi(scope)` builds the `kostka` object for one
+  install: `functions` (`register`, `overloads`, `strict`, `lookup`),
+  `errors.ExecutionError`, `time` (`SECOND_US`, `MINUTE_US`, `HOUR_US`, `DAY_US`),
+  and `docs`, the list of every member with its signature and doc. A test checks
+  that the members and the docs agree. The object is frozen all the way down, so an
+  extension can't change what another one sees.
+- **The scope** (`ExtensionScope`, `extension.ts`) records what one install
+  registered. Its `register` checks the function's fields (the code's types are
+  gone once loaded), and refuses a name that exists, built in or from another
+  extension, with an `ExtensionError`. It wraps the function's evaluator: a
+  `KostkaError` (an `ExecutionError` for a bad value) passes through, and anything
+  else stops the query with an `ExtensionError` that names the function and the
+  extension's line: "twice (extension ext, line 7) failed: Cannot read properties
+  of null". A value that is not of the function's type is refused the same way.
+  If `install` throws (or its promise rejects), the scope removes what it had
+  registered, and the error names the line. After `install` returns, nothing more
+  can be registered. Removing a name the scope did not register, or closing a scope
+  twice (uninstalling twice), is a bug: an assertion.
+- **The loader** (`load.ts`) strips the types with sucrase (`transforms:
+  ["typescript"]`, which keeps every line where it was) and imports the result
+  from a `data:text/javascript` URL, the same in Node and in the browser. The
+  module is given a file name of its own (`//# sourceURL`), so a stack trace names
+  the line of the extension's source. Source over 64 KB is refused before it is
+  loaded, and a syntax error is an `ExtensionError` with its line and column.
+
+In the onion, `extend/` is an outer ring, not a domain of its own. The extension
+points belong to the modules they extend (`register` and `unregister` are the
+function registry's, in `core/functions/`): the API and the scope only gather them
+into one object and record what an install added, and the loader is
+infrastructure, which real IO could replace. The domain never imports `extend/`;
+it may import `core/` and `api/`, and only the UI and the tests import it
+(`test/architecture.test.ts` checks both). Nothing sandboxes an extension: it runs
+with the rights of the code that installed it, and one that reads the clock or
+`Math.random()` makes runs differ.
 
 ## Workbench (`ui/`, built into `docs/`)
 

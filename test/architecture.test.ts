@@ -30,7 +30,7 @@ test("the shared layers do not import an engine", () => {
   const engines = join(src, "engines");
   const bad: string[] = [];
   let checked = 0;
-  for (const layer of ["cluster", "execution", "api", "sql", "storage"]) {
+  for (const layer of ["cluster", "execution", "api", "sql", "storage", "extend"]) {
     for (const f of files(join(src, layer))) {
       checked++;
       for (const i of imports(f)) if (i === engines || i.startsWith(engines + "/")) bad.push(`${relative(root, f)} imports ${relative(root, i)}`);
@@ -48,6 +48,21 @@ function crossings(from: readonly string[], to: string): string[] {
 
 test("storage does not import sql", () => {
   assert.deepEqual(crossings(["storage"], "sql"), []);
+});
+
+/** The files under src/ outside `allowed` (dirs under src/) that import src/extend/. */
+function extendImporters(allowed: readonly string[]): string[] {
+  const extend = join(src, "extend");
+  const outside = files(src).filter((f) => !allowed.some((d) => f.startsWith(join(src, d) + "/")));
+  return outside.flatMap((f) => imports(f).filter((i) => i === extend || i.startsWith(extend + "/")).map((i) => `${relative(root, f)} imports ${relative(root, i)}`));
+}
+
+test("only the workbench imports extend/: it sits between api/ and ui/", () => {
+  // extend-kostka, task 01: extensions are an outer ring. The domain never imports
+  // them; the hooks they use live in the modules they extend.
+  assert.deepEqual(extendImporters(["extend", "ui"]), []);
+  assert.deepEqual(crossings(["extend"], "ui"), [], "extend/ does not import the layer below it");
+  assert.ok(crossings(["extend"], "core").length > 0, "the check sees extend/'s imports");
 });
 
 test("kostka's domain does not import the cluster", () => {

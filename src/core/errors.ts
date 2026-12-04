@@ -7,6 +7,8 @@
 //     SqlError              a query that cannot run: ParseError (syntax), AnalysisError
 //                           (unknown names, type errors, misplaced aggregates)
 //     UnknownEngineError    a query named an engine there is none of
+//     ExtensionError        an extension that could not be installed, or one of its
+//                           functions that failed in a query (extend/)
 //     ExecutionError        runtime errors: division by zero, bad casts, int overflow
 //       CommitConflictError an append or replace kept losing races with other writers
 //       OutOfMemoryError    a simulated node could not fit a hash table or groups
@@ -51,6 +53,23 @@ export class AnalysisError extends SqlError {
 
 export class UnknownEngineError extends KostkaError {
   override name = "UnknownEngineError";
+}
+
+/** An extension (extend/) that could not be installed: its code is too long, does not
+ * parse, has no `install`, or `install` failed or registered a name that exists. Also
+ * one of its functions failing in a query with an error that is not a KostkaError:
+ * the message names the function and the extension's line. */
+export class ExtensionError extends KostkaError {
+  override name = "ExtensionError";
+  /** The line (and column) of the extension's source at fault, when known, so an
+   * editor can mark it. */
+  readonly line: number | null;
+  readonly column: number | null;
+  constructor(message: string, options: ErrorOptions & { line?: number | null; column?: number | null } = {}) {
+    super(message, options);
+    this.line = options.line ?? null;
+    this.column = options.column ?? null;
+  }
 }
 
 export class ExecutionError extends KostkaError {

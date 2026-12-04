@@ -39,7 +39,9 @@ export interface BoundFunction {
   compile(args: readonly Evaluator[]): Evaluator;
 }
 
-export type Category = "arithmetic" | "comparison" | "logic" | "string" | "date" | "math" | "conditional";
+/** The categories the reference groups functions by. */
+export const FUNCTION_CATEGORIES = ["arithmetic", "comparison", "logic", "string", "date", "math", "conditional"] as const;
+export type Category = (typeof FUNCTION_CATEGORIES)[number];
 
 export interface ScalarFunction {
   readonly name: string;
@@ -63,9 +65,18 @@ export class TypeMismatch extends Error {
 
 const functions = new Map<string, ScalarFunction>();
 
+/** Adds a function, or replaces the one of that name: the built-ins register this
+ * way. An extension registers through its scope (extend/extension.ts), which refuses
+ * a name that exists before it calls this. */
 export function register(fn: ScalarFunction): ScalarFunction {
   functions.set(fn.name, fn);
   return fn;
+}
+
+/** Removes a registered function. Only an extension's scope calls it, for a name it
+ * registered; a name that is not registered is a bug. */
+export function unregister(name: string): void {
+  if (!functions.delete(name)) throw internal(`unregister('${name}'): no function of that name is registered`);
 }
 
 export function lookupFunction(name: string): ScalarFunction | undefined {

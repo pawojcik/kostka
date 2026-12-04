@@ -8,7 +8,8 @@ import assert from "node:assert/strict";
 import { before, describe, test } from "node:test";
 import type { Database } from "../../../src/api/database.ts";
 import type { Row } from "../../../src/core/types.ts";
-import { Executor, type LaunchTask } from "../../../src/engines/spark/executor/executor.ts";
+import { ExecutionError, ExtensionError, OutOfDiskError, OutOfMemoryError } from "../../../src/core/errors.ts";
+import { Executor, taskFailure, type LaunchTask } from "../../../src/engines/spark/executor/executor.ts";
 import type { ExecutorPorts, NodeAccount, RowBlock, TaskClock } from "../../../src/engines/spark/executor/ports.ts";
 import { planSpark } from "../../../src/engines/spark/physical/planner.ts";
 import { cutStages, type StagePlan } from "../../../src/engines/spark/physical/stages.ts";
@@ -220,4 +221,23 @@ describe("Spark-style executor", () => {
     assert.deepEqual([node.memory.used, node.disk.used], [0, 0]);
     assert.equal(node.blocks.size, 0);
   });
+});
+
+test("taskFailure keeps the kind of the last task error, with the driver's message", () => {
+  const kinds = [
+    [new OutOfMemoryError("m"), OutOfMemoryError], [new OutOfDiskError("d"), OutOfDiskError],
+    [new ExtensionError("f failed"), ExtensionError], [new ExecutionError("x"), ExecutionError], [null, ExecutionError],
+  ] as const;
+  for (const [last, kind] of kinds) {
+    const e = taskFailure(last, "the query failed in task 0.0");
+    assert.equal(e.constructor, kind, `${last?.name ?? "no error"} gives ${kind.name}`);
+    assert.equal(e.message, "the query failed in task 0.0");
+    assert.equal(e.cause, last ?? undefined);
+  }
+  const ext = taskFailure(new ExtensionError("f failed", { line: 3, column: 7 }), "the query failed");
+  assert.ok(ext instanceof ExtensionError);
+  assert.deepEqual([ext.line, ext.column], [3, 7], "it keeps the extension's line");
+  // a bug is thrown as it is
+  const bug = new TypeError("oops");
+  assert.equal(taskFailure(bug, "the query failed"), bug);
 });
