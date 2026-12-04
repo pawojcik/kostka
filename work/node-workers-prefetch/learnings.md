@@ -106,3 +106,10 @@ Lessons from this project, for its later tasks and for fold-learnings at the end
 - **Seen:** 2026-12-04 (11)
 - **Evidence:** unwrapped prose sent 03 and 04 back despite a self-review line asking for a rewrap; ad hoc task 11 adds a check on the changed lines.
 - **Do:** when the same mechanical finding comes back in two tasks, add a cheap check that runs before the push and on CI, limited to the changed lines.
+
+### `gh run view --log-failed` is empty while other jobs still run
+
+- **Kind:** gotcha
+- **Seen:** 2026-12-04 (11)
+- **Evidence:** 11 round 1: a failed job's log showed nothing until the run finished.
+- **Do:** read a failed job's log at once with `gh api repos/<owner>/<repo>/actions/jobs/<job-id>/logs`.
