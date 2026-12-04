@@ -8,14 +8,15 @@
 //   are dropped instead when the disk has no room for them;
 // - state that cannot spill: hash tables, aggregate groups, sort buffers.
 //
-// The worker may hold at most its share of the node's memory. When something new
-// doesn't fit, prefetched blocks are spilled to disk first (or dropped, if the disk
-// is full), then pieces, oldest first; a piece that still doesn't fit goes straight
-// to disk; state that still doesn't fit fails the split with OutOfMemoryError, ending
-// in the advice it was held with. The node's accounts (NodeAccount, a port: the
-// cluster's accounts satisfy it) keep the bytes: the memory what is in memory, the
-// disk what was spilled. A piece that doesn't fit on the disk first drops the
-// prefetched blocks there; if it still doesn't fit, it is the disk's OutOfDiskError.
+// The worker may hold at most its share: all of its node's memory, since it is the
+// node's one worker. When something new doesn't fit, prefetched blocks are spilled
+// to disk first (or dropped, if the disk is full), then pieces, oldest first; a
+// piece that still doesn't fit goes straight to disk; state that still doesn't fit
+// fails the split with OutOfMemoryError, ending in the advice it was held with. The
+// node's accounts (NodeAccount, a port: the cluster's accounts satisfy it) keep the
+// bytes: the memory what is in memory, the disk what was spilled. A piece that
+// doesn't fit on the disk first drops the prefetched blocks there; if it still
+// doesn't fit, it is the disk's OutOfDiskError.
 //
 // A prefetch is the least urgent thing it holds, and never fails the query: it goes
 // into memory only if there is room without spilling anything, else to disk if the
@@ -111,7 +112,7 @@ const DISK_ADVICE = "Give the nodes more memory or disk.";
 export class WorkerMemory {
   /** Who holds it, for errors ("W0"). */
   readonly owner: string;
-  /** The bytes it may hold in memory: its share of the node's memory. */
+  /** The bytes it may hold in memory: its share, all of its node's memory. */
   readonly share: number;
   private readonly memory: NodeAccount;
   private readonly disk: NodeAccount;

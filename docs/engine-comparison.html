@@ -439,7 +439,7 @@ table.map td:first-child { font-family: var(--font-mono); font-size: 12.5px; }
       <div class="item"><h3>Trino</h3>
         <p class="why">Build drivers start at once; probe drivers are blocked until the hash table exists, and on a busy cluster other queries' drivers fill those threads. Stage-1 aggregation interleaves with stage-2 probes because pages stream. Nothing waits for a whole stage.</p></div>
       <div class="item"><h3>kostka</h3>
-        <p class="why">P0 reads item's one file on one worker while the other three wait: a probe split can't start before the build buffer is complete. Then the coordinator hands out P1's splits, at most two queued per worker, least loaded first, so a worker that finishes sooner gets more. Every buffer read is a barrier, as Spark's shuffle is, and pipelines that don't depend on each other run at the same time; nothing streams between pipelines as in Trino.</p></div>
+        <p class="why">P0 reads item's one file on one worker while the other three wait: a probe split can't start before the build buffer is complete. Then the coordinator hands out P1's splits, at most two per core of a worker (one running, one next) across every pipeline, least loaded first, so a worker that finishes sooner gets more. Every buffer read is a barrier, as Spark's shuffle is, and pipelines that don't depend on each other run at the same time; nothing streams between pipelines as in Trino.</p></div>
     </div>
     <div class="scroll" role="region" aria-label="Units of work mapped across engines" tabindex="0">
       <table class="map">
@@ -451,7 +451,7 @@ table.map td:first-child { font-family: var(--font-mono); font-size: 12.5px; }
           <tr><td>a data file, or one partition's outputs; then batches</td><td>input split (~128 MB)</td><td>split, then pages</td></tr>
           <tr><td>output buffer, kept on the workers that wrote it (spilled to disk when short of memory)</td><td>shuffle files on disk</td><td>output buffer → remote exchange</td></tr>
           <tr><td>barrier at each buffer read</td><td>barrier at each shuffle</td><td>none in streaming mode</td></tr>
-          <tr><td>the coordinator queues up to 2 splits per worker and pipeline, least loaded first</td><td>free core takes the next task</td><td>free thread takes the next queued driver</td></tr>
+          <tr><td>the coordinator gives a worker up to 2 splits per core, across every pipeline, least loaded first</td><td>free core takes the next task</td><td>free thread takes the next queued driver</td></tr>
         </tbody>
       </table>
     </div>
@@ -508,7 +508,7 @@ table.map td:first-child { font-family: var(--font-mono); font-size: 12.5px; }
         <dl class="trio"><dt class="t">kostka</dt><dd>batches of row arrays</dd><dt class="s">Spark</dt><dd>binary rows, columnar at the scan</dd><dt class="r">Trino</dt><dd>columnar Pages</dd></dl>
         <p class="why"><b>Why:</b> columns are cheap to drop or reorder, map directly onto ORC and Parquet, and keep the CPU cache efficient. Arrays of values are the simplest unit to read in a debugger.</p></div>
       <div class="item"><h3>Memory and spilling</h3>
-        <dl class="trio"><dt class="t">kostka</dt><dd>a memory limit per worker; output pieces spill to a bounded disk; a hash table or aggregate that doesn't fit fails the query</dd><dt class="s">Spark</dt><dd>spills sorts, aggregations and shuffles</dd><dt class="r">Trino</dt><dd>per-query memory limits, optional spill</dd></dl>
+        <dl class="trio"><dt class="t">kostka</dt><dd>a memory limit per worker, all of its node's memory; output pieces and prefetched input spill to a bounded disk; a hash table or aggregate that doesn't fit fails the query</dd><dt class="s">Spark</dt><dd>spills sorts, aggregations and shuffles</dd><dt class="r">Trino</dt><dd>per-query memory limits, optional spill</dd></dl>
         <p class="why"><b>Why:</b> on a shared cluster, one query must not take a worker down. kostka's limits are small on purpose, so that spills and out-of-memory failures happen on example data.</p></div>
       <div class="item"><h3>Optimizer structure</h3>
         <dl class="trio"><dt class="t">kostka</dt><dd>each whole rule over the whole tree, one rule after another</dd><dt class="s">Spark</dt><dd>ordered batches + physical strategies</dd><dt class="r">Trino</dt><dd>memo, pattern match per node</dd></dl>
@@ -525,6 +525,6 @@ table.map td:first-child { font-family: var(--font-mono); font-size: 12.5px; }
   </section>
 
   <footer>
-    In kostka, these stages live in <code>src/sql/</code> (parser, analyzer, logical plan), <code>src/sql/optimizer/</code>, <code>src/physical/</code> (planner, pipelines, operators) and <code>src/execution/</code> (the coordinator, the workers and the simulation); the <a href="https://github.com/pawojcik/kostka#readme">README</a> describes the design. Spark and Trino component names are from their public source and docs as of 2026. They describe typical plans, and the exact output of a real cluster depends on version and configuration.
+    In kostka, these stages live in <code>src/sql/</code> (parser, analyzer, logical plan), <code>src/sql/optimizer/</code>, <code>src/engines/kostka/physical/</code> (planner, pipelines, operators) and <code>src/engines/kostka/</code> (the coordinator, the workers and the simulation); the <a href="https://github.com/pawojcik/kostka#readme">README</a> describes the design. Spark and Trino component names are from their public source and docs as of 2026. They describe typical plans, and the exact output of a real cluster depends on version and configuration.
   </footer>
 </main>

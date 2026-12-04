@@ -841,7 +841,7 @@ interface Engine {
 interface Execution {
   readonly engine: string; readonly done: boolean; readonly elapsedNs: number;
   step(): Promise<boolean>;      // the next step
-  wave(): Promise<number>;       // steps until each node ran one unit
+  wave(): Promise<number>;       // steps until each thread with work ran one unit
   runConcurrent(): Promise<void> // until the work running now is done
   run(): Promise<Row[]>;
   stopNode(n: number): void;     // a failure, now
@@ -858,10 +858,12 @@ interface Execution {
 the machine only: status, its cores, each thread's clock, time by category, bytes,
 memory and disk, and its `metrics`: 120 spans of the 7 series above), `units`
 (each unit on its node and thread: start, end, label, group, failure, segments)
-and `result_rows`; then the engine's own objects (kostka:
-`workers`, each with the node it is on, its queues, cache and what its memory
-manager holds; pipelines, splits, buffers, filters, the log; Spark: `executors`, each
-with the node it is on, its slots and what its memory manager holds; operators, joins, jobs, stages, tasks, shuffles, the log).
+and `result_rows`; then the engine's own objects (kostka: `workers`, each with the
+node it is on, its cores and the split running on each, its queues (with what was
+prefetched for each split), cache and what its memory manager holds; pipelines,
+splits, buffers, filters, the log; Spark: `executors`, each with the node it is on,
+its slots and what its memory manager holds; operators, joins, jobs, stages, tasks,
+shuffles, the log).
 `Engines` (`registry.ts`) holds the engines a Database was given, by name.
 
 kostka's `SimExecution` is its coordinator, its workers and the simulation above;
@@ -920,19 +922,16 @@ outputs are cut into splits and who owns a partition are **free** in the model, 
 choice the rules allow. The code's choice (least loaded first, most bytes held
 first) is one of them, so the model checks every policy at once.
 
-**The design it describes.** The model describes the design the
-`node-workers-prefetch` project builds, ahead of the code: one worker per node, so a
-worker and its node are one (stopping node `w` stops worker `w`); a worker with
-`Cores` cores runs up to `Cores` splits at once; and the coordinator gives a worker
-at most `QueueDepth` splits that are not done, across all pipelines (the simulation
-sets it to 2 × cores: one running and one next per core). A worker
-**prefetches** what its next splits read while others run. Prefetch has no rows in
-the model, so only its effect is modeled: a split may have taken a copy of a piece
-before the piece's node stopped, and then its read of that piece succeeds instead of
-failing with lost. The code has one worker per node, running a split per core, with
-the coordinator's limit of 2 × cores splits per worker, and prefetches; trace
-validation checks runs on nodes of 1 and of 2 cores, and its traces say which reads
-of a lost piece a prefetch served (see Trace validation, below).
+**The design it describes** is the code's: one worker per node, so a worker and its
+node are one (stopping node `w` stops worker `w`); a worker with `Cores` cores runs
+up to `Cores` splits at once; and the coordinator gives a worker at most
+`QueueDepth` splits that are not done, across all pipelines (the simulation sets it
+to 2 × cores: one running and one next per core). A worker **prefetches** what its
+next splits read while others run. Prefetch has no rows in the model, so only its
+effect is modeled: a split may have taken a copy of a piece before the piece's node
+stopped, and then its read of that piece succeeds instead of failing with lost.
+Trace validation checks runs on nodes of 1 and of 2 cores, and its traces say which
+reads of a lost piece a prefetch served (see Trace validation, below).
 
 **The plan's shape.** The constants describe a plan the way the coordinator sees
 it. Each pipeline has the pipelines it depends on, its source (files, or a buffer:
@@ -1251,7 +1250,7 @@ the property it names, and no other; it names each one that does not. They are:
 | `ReleaseEarly` | a buffer is released while a reader still needs it | `ReleasedNotNeeded` |
 | `NoRecover` | `Recover` is skipped when a worker is gone | `Terminates` |
 | `QueueTooDeep` | a worker gets `QueueDepth + 1` splits, of all pipelines together | `QueuesBounded` |
-| `QueuePerPipeline` | a worker's splits are counted per pipeline, as the code does today (on `MCShuffleJoin`, whose two scans run at once) | `QueuesBounded` |
+| `QueuePerPipeline` | a worker's splits are counted per pipeline, as the code did before the limit covered every pipeline (on `MCShuffleJoin`, whose two scans run at once) | `QueuesBounded` |
 | `StartTooMany` | a worker of 2 cores starts a third split while two run | `CoresBounded` |
 | `OwnersStay` | a gone worker's partitions never move | `OneOwner` |
 | `DoneTooSoon` | a pipeline is done while a split of it is still queued | `ExactlyOnce` |
@@ -1636,82 +1635,78 @@ not available (another tab holds it, a private window) everything is in memory.
   result, a stopped node, the failure). Steps that ask for an action move on once
   the reader has done it, judged from the query's state and a count
   of the controls used; the reader always uses the real controls.
-- **App** (`app/`, Preact): a Tables tab (load CSV, NYC taxi, SSB, TPC-DS or a sample, create empty
-  tables; a table's rows at any version, history and revert, data files with their
-  statistics, a generator) and a tab per query: the SQL, the options to compile
-  with: the **engine** ("kostka (pipelines)" or "Spark-style (stages and tasks)"), then
-  five groups (optimizer rules; the engine's own settings: for kostka, workers per
-  node, join distribution, shuffle partitions, runtime filters; for Spark, executors per node,
-  slots per executor, the broadcast threshold, shuffle partitions and max task
-  failures; cluster: nodes, cores per node, memory,
-  disk, IO speeds; data flow: batch and split size; simulation: CPU time), Compile /
-  Step / Next split (Next task) / Wave / Finish / Run, a
-  history slider over every step, a banner saying what the step shown did, and
-  views: plan (as a tree joined by lines, by stage: the analyzed plan, then the
-  plan after each rule; a rule that changed nothing is marked), program (a graph
-  of pipelines and output buffers joined by lines along which data flows, left to
-  right on a wide screen and top to bottom on a narrow one; an operator with 10%
-  or more of the operators' time so far carries a heavy icon, and the heavy
-  operators are listed under the graph at every step; clicking a pipeline, an
-  operator or a buffer highlights its lines and shows its state in a popover next
-  to it (Escape or a click elsewhere closes it); the view opens on the pipeline
-  that matters at the step shown),
-  **query state** (what the coordinator sees, drawn rather than listed: the
-  workers, up or gone, with their queues (a split run again shows its attempt);
-  each pipeline's splits as a grid colored by status and worker; each output
-  buffer as partitions × outputs, by holder, with owners and lost outputs;
-  lineage: hover a split or an output to see what it reads and what reads it;
-  runtime filters), workers (the timeline, with a row per node, a lane per core
-  of its worker and one for its prefetches; each worker with the node it is on,
-  the split running on each of its cores at the step shown, the time its splits
-  took by category, its queued splits with what was prefetched for each (reading,
-  in memory, on disk, or dropped), cached tables, and what its memory manager holds
-  in its memory share (the node's memory) and on disk; a worker whose node is gone
-  says so), **nodes** (the machines, the same for every engine: a full-width card per
-  node with its status, cores, memory and disk, the engine's threads on it, the bytes
-  it read, sent and received and moved to and from its disk, a Stop button (a
-  failure: the node is gone now, with every runner on it; only at the latest step),
-  and four charts over simulated time, drawn by uPlot from the node's series in the
-  state: CPU (busy cores, 0 to 100%), network in and out, disk read and write (MB/s,
-  scaled to the busiest node), and memory and disk used (MB, each on its own axis, to
-  the largest capacity); each chart has a time axis in ms and a value axis in its
-  unit, and every chart has the same time axis, to the latest step's time, and a
-  dashed line at the step shown, so going back in the history shows the charts as
-  they were then. The charts share one cursor: pointing at a time on any chart shows,
-  in the legend of every chart on every node, each series' value at that time
-  (`app/charts.ts` makes the data, `app/nodes.tsx` draws it). A gone node's charts
-  are flat from its stop on, but its card's numbers (busy time, bytes moved, peaks)
-  still count the work its units had done ahead of the stop, work that was lost with
-  it and runs again elsewhere),
-  steps (the list,
-  filtered by kind, each with its commands and events; click one to go to it),
-  trace (one Gantt tree on one time axis from the start of parsing: parse,
-  analyze, each optimizer pass and physical planning in real time, then the
-  simulated execution from where compilation ended, with a line marking the switch;
-  execution goes down to pipelines and then workers, each split a bar in its
-  pipeline's color, of 20)
-  and result. All of them
-  show the query as it was right after the step chosen. The timeline has a row per
-  node and a lane per thread in it, named by the engine (kostka "W0"; Spark
-  "executor 0 · slot 1"); a unit's time waiting for a core, the network or the disk
-  is hatched, a pattern for each, with a legend. Plan, nodes, steps, trace, the
-  timeline and result are shared by every engine (`app/timeline.tsx`, `nodes.tsx`,
-  `events.tsx`, `trace.tsx`), and the engine's own tabs come between Plan and Nodes;
-  program, query state and workers are kostka's own (`app/engines/kostka/`), and the
-  query tab picks an engine's views by `state.engine` (`app/engines/index.ts`). The
-  Spark-style engine's own views (`app/engines/spark/`) are in Spark's orange, and the
-  query's header says "Spark-style engine": **Plan by stage** (in place of Program: the
-  stages as cards in columns from the scans to the result, each with its operators in a
-  WholeStageCodegen box and its Exchange or BroadcastExchange as the edge to the stages
-  that read it; click a join to see why it was broadcast or shuffled), **Jobs · Stages ·
-  Tasks** (in place of Query state, after Spark's web UI: jobs with their stages done;
-  stages with their attempt, tasks done, running and failed, input, shuffle read and
-  write, spill and time; the tasks of the stage chosen with partition, attempt,
-  executor, slot, status, time, spill and error) and **Executors** (in place of Workers:
-  the timeline, each executor with its node, its slots, busy or free and with which
-  task, its memory share and the memory per running task, what its memory manager
-  holds in memory and on disk, its shuffle files and broadcasts, and failed tasks; an
-  executor whose node is gone says so).
+- **App** (`app/`, Preact): a Tables tab (load CSV, NYC taxi, SSB, TPC-DS or a
+  sample, create empty tables; a table's rows at any version, history and revert,
+  data files with their statistics, a generator) and a tab per query: the SQL, the
+  options to compile with: the **engine** ("kostka (pipelines)" or "Spark-style
+  (stages and tasks)"), then five groups (optimizer rules; the engine's own settings:
+  for kostka, join distribution, shuffle partitions, runtime filters; for Spark,
+  executors per node, slots per executor, the broadcast threshold, shuffle partitions
+  and max task failures; cluster: nodes, cores per node, memory, disk, IO speeds;
+  data flow: batch and split size; simulation: CPU time), Compile / Step / Next split
+  (Next task) / Wave / Finish / Run, a history slider over every step, a banner
+  saying what the step shown did, and views: plan (as a tree joined by lines, by
+  stage: the analyzed plan, then the plan after each rule; a rule that changed
+  nothing is marked), program (a graph of pipelines and output buffers joined by
+  lines along which data flows, left to right on a wide screen and top to bottom on a
+  narrow one; an operator with 10% or more of the operators' time so far carries a
+  heavy icon, and the heavy operators are listed under the graph at every step;
+  clicking a pipeline, an operator or a buffer highlights its lines and shows its
+  state in a popover next to it (Escape or a click elsewhere closes it); the view
+  opens on the pipeline that matters at the step shown), **query state** (what the
+  coordinator sees, drawn rather than listed: the workers, up or gone, with their
+  queues (2 × cores places, for splits of every pipeline; a split run again shows its
+  attempt); each pipeline's splits as a grid colored by status and worker; each
+  output buffer as partitions × outputs, by holder, with owners and lost outputs;
+  lineage: hover a split or an output to see what it reads and what reads it; runtime
+  filters), workers (the timeline, with a row per node, a lane per core of its worker
+  and one for its prefetches; each worker with the node it is on, the split running
+  on each of its cores at the step shown, the time its splits took by category, its
+  queued splits with what was prefetched for each (reading, in memory, on disk, or
+  dropped), cached tables, and what its memory manager holds in its memory share (the
+  node's memory) and on disk; a worker whose node is gone says so), **nodes** (the
+  machines, the same for every engine: a full-width card per node with its status,
+  cores, memory and disk, the engine's threads on it, the bytes it read, sent and
+  received and moved to and from its disk, a Stop button (a failure: the node is gone
+  now, with every runner on it; only at the latest step), and four charts over
+  simulated time, drawn by uPlot from the node's series in the state: CPU (busy
+  cores, 0 to 100%), network in and out, disk read and write (MB/s, scaled to the
+  busiest node), and memory and disk used (MB, each on its own axis, to the largest
+  capacity); each chart has a time axis in ms and a value axis in its unit, and every
+  chart has the same time axis, to the latest step's time, and a dashed line at the
+  step shown, so going back in the history shows the charts as they were then. The
+  charts share one cursor: pointing at a time on any chart shows, in the legend of
+  every chart on every node, each series' value at that time (`app/charts.ts` makes
+  the data, `app/nodes.tsx` draws it). A gone node's charts are flat from its stop
+  on, but its card's numbers (busy time, bytes moved, peaks) still count the work its
+  units had done ahead of the stop, work that was lost with it and runs again
+  elsewhere), steps (the list, filtered by kind, each with its commands and events;
+  click one to go to it), trace (one Gantt tree on one time axis from the start of
+  parsing: parse, analyze, each optimizer pass and physical planning in real time,
+  then the simulated execution from where compilation ended, with a line marking the
+  switch; execution goes down to pipelines and then workers, each split a bar in its
+  pipeline's color, of 20) and result. All of them show the query as it was right
+  after the step chosen. The timeline has a row per node and a lane per thread in it,
+  named by the engine (kostka "W0 · core 0" and "W0 · prefetch"; Spark "executor 0 ·
+  slot 1"); a unit's time waiting for a core, the network or the disk is hatched, a
+  pattern for each, with a legend. Plan, nodes, steps, trace, the timeline and result
+  are shared by every engine (`app/timeline.tsx`, `nodes.tsx`, `events.tsx`,
+  `trace.tsx`), and the engine's own tabs come between Plan and Nodes; program, query
+  state and workers are kostka's own (`app/engines/kostka/`), and the query tab picks
+  an engine's views by `state.engine` (`app/engines/index.ts`). The Spark-style
+  engine's own views (`app/engines/spark/`) are in Spark's orange, and the query's
+  header says "Spark-style engine": **Plan by stage** (in place of Program: the
+  stages as cards in columns from the scans to the result, each with its operators in
+  a WholeStageCodegen box and its Exchange or BroadcastExchange as the edge to the
+  stages that read it; click a join to see why it was broadcast or shuffled), **Jobs
+  · Stages · Tasks** (in place of Query state, after Spark's web UI: jobs with their
+  stages done; stages with their attempt, tasks done, running and failed, input,
+  shuffle read and write, spill and time; the tasks of the stage chosen with
+  partition, attempt, executor, slot, status, time, spill and error) and
+  **Executors** (in place of Workers: the timeline, each executor with its node, its
+  slots, busy or free and with which task, its memory share and the memory per
+  running task, what its memory manager holds in memory and on disk, its shuffle
+  files and broadcasts, and failed tasks; an executor whose node is gone says so).
 
 `npm run dev` rebuilds on every change and serves `docs/` on http://127.0.0.1:8765
 (unminified, with source maps). `npm run build` bundles `src/ui/main.tsx` → `docs/app.js` and `src/ui/worker.ts` →
@@ -1743,10 +1738,10 @@ A single test, or a whole file, that runs only in the full tier is declared unde
 `if (full)`.
 What the local tier cuts:
 
-- SQL against SQLite: every query, on one kostka configuration (3 workers on each of
-  2 nodes) and one Spark-style one (2 executors of 3 slots on each of 2 nodes), not
-  all 20. Spark-style stages as barriers: the queries with a join, on that one
-  configuration.
+- SQL against SQLite: every query, on one kostka configuration (2 nodes of 2 cores,
+  with small batches and splits) and one Spark-style one (2 executors of 3 slots on
+  each of 2 nodes of 2 cores, no broadcasts), not all 20. Spark-style stages as
+  barriers: the queries with a join, on that one configuration.
 - The golden fixture: every query on 4 nodes with 1 core, not on 1, 3 and 4 nodes
   with 1 and 2 cores.
 - Recovery: a worker or a node is stopped at one step of each query, not at every
@@ -1825,33 +1820,33 @@ the `prose` job on every push: on a task branch it compares with `origin/main`, 
 `main` with the commit `main` was at before the push.
 
 What the full tier checks: query results against SQLite (`node:sqlite`) on the same
-rows: hand-written queries over small tables (on kostka,
-and on the Spark-style engine with 1, 3 and 4 nodes, 1 and 2 cores, and broadcasts off
-or always, 2 executors of 3 slots per node, and the defaults on 4 cores), and every NYC taxi, SSB and TPC-DS example on 1, 4 and 8 nodes, ignoring
-row order unless the query sorts. The Spark-style engine's tests (`test/engines/spark/`)
-cover the planner (broadcast or shuffle, jobs, stages and task counts), the driver and
-the executor with no simulation, stages as barriers, slots and cores, executors per
-node and slots per executor (placement, memory shares, a node with 2 executors
-stopped at many steps, more slots than cores), recovery from a node stopped at 20
-steps, out of memory after 4 attempts, and a sort that spills; the
-shared kernels have their own (`test/core/kernels.test.ts`).
-kostka's steps and rows are checked against a fixture
+rows: hand-written queries over small tables (on kostka with 1 to 4 nodes, every join
+strategy, small batches and splits, and 2 nodes of 2 cores; on the Spark-style engine
+with 1, 3 and 4 nodes, 1 and 2 cores, and broadcasts off or always, 2 executors of 3
+slots per node, and the defaults on 4 cores), and every NYC taxi, SSB and TPC-DS
+example on 1, 4 and 8 nodes, ignoring row order unless the query sorts. The
+Spark-style engine's tests (`test/engines/spark/`) cover the planner (broadcast or
+shuffle, jobs, stages and task counts), the driver and the executor with no
+simulation, stages as barriers, slots and cores, executors per node and slots per
+executor (placement, memory shares, a node with 2 executors stopped at many steps,
+more slots than cores), recovery from a node stopped at 20 steps, out of memory after
+4 attempts, and a sort that spills; the shared kernels have their own
+(`test/core/kernels.test.ts`). kostka's steps and rows are checked against a fixture
 (`test/fixtures/golden-kostka.json`), on 1 and 2 cores, recorded before the engine
 seam and again when nodes got threads and separate resources, which changed the
 times; the runs on 2 cores have their own entries, recorded when a worker began to
 run a split per core; all were recorded again when workers began to prefetch. A toy
 engine registered only in the tests runs through the Database and the Session, the
 cluster's parts have unit tests with no engine, and a test checks that the shared
-layers import no engine.
-Also: functions and casts (including int overflow), the parser and analyzer (errors
-and their spans), each optimizer rule, execution (the protocol's order, partition
-owners and moves, cutting splits from outputs, self-contained splits, limits,
-spilling, out of memory, recovery from a stopped node at every step of a query,
-with the same result), the catalog (commits,
-conflicts, time travel, revert), storage (Parquet round trips, statistics, sketches),
-the writer (compaction, retries), CSV, NYC taxi loading, SSB and TPC-DS generation, the
-Session, where the Nodes tab's charts put each value of a node's series, and the
-time a worker's or an executor's units took.
+layers import no engine. Also: functions and casts (including int overflow), the
+parser and analyzer (errors and their spans), each optimizer rule, execution (the
+protocol's order, partition owners and moves, cutting splits from outputs,
+self-contained splits, limits, spilling, out of memory, recovery from a stopped node
+at every step of a query, with the same result), the catalog (commits, conflicts,
+time travel, revert), storage (Parquet round trips, statistics, sketches), the writer
+(compaction, retries), CSV, NYC taxi loading, SSB and TPC-DS generation, the Session,
+where the Nodes tab's charts put each value of a node's series, and the time a
+worker's or an executor's units took.
 
 `npm run tla` is a separate check, with no part in `npm test`: TLC checks the model
 of the coordinator protocol (`tla/`) on every configuration of the local tier

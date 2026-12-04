@@ -305,7 +305,7 @@ function Controls({ q }: { q: Query }) {
         <button class="btn primary" data-tour="compile" disabled={S.busy} onClick={() => compile(q)}>{q.plans ? "Recompile" : "Compile"}</button>
         <button class="btn" data-tour="step" disabled={!canStep} title="Goes to the next step, running the simulation if it has not happened yet" onClick={() => act(q, "step")}>Step</button>
         <button class="btn" data-tour="next" disabled={!canStep} title={`Goes to the next step where a ${v.nodeNoun} ran a ${unit}`} onClick={() => act(q, "next")}>Next {unit}</button>
-        <button class="btn" data-tour="wave" disabled={!canRun} title={`Runs until each ${v.nodeNoun} (each task slot, for tasks) that can ran one ${unit}`} onClick={() => act(q, "wave")}>Wave</button>
+        <button class="btn" data-tour="wave" disabled={!canRun} title={`Runs until each thread that has work (a worker's core, an executor's task slot) ran one ${unit}`} onClick={() => act(q, "wave")}>Wave</button>
         <button class="btn" data-tour="finish" disabled={!canRun} title="Runs until the work running now is done" onClick={() => act(q, "finish")}>Finish {st ? v.running(st) : ""}</button>
         <button class="btn" data-tour="run" disabled={!canRun} onClick={() => act(q, "run")}>Run to the end</button>
         <span class="grow" />

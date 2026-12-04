@@ -33,8 +33,8 @@ export interface EngineViews {
   readonly nodeNoun: string;
   nodeName(node: number): string;
   /** A thread's lane on the timeline, by its node and its number on the node: the
-   * engine's runner or slot that runs on it ("W1", "executor 0 · slot 1"), as the
-   * state says. */
+   * engine's runner or slot that runs on it ("W1 · core 0", "W1 · prefetch",
+   * "executor 0 · slot 1"), as the state says. */
   threadName(state: Json, node: number, thread: number): string;
   /** What a unit is, in the engine's words ("split"). */
   readonly unitNoun: string;

@@ -133,7 +133,7 @@ read the ones that concern it.
   functions it calls do one thing, over a whole batch.
 - Tests mirror `src/` in `test/`. Query results are checked against SQLite
   (`node:sqlite`); a change to execution adds its configuration to
-  `test/api/sql-vs-sqlite.test.ts` and a recovery test (stop a worker at many steps,
+  `test/api/sql-vs-sqlite.test.ts` and a recovery test (stop a node at many steps,
   expect the same result). Compare times with the cost model (`cpu: "model"`).
 - A test must fail when what it checks breaks: remove the rule or the call it is for
   and see it fail, use setups where two kinds of id differ (2 cores per node, so a

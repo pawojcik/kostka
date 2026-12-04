@@ -32,7 +32,8 @@ interface Scenario {
   dataset: "taxi" | "ssb" | "sample";
   example: string;
   name: string;
-  workers: number;
+  /** The nodes its query runs on: one kostka worker, or one Spark executor, on each. */
+  nodes: number;
   /** The engine its queries run on (default: kostka, whose views kostka's tutorials show). */
   engine?: string;
   steps: Step[];
@@ -74,7 +75,7 @@ function openExample(t: Run, example: string, name: string): void {
   const ex = (S.info?.examples ?? []).find((e: Json) => e.id === example);
   if (!ex) return;
   const q = newQuery(ex.sql, name);
-  q.options.cluster.nodes = t.scenario.workers;
+  q.options.cluster.nodes = t.scenario.nodes;
   q.options.engine = t.scenario.engine ?? "kostka";
   t.q = q;
 }
@@ -117,7 +118,7 @@ const openTab = (k: string, label: string, text: Step["text"] = () => null): Ste
 const runToEnd = (text: Step["text"] = () => null): Step =>
   act("Run to the end", "run", "Click Run to the end.", (t) => !!latest(t)?.done, text);
 const openOptions: Step = act("Open the options", "options", "Click Options to open them.", () => optionsOpen(),
-  () => <>The options are in five groups, in the order they apply: optimizer rules, the physical planner, the cluster, data flow, and the simulation.</>);
+  () => <>The options start with the engine, then come five groups, in the order they apply: optimizer rules, the physical planner, the cluster, data flow, and the simulation.</>);
 const toggleRule = (rule: string, on: boolean, text: Step["text"] = () => null): Step =>
   act(`${on ? "Turn on" : "Turn off"} ${rule}`, `rule-${rule}`, `${on ? "Check" : "Uncheck"} ${rule}.`, (t) => hasRule(t, rule) === on, text);
 
@@ -126,7 +127,7 @@ const SCENARIOS: Scenario[] = [
     id: "first",
     title: "Your first query",
     summary: "Compile a query, read its plan and program, run it step by step, and look at the result and the time it took.",
-    dataset: "taxi", example: "taxi3", name: "Busiest zones", workers: 2,
+    dataset: "taxi", example: "taxi3", name: "Busiest zones", nodes: 2,
     steps: [
       see("The query", "query", () => <>This query counts NYC taxi trips per pickup zone and keeps the ten busiest. <B>trips</B> has 100,000 rows and <B>zones</B> 265. kostka will compile it into a plan, then run it on a simulated cluster of 2 workers, one step at a time.</>),
       compile("Compile it", () => <>Compiling parses the SQL, runs the optimizer rules, cuts the plan into pipelines, and starts the simulated cluster: a coordinator and its workers.</>),
@@ -164,7 +165,7 @@ const SCENARIOS: Scenario[] = [
     id: "split",
     title: "How the work is split",
     summary: "Broadcast and shuffle joins: who builds which hash table, how a fact table's files spread over the workers, and what partitions are.",
-    dataset: "ssb", example: "ssb2.1", name: "SSB Q2.1", workers: 2,
+    dataset: "ssb", example: "ssb2.1", name: "SSB Q2.1", nodes: 2,
     steps: [
       see("A star join", "query", () => <>SSB Q2.1 joins the fact table, <B>lineorder</B> (60,000 order lines), with three dimensions, <B>date</B>, <B>part</B> and <B>supplier</B>, and adds up revenue per year and brand. It runs on 2 workers.</>),
       compile("Compile it"),
@@ -203,7 +204,7 @@ const SCENARIOS: Scenario[] = [
     id: "failure",
     title: "A worker fails",
     summary: "Stop a worker's node in the middle of a query and watch the coordinator recover from lineage: lost outputs, new owners, splits that run again.",
-    dataset: "taxi", example: "taxi5", name: "Borough to borough", workers: 3,
+    dataset: "taxi", example: "taxi5", name: "Borough to borough", nodes: 3,
     steps: [
       see("The query", "query", () => <>This query counts taxi trips from borough to borough, on 3 workers. You'll stop a node, and so its worker, in the middle of the run.</>),
       compile("Compile it"),
@@ -211,11 +212,11 @@ const SCENARIOS: Scenario[] = [
       act("Get some work done", "wave", "Click Wave.", (t) => (pipeOf(t, "trips")?.splits.done ?? 0) >= 3,
         (t) => <>P2 scans trips, looks up both zones, and pre-aggregates. Each split it finishes leaves outputs, partial counts in shuffle partitions, on the worker that ran it. Keep clicking Wave until P2 has finished 3 splits: {pipeOf(t, "trips")?.splits.done ?? 0} so far.</>),
       see("Work in progress", "timeline", () => <>The trips splits are spread over the three workers.</>),
-      openTab("workers", "Workers", () => <>Each card shows what a worker holds in memory and its queued splits.</>),
+      openTab("workers", "Workers", () => <>Each card shows a worker's cores and the split running on each, its queued splits with what it prefetched for them, and what it holds in memory.</>),
       see("W1 and its node", "wcard-1", () => <>A worker runs on a node, a machine of the cluster: W1 is on node 1. A worker fails with its machine, so you stop a node, on the Nodes tab.</>),
       openTab("nodes", "Nodes", () => <>A card per node, with charts of what it did over time.</>),
       act("Stop node 1", "stop-1", "Press Stop on node 1.", (t) => gone(t).length > 0 || !!t.q?.events.some((e: Json) => e.kind === "worker_gone"),
-        () => <>Stop is a failure: node 1 is gone, and W1 with it, with everything it holds: its queued splits, its outputs and its hash tables. It is not replaced.</>),
+        () => <>Stop is a failure: node 1 is gone, and W1 with it, with everything it holds: its running and queued splits, the input it prefetched, its outputs and its hash tables. It is not replaced.</>),
       see("Node 1 is gone", "ncard-1", () => <>Node 1 is gone, with everything on it. Its charts keep the work it had done; it will do nothing more, while nodes 0 and 2 go on.</>),
       openTab("workers", "Workers"),
       see("W1 is gone", "wcard-1", () => <>The coordinator got a WorkerGone event for W1, the worker on node 1. W1 runs nothing more.</>),
@@ -236,7 +237,7 @@ const SCENARIOS: Scenario[] = [
     id: "optimizer",
     title: "What the optimizer saves you",
     summary: "Turn rules off one at a time on a five-table join: see the coordinator refuse a cross join, what each rule changes, and what it costs.",
-    dataset: "ssb", example: "ssb4.1", name: "SSB Q4.1", workers: 2,
+    dataset: "ssb", example: "ssb4.1", name: "SSB Q4.1", nodes: 2,
     steps: [
       see("Five tables", "query", () => <>SSB Q4.1 joins all five SSB tables. It's written the old way, with the join conditions in WHERE and the tables listed in FROM. The optimizer turns that into something that can run. Let's see how.</>),
       openOptions,
@@ -270,7 +271,7 @@ const SCENARIOS: Scenario[] = [
     id: "spark",
     title: "Spark-style: stages, shuffles and slots",
     summary: "The same queries on a Spark-style engine: stages cut at every shuffle, a broadcast threshold in bytes, tasks side by side in each executor's task slots, and FetchFailed when a node with shuffle files is gone.",
-    dataset: "sample", example: "s1", name: "Revenue per city", workers: 2, engine: "spark",
+    dataset: "sample", example: "s1", name: "Revenue per city", nodes: 2, engine: "spark",
     steps: [
       see("Another engine", "engine-label", () => <>This query adds up revenue per city over the users/orders sample. It runs on the <B>Spark-style engine</B>: the same optimized plan, planned and run the way Spark does it. The Engine choice is at the top of Options; the tutorial chose it for you, and its views use Spark's orange.</>),
       compile("Compile it", () => <>Compiling plans the Spark plan and cuts it into jobs and stages.</>),
@@ -319,7 +320,7 @@ const SCENARIOS: Scenario[] = [
     id: "skew",
     title: "Skew: one partition with most of the rows",
     summary: "A shuffle join on a skewed key, on both engines: one kostka worker, or one Spark task, does most of the work while the rest wait. Why more partitions don't help, and why broadcasting does.",
-    dataset: "taxi", example: "taxi9", name: "Tips above the average", workers: 4,
+    dataset: "taxi", example: "taxi9", name: "Tips above the average", nodes: 4,
     steps: [
       see("A skewed key", "query", () => <>This query joins every taxi trip with the average tip of its payment type. The key is <B>skewed</B>: 79% of the 100,000 trips are paid by card, 15% in cash, and the other three types share the rest. It runs on 4 workers.</>),
       openOptions,
@@ -334,7 +335,7 @@ const SCENARIOS: Scenario[] = [
       runToEnd(),
       see("One busy worker", "timeline", (t) => { const b = busiest(t); return <>Now W{b.node} was busy {ms(b.busy)}, and the others only {ms(b.others)} on average: they sat idle, waiting for it. The query took {ms(latest(t)?.elapsed_ms ?? 0)}, against {ms(t.memo.kostkaBroadcast ?? 0)} with broadcast.</>; }),
       openTab("state", "Query state", () => <>Why one worker?</>),
-      see("A hot partition", "state-buffers", () => <>Look at the probe side's shuffle buffer. A row goes to the partition its key hashes to, so every card trip goes to the same partition, and here cash hashes to that one too: it holds about 94% of the trips, and four of the 8 partitions hold none. kostka cuts the hot partition into several splits, but a partition has one <B>owner</B>: its hash table is built there, so all its splits run on that worker, one after another.</>),
+      see("A hot partition", "state-buffers", () => <>Look at the probe side's shuffle buffer. A row goes to the partition its key hashes to, so every card trip goes to the same partition, and here cash hashes to that one too: it holds about 94% of the trips, and four of the 8 partitions hold none. kostka cuts the hot partition into several splits, but a partition has one <B>owner</B>: its hash table is built there, so all its splits run on that worker, one after another on its node's one core.</>),
       see("More partitions?", "state-buffers", () => <>More shuffle partitions would not help: all card trips have the same key, so they always land in one partition, whatever the count. Hashing spreads keys, not the rows of one key. Broadcasting the small side avoids the shuffle, and so the skew.</>),
       act("Switch to Spark-style", "engine-spark", "Choose the Spark-style engine.", (t) => t.q?.options.engine === "spark",
         () => <>Now the same query on the Spark-style engine.</>),
@@ -431,7 +432,7 @@ function Picker() {
         <div class="tour-cards">
           {SCENARIOS.map((sc, i) => (
             <button class="tour-card" onClick={() => void start(sc)}>
-              <span class="faint">{i + 1} · {sc.dataset === "taxi" ? "NYC taxi" : sc.dataset === "sample" ? "Sample" : "SSB"} · {sc.workers} {sc.engine === "spark" ? "nodes, Spark-style" : "workers"} · {sc.steps.length} steps</span>
+              <span class="faint">{i + 1} · {sc.dataset === "taxi" ? "NYC taxi" : sc.dataset === "sample" ? "Sample" : "SSB"} · {sc.nodes} nodes{sc.engine === "spark" ? ", Spark-style" : ""} · {sc.steps.length} steps</span>
               <b>{sc.title}</b>
               <span class="note">{sc.summary}</span>
             </button>
