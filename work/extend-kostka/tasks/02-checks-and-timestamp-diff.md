@@ -1,6 +1,6 @@
 ---
 id: 02-checks-and-timestamp-diff
-status: todo
+status: in-progress
 depends_on: [01-extension-api]
 origin: planned
 ---
