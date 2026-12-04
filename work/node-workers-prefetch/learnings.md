@@ -54,9 +54,9 @@ Lessons from this project, for its later tasks and for fold-learnings at the end
 ### /tmp on the Pi is a small tmpfs shared with other sessions
 
 - **Kind:** gotcha
-- **Seen:** 2026-12-04 (03, 04)
-- **Evidence:** 03 round 1: /tmp (454 MB) filled up with other sessions' scratchpads and TLC probes failed. 04 round 1: headless Chromium's renderer crashed on the first Step of any query (on main's build too), because it put its shared memory in the full /tmp.
-- **Do:** put TLC probes and other large scratch output in the worktree's `.cache/` (git ignores it), with `-Djava.io.tmpdir` pointing there. Start headless Chromium with `TMPDIR=/dev/shm` and without `--disable-dev-shm-usage`; serve `docs/` with `python3 -m http.server` (less memory than `npm run dev`).
+- **Seen:** 2026-12-04 (03, 04, 08)
+- **Evidence:** 08 round 1: /tmp was 100% full, 240 MB of it earlier tasks' TLC state folders in the session scratchpad; the orchestrator deleted them. 03 round 1: /tmp (454 MB) filled up with other sessions' scratchpads and TLC probes failed. 04 round 1: headless Chromium's renderer crashed on the first Step of any query (on main's build too), because it put its shared memory in the full /tmp.
+- **Do:** put TLC probes and other large scratch output in the worktree's `.cache/` (git ignores it), with `-Djava.io.tmpdir` pointing there, and TLC's `-metadir` too; the orchestrator clears TLC state folders from the scratchpad after each task. Start headless Chromium with `TMPDIR=/dev/shm` and without `--disable-dev-shm-usage`; serve `docs/` with `python3 -m http.server` (less memory than `npm run dev`).
 
 ### A push during a GitHub outage may start no CI run
 
