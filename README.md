@@ -1243,9 +1243,11 @@ events are lost with it, and no other step sends a split again while its
 The mutation keeps those events in flight, as a real network may, and drops the
 coordinator's two checks (the worker is up, and the event is from the current
 attempt), since either one alone drops a late event. With only the first change,
-every safety property holds. `npm run tla -- --mutations` takes about 7 minutes on a
-Raspberry Pi 4 (most of it `OldAttempt`), and CI runs it in the `tla (--mutations)`
-job.
+every safety property holds. Its instance has `QueueDepth` 6, one per split the plan
+can have: the forgotten split and the result's splits count against one limit, and
+with less `QueuesBounded` breaks first. `npm run tla -- --mutations` takes about 11
+minutes on a Raspberry Pi 4 (5 of them `OldAttempt`), and CI runs it in the
+`tla (--mutations)` job.
 
 **The trace of a run** (`engines/kostka/trace.ts`). The model checks the design; a
 **trace** ties it to the code. `exportTrace(execution)` returns a run of kostka's
