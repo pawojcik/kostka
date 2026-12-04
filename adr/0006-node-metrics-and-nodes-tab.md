@@ -1,6 +1,6 @@
 # 0006: Every node records its metrics; the workbench shows them on a Nodes tab
 
-- **Status:** Accepted (2026-11-29)
+- **Status:** Accepted (2026-11-29); the charts superseded by 0011
 - **Project:** `work/nodes-as-machines/spec.md`
 - **Affects:** `src/cluster/metrics.ts`, `src/cluster/node.ts`, `src/cluster/loop.ts`,
   `src/cluster/account.ts`, `src/ui/app/nodes.tsx`, `src/ui/app/charts.ts`,

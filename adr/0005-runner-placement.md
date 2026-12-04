@@ -1,6 +1,6 @@
 # 0005: Each engine places its own runners on the nodes
 
-- **Status:** Accepted (2026-11-29)
+- **Status:** Accepted (2026-11-29); kostka's part superseded by 0009
 - **Project:** `work/nodes-as-machines/spec.md`
 - **Affects:** `src/engines/kostka/engine.ts`, `src/engines/kostka/sim.ts`,
   `src/engines/kostka/unit-context.ts`, `src/engines/spark/engine.ts`,

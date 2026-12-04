@@ -135,12 +135,15 @@ read the ones that concern it.
   (`node:sqlite`); a change to execution adds its configuration to
   `test/api/sql-vs-sqlite.test.ts` and a recovery test (stop a node at many steps,
   expect the same result). Compare times with the cost model (`cpu: "model"`).
-- A test must fail when what it checks breaks: remove the rule or the call it is for
-  and see it fail, use setups where two kinds of id differ (2 cores per node, so a
-  kostka split's thread differs from its worker; 2 executors per node for Spark), and
-  assert that a loop over cases reaches every case it is meant for. The same goes for
-  a model's property, its instances and a trace that must be rejected: break the rule
-  in a scratch copy and see the check fail for that reason, not another.
+- A test must fail when what it checks breaks: remove each rule or call a change adds
+  and see a test fail, on a case where the wrong behaviour can happen (a limit while
+  work is running, an order when things become ready at different times); use setups
+  where two kinds of id differ (2 cores per node, so a kostka split's thread differs
+  from its worker; 2 executors per node for Spark), and assert that a loop over cases
+  reaches every case it is meant for. Each new public function, method and state
+  field has a unit test of its branches, not only a run of the simulation. The same
+  goes for a model's property, its instances and a trace that must be rejected: break
+  the rule in a scratch copy and see the check fail for that reason, not another.
 - A change to the protocol (`engines/kostka/protocol.ts`, the coordinator or the
   workers) changes the model in `tla/` in the same change, and `npm run tla` passes.
 
@@ -150,3 +153,8 @@ The README, specs, tasks, ADRs, comments, the workbench's text and errors are re
 learning. Write plain, concrete English: short sentences, everyday words. Name things
 as the code does (pipeline, split, output, buffer, owner). Errors say what happened
 and what to do.
+
+Docs say what the code does now. When you change a rule, grep the whole repository
+(README, `tla/`, `tools/`, `src/`, comments, messages, tutorials) for the old idea in
+several wordings, not only its names, and fix every hit. A claim that holds only
+under a simplification of the simulation says so where it is made.

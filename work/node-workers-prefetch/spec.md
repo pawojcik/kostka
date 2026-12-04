@@ -1,6 +1,6 @@
 # One worker per node, a split per core, and prefetch of the next split
 
-- **Status:** In progress
+- **Status:** Done (2026-12-04)
 - **Affects:** `tla/`, `tools/tla.mjs`, `src/engines/kostka/coordinator/`,
   `src/engines/kostka/worker/`, `src/engines/kostka/sim.ts`,
   `src/engines/kostka/engine.ts`, `src/engines/kostka/trace.ts`, `src/cluster/`,

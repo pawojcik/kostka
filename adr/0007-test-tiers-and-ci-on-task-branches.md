@@ -1,6 +1,6 @@
 # 0007: Two test tiers, affected tests, and CI on task branches
 
-- **Status:** Accepted (2026-12-03)
+- **Status:** Accepted (2026-12-03); its local groups and CI jobs superseded by 0012
 - **Project:** `work/fast-local-tests/spec.md`
 - **Affects:** `package.json`, `tools/test.mjs`, `tools/affected-tests.ts`,
   `test/helpers/tier.ts`, `test/helpers/steps.ts`, `.github/workflows/deploy.yml`,
