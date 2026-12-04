@@ -6,7 +6,8 @@
 // is left for the split. On the simulated cluster: with memory too small for the
 // next split's input, its prefetch goes to the node's disk and the split reads it
 // from there; with the disk too small as well, the prefetch is dropped and the split
-// reads its input itself; the rows are the same.
+// reads its input itself; the rows are the same. The Workers state shows a queued
+// split's prefetch as reading while it ends later than the step, and as read after.
 import assert from "node:assert/strict";
 import { before, describe, test } from "node:test";
 import type { Database } from "../../../../src/api/database.ts";
@@ -178,5 +179,36 @@ describe("kostka's worker: prefetch on the simulated cluster, short of memory an
     // a step in the middle shows a queued split whose prefetch kept nothing
     const dropped = e.events.some((x) => (e.state(x.seq) as any).workers[0].queued.some((q: any) => q.splits.some((s: any) => s.prefetch && s.prefetch.dropped > 0 && s.prefetch.memory + s.prefetch.disk === 0)));
     assert.ok(dropped, "the Workers view shows a prefetch that kept nothing");
+  });
+});
+
+describe("kostka's worker: the Workers state shows a queued split's prefetch", () => {
+  // A prefetch is shown reading at a step while it ends later than the step. (A
+  // process step is left out: it is shown at its split's start, but its `ms` is the
+  // end.)
+  type Seen = { reading: boolean; end_ms: number; step_ms: number };
+  const seen = (e: SimExecution): Seen[] => e.events.filter((x) => x.kind !== "process").flatMap((x) =>
+    (e.state(x.seq) as any).workers.flatMap((w: any) => w.queued.flatMap((q: any) => q.splits.filter((s: any) => s.prefetch)
+      .map((s: any): Seen => ({ reading: s.prefetch.reading, end_ms: s.prefetch.end_ms, step_ms: x.ms })))));
+  const check = (xs: Seen[]) => {
+    for (const x of xs) assert.equal(x.reading, x.end_ms > x.step_ms, `a prefetch that ends at ${x.end_ms} ms, at a step at ${x.step_ms} ms`);
+  };
+
+  test("reading while its IO runs: small splits over cloud IO wait for it", async () => {
+    const e = kostka(db.compile("select sum(v), count(*) from f", { cluster: { nodes: 1, cpu: "model", io: "cloud" } }).start());
+    await e.run();
+    const xs = seen(e);
+    assert.ok(xs.some((x) => x.reading), "a queued split's prefetch is shown reading");
+    check(xs);
+  });
+
+  test("read once it ended: big splits with much CPU work give it time", async () => {
+    const big = await tables({ g: { columns: [["k", "int"], ["v", "int"]], rows: Array.from({ length: 12000 }, (_, i) => [i % 7, i]) } }, 4000);
+    const sums = Array.from({ length: 40 }, (_, i) => `sum(v * ${i + 1} + k)`).join(", ");
+    const e = kostka(big.compile(`select k, ${sums} from g group by k`, { cluster: { nodes: 1, cpu: "model", io: "fast" } }).start());
+    await e.run();
+    const xs = seen(e);
+    assert.ok(xs.some((x) => !x.reading), "a queued split's prefetch is shown read");
+    check(xs);
   });
 });

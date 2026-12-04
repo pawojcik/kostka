@@ -608,21 +608,21 @@ of P1 that W0 runs.
   node stops they are gone with it. A prefetch never fails the query.
 - **The worker's memory manager** (`worker/memory.ts`) decides what spills. The
   worker holds its pieces, the input it prefetched, and its state (hash tables,
-  groups, sort buffers) there, within its **memory share**: all of its node's
-  memory. It reserves what it holds on the node's memory and disk accounts, through
-  an interface it defines (`NodeAccount`). When something new doesn't fit,
-  prefetched blocks go to the node's disk first (or are dropped, if the disk has no
-  room for them: their split reads that input itself), then pieces spill, oldest
-  first; a piece that still doesn't fit goes straight to disk, dropping prefetched
-  blocks there if it must; state that cannot fit fails the split that holds it (only
-  that one: the others go on) with `OutOfMemoryError`, naming the share ("W0 (on
-  node 0) ran out of memory: a hash table needs 3.0 MB, but only 1.0 MB of its 4.0
-  MB are free … Give the workers more memory …"), and a piece that doesn't fit on
+  groups, sort buffers) there, within its **memory share**: all of its node's memory.
+  It reserves what it holds on the node's memory and disk accounts, through an
+  interface it defines (`NodeAccount`). When something new doesn't fit, prefetched
+  blocks go to the node's disk first (or are dropped, if the disk has no room for
+  them: their split reads that input itself), then pieces spill, oldest first; a
+  piece that still doesn't fit goes straight to disk, dropping prefetched blocks
+  there if that makes it fit; state that cannot fit fails the split that holds it
+  (only that one: the others go on) with `OutOfMemoryError`, naming the share ("W0
+  (on node 0) ran out of memory: a hash table needs 3.0 MB, but only 1.0 MB of its
+  4.0 MB are free … Give the workers more memory …"), and a piece that doesn't fit on
   the disk with the disk's `OutOfDiskError`. A prefetch goes into memory only if it
   fits without pushing anything out. The simulation runs a worker's splits one after
   another, even when their times overlap on two cores, so the state of two running
-  splits is never held at once: each may use the node's whole memory. The pieces
-  they wrote, and the prefetched blocks, stay held, and count against it.
+  splits is never held at once: each may use the node's whole memory. The pieces they
+  wrote, and the prefetched blocks, stay held, and count against it.
 
 Commands (coordinator → worker) and events (→ coordinator), `engines/kostka/protocol.ts`:
 

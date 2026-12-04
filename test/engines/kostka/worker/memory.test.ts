@@ -242,8 +242,11 @@ describe("kostka's worker memory manager: prefetched blocks", () => {
     assert.ok(old.dropped && !young.dropped, "only the oldest had to go");
     assert.equal(disk.used, 70);
     assert.deepEqual(s.written, [30]);
-    // a piece too big for the disk even with every prefetch dropped: OutOfDiskError
+    // a piece too big for the disk even with every prefetch dropped: OutOfDiskError,
+    // and the prefetch on disk is kept, since dropping it would not have helped
     assert.throws(() => m.hold(sink(), "big", "output", "P0 output B0", 200, block(200), ""), OutOfDiskError);
+    assert.ok(!young.dropped, "a prefetch is not dropped for a piece that can't fit anyway");
+    assert.equal(disk.used, 70);
   });
 
   test("a prefetched block cannot grow, and a key is held once", () => {

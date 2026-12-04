@@ -266,10 +266,12 @@ export class WorkerMemory {
   }
 
   /** Puts `h`'s block on the node's disk, and holds it there. A piece first drops
-   * prefetched blocks on the disk, oldest first, to make room there; if it still
-   * doesn't fit, it is the disk's OutOfDiskError. */
+   * prefetched blocks on the disk, oldest first, to make room there, but only if
+   * that makes it fit; if it can't fit, it is the disk's OutOfDiskError, and no
+   * prefetch was dropped for nothing. */
   private toDisk(sink: SpillSink, h: Holding, block: SpillableBlock): void {
-    if (!h.prefetched) {
+    const droppable = [...this.held.values()].reduce((a, x) => a + (x.onDisk && x.prefetched ? x.bytes : 0), 0);
+    if (!h.prefetched && h.bytes <= this.disk.free + droppable) {
       for (const x of [...this.held.values()]) {
         if (h.bytes <= this.disk.free) break;
         if (x.onDisk && x.prefetched) this.drop(x, x.prefetched);
