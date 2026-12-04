@@ -19,9 +19,11 @@
 // install leaves nothing registered.
 
 import { ExtensionError, KostkaError, internal } from "../core/errors.ts";
+// from index.ts, which registers the built-ins first: a scope must see them to refuse
+// their names, even before anything else has loaded them
 import {
   FUNCTION_CATEGORIES, TypeMismatch, lookupFunction, register, unregister, type BoundFunction, type Evaluator, type ScalarFunction,
-} from "../core/functions/registry.ts";
+} from "../core/functions/index.ts";
 import { COLUMN_TYPES, type DataType, type Value } from "../core/types.ts";
 import { createApi } from "./api.ts";
 import { loadModule, messageOf } from "./load.ts";

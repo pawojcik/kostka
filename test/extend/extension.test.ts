@@ -67,6 +67,10 @@ describe("an installed extension's function", () => {
         await assert.rejects(db.query("select twice(x) from t", { engine }), (e) => {
           assert.ok(e instanceof ExecutionError && !(e instanceof ExtensionError), `${engine}: ${String(e)}`);
           assert.match(e.message, /three is not allowed/);
+          // kostka throws the function's own error; the Spark-style driver wraps every
+          // task's error in its own message, as for a built-in function's error
+          if (engine === "kostka") assert.equal(e.message, "three is not allowed");
+          else assert.ok(e.cause instanceof ExecutionError && e.cause.message === "three is not allowed");
           return true;
         });
       }

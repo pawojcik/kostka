@@ -1621,8 +1621,10 @@ extension installed in a process is seen by every Database in it.
   install: `functions` (`register`, `overloads`, `strict`, `lookup`),
   `errors.ExecutionError`, `time` (`SECOND_US`, `MINUTE_US`, `HOUR_US`, `DAY_US`),
   and `docs`, the list of every member with its signature and doc. A test checks
-  that the members and the docs agree. The object is frozen all the way down, so an
-  extension can't change what another one sees.
+  that the members and the docs agree. The object is frozen all the way down, and
+  `lookup` gives a frozen copy of a function, so an extension can't change a
+  built-in or what another extension sees. (`errors.ExecutionError` is the
+  domain's own class, shared as it is.)
 - **The scope** (`ExtensionScope`, `extension.ts`) records what one install
   registered. Its `register` checks the function's fields (the code's types are
   gone once loaded), and refuses a name that exists, built in or from another
@@ -1646,8 +1648,8 @@ In the onion, `extend/` is an outer ring, not a domain of its own. The extension
 points belong to the modules they extend (`register` and `unregister` are the
 function registry's, in `core/functions/`): the API and the scope only gather them
 into one object and record what an install added, and the loader is
-infrastructure, which real IO could replace. The domain never imports `extend/`;
-it may import `core/` and `api/`, and only the UI and the tests import it
+infrastructure, which real IO could replace. `extend/` may import `core/` and
+`api/`. The domain never imports it: only the UI and the tests do
 (`test/architecture.test.ts` checks both). Nothing sandboxes an extension: it runs
 with the rights of the code that installed it, and one that reads the clock or
 `Math.random()` makes runs differ.

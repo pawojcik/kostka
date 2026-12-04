@@ -5,12 +5,14 @@
 // install, whose `register` goes through that install's scope (extension.ts), so it
 // can be removed again.
 //
-// The object is frozen, all the way down, so an extension can't change what another
-// one sees. `kostka.docs` lists every member with its signature and doc, for the
-// reference panel; a test checks that the members and the docs agree.
+// The object is frozen, all the way down, and `functions.lookup` gives a frozen copy
+// of a function, so an extension can't change a built-in or what another extension
+// sees. (`errors.ExecutionError` is the domain's own class, shared as it is.)
+// `kostka.docs` lists every member with its signature and doc, for the reference
+// panel; a test checks that the members and the docs agree.
 
 import { ExecutionError } from "../core/errors.ts";
-import { lookupFunction, overloads, strict, type ScalarFunction } from "../core/functions/registry.ts";
+import { lookupFunction, overloads, strict, type ScalarFunction } from "../core/functions/index.ts";
 import { DAY_US } from "../core/types.ts";
 import type { ExtensionScope } from "./extension.ts";
 
@@ -64,7 +66,7 @@ const DOCS: readonly ApiDoc[] = [
   {
     name: "functions.lookup",
     signature: "lookup(name: string): ScalarFunction | undefined",
-    doc: "The function registered under that name, built in or from an extension, or undefined.",
+    doc: "A frozen copy of the function registered under that name, built in or from an extension, or undefined.",
   },
   {
     name: "errors.ExecutionError",
@@ -84,7 +86,12 @@ export function createApi(scope: ExtensionScope): Kostka {
       register: (fn: ScalarFunction) => scope.register(fn),
       overloads,
       strict,
-      lookup: (name: string) => lookupFunction(name),
+      // a frozen copy: the registry's own object would let an extension change a
+      // built-in for every query, and uninstall would not undo it
+      lookup: (name: string) => {
+        const fn = lookupFunction(name);
+        return fn && Object.freeze({ ...fn });
+      },
     },
     errors: { ExecutionError },
     time: { SECOND_US, MINUTE_US: 60 * SECOND_US, HOUR_US: 3600 * SECOND_US, DAY_US },

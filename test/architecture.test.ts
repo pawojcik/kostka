@@ -1,12 +1,13 @@
 // The layers' boundaries (ADR 0001, criterion 4): no file under src/cluster,
-// src/execution, src/api, src/sql or src/storage imports from src/engines. The shared
-// layers know engines only through execution/engine.ts; a Database is given its
-// engines by whoever makes it (src/node.ts, the workbench's worker). Also: storage
+// src/execution, src/api, src/sql, src/storage or src/extend imports from src/engines.
+// The shared layers know engines only through execution/engine.ts; a Database is given
+// its engines by whoever makes it (src/node.ts, the workbench's worker). Also: storage
 // does not import sql (a layer below it), and kostka's domain does not import the
 // cluster (infrastructure): only its adapters, sim.ts and unit-context.ts, do. The
 // two engines never import each other, and the Spark-style engine's domain (physical/,
 // driver/, executor/) does not import the cluster either: only its sim.ts does (ADR
-// 0002, criterion 10).
+// 0002, criterion 10). Only the workbench (src/ui) imports src/extend, and extend/
+// does not import ui/ (extend-kostka, task 01).
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readdirSync, readFileSync } from "node:fs";

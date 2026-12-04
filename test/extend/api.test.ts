@@ -32,7 +32,12 @@ test("the members are the domain's hooks and units", () => {
   const kostka = createApi(new ExtensionScope("units", () => null));
   assert.equal(kostka.functions.overloads, overloads);
   assert.equal(kostka.functions.strict, strict);
-  assert.equal(kostka.functions.lookup("upper"), lookupFunction("upper"));
+  const copy = kostka.functions.lookup("upper");
+  const upper = lookupFunction("upper");
+  assert.ok(copy && upper);
+  assert.notEqual(copy, upper, "a copy, not the registry's object");
+  assert.deepEqual([copy.name, copy.resolve], [upper.name, upper.resolve]);
+  assert.equal(kostka.functions.lookup("no_such_function"), undefined);
   assert.equal(kostka.errors.ExecutionError, ExecutionError);
   assert.deepEqual(kostka.time, { SECOND_US: 1e6, MINUTE_US: 6e7, HOUR_US: 3.6e9, DAY_US });
 });
@@ -40,10 +45,11 @@ test("the members are the domain's hooks and units", () => {
 test("the object is frozen: assigning to a member throws (a module is strict mode)", () => {
   const kostka = createApi(new ExtensionScope("frozen", () => null));
   const doc = kostka.docs[0];
-  assert.ok(doc);
+  const upper = kostka.functions.lookup("upper");
+  assert.ok(doc && upper);
   const writes: [object, string][] = [
     [kostka, "functions"], [kostka, "docs"], [kostka, "added"], [kostka.functions, "register"], [kostka.errors, "ExecutionError"],
-    [kostka.time, "DAY_US"], [doc, "doc"],
+    [kostka.time, "DAY_US"], [doc, "doc"], [upper, "resolve"],
   ];
   for (const [o, key] of writes) {
     // the cast is the point: an extension's code, its types stripped, can try this
@@ -54,6 +60,7 @@ test("the object is frozen: assigning to a member throws (a module is strict mod
   }
   assert.ok(Object.isFrozen(kostka.docs), "nor the list of docs changed");
   assert.equal(kostka.time.DAY_US, DAY_US);
+  assert.equal(lookupFunction("upper")?.resolve, upper.resolve, "the built-in is untouched");
 });
 
 test("register goes into the install's scope", () => {
@@ -61,6 +68,8 @@ test("register goes into the install's scope", () => {
   const kostka = createApi(scope);
   kostka.functions.register({ name: "api_one", category: "math", doc: "one", resolve: overloads([{ args: [], returns: "int", impl: () => 1 }]) });
   assert.deepEqual(scope.functions, ["api_one"]);
+  // this file loads no Database: extend/ registers the built-ins itself, so it sees them
+  assert.throws(() => kostka.functions.register({ name: "upper", category: "string", doc: "", resolve: overloads([]) }), /^ExtensionError: upper is already a function/);
   scope.close();
   assert.equal(lookupFunction("api_one"), undefined);
 });
