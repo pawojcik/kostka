@@ -120,3 +120,17 @@ Lessons from this project, for its later tasks and for fold-learnings at the end
 - **Seen:** 2026-12-04 (06)
 - **Evidence:** 06 round 1: the prefetch thread made tests that count a node's threads or look for split units fail; they had to filter out the prefetch units.
 - **Do:** when a change adds a kind of thread or unit to a node, grep the tests for code that counts threads or picks units by position, and make them select by kind.
+
+### A trace of the real code finds ordering bugs the unit tests miss
+
+- **Kind:** gotcha
+- **Seen:** 2026-12-04 (05, 07)
+- **Evidence:** 05 round 1: traces showed a worker started tied splits out of arrival order. 07 round 1: traces showed `splitDone` refilled a worker with a split never sent before it skipped the splits a Limit no longer needed.
+- **Do:** after a change to the coordinator or the workers, run `npm run tla -- --traces` (or let CI), and when a trace is rejected, look for an order of two actions in one step in the code before suspecting the model.
+
+### A new public method or state field is tested only through the simulation
+
+- **Kind:** review
+- **Seen:** 2026-12-04 (06, 07)
+- **Evidence:** 06 round 1: the Workers state's `reading` flag had no test. 07 round 1: `WorkerNode.copiesOf` had no unit test of its branches.
+- **Do:** list each public function, method and state field the diff adds, and name the unit test of each branch (now in `implement-task`'s self-review).

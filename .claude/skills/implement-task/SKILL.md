@@ -176,7 +176,9 @@ run TLC and the tests at once.
     and see a test fail on a case where the wrong behaviour can happen (a limit
     while work is running, an order when things arrive at different times).
   - **Every new behaviour is tested,** failures and limits included, not only the
-    happy path.
+    happy path. List each public function, method and state field your diff adds,
+    and name the unit test of each of its branches; a test only through the
+    simulation is not enough.
   - **The principles hold** (`AGENTS.md`): no workaround, no `any`/`as`/`!` without a
     reason in a comment, assertions on both sides of a boundary, bounded loops and
     queues, every file's header comment true, comments that say why.

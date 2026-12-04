@@ -10,6 +10,7 @@
 | 11-prose-line-width-check | adhoc | approved | 1 | 113k | 67k | 12 | 3 | ~2 | 14 | |
 | 05-queue-limit-per-worker | planned | approved | 2 | 261k | 162k | 37 | 6 | ~178 (about 170 paused at the usage limit) | 221 | test (a limit not tested while work runs; an order not tested with different ready times) |
 | 06-prefetch | planned | approved | 1 + fixes | 174k | 133k | 50 | 3 | ~1 | 54 | test (a state flag of the view with no test) |
+| 07-trace-validation-cores | planned | approved | 2 | 360k | 170k | ~45 | 6 | ~170 (paused at the usage limit) | 221 | test (a new public method with no unit test) |
 
 - **Project:** started 2026-12-03 22:53.
 - **Where the time went:**
@@ -21,3 +22,4 @@
   - 11: 14 min wall, approved in one round. From now on `npm run lint:prose` catches overlong changed prose before the push and on CI (`work/` and `LEARNINGS.md` are skipped).
   - 05: 221 min wall, about 170 of them paused at the usage limit; 37 min implementing, 6 reviewing. One extra round: two new rules had no test that fails when they break (the second task with this finding), so `implement-task`'s self-review now asks to break every rule the diff adds.
   - 06: 54 min wall, 39 min implementing (golden fixture recorded again, tests that count threads fixed); approved with fixes, fixed in 11 min with no re-review.
+  - 07: 221 min wall, about 170 paused at the usage limit. The traces found a real bug (a Limit's skip came after the refill), fixed. One extra round for a public method tested only through the simulation (the second task with that kind), so `implement-task`'s self-review now asks for a unit test per new public function, method and state field.
