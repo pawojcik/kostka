@@ -4,8 +4,9 @@
 // the splits made; a split's worker, not its thread), on the runtime filter query
 // (fewer file tokens than files, the skipped files named), and that the trace is
 // plain data; what a stop finds prefetched, on trace validation's join on 2 cores
-// (a split that finishes with a copy, one that fails for a piece not prefetched),
-// and how copiesAt counts an output's copies.
+// (a split that finishes with a copy, one that fails for a piece not prefetched;
+// the local test tier stops only at the two steps that find them), and how copiesAt
+// counts an output's copies.
 import assert from "node:assert/strict";
 import { before, describe, test } from "node:test";
 import type { Database } from "../../../src/api/database.ts";
@@ -19,6 +20,8 @@ import { copiesAt, exportTrace, fileToken, traceMessage, type Trace, type TraceM
 import type { Prefetched } from "../../../src/engines/kostka/worker/worker.ts";
 import { TRACE_QUERIES } from "../../../tools/tla-traces.ts";
 import { tables } from "../../helpers/db.ts";
+import { stepsToDone } from "../../helpers/steps.ts";
+import { pick } from "../../helpers/tier.ts";
 
 let db: Database;
 before(async () => {
@@ -223,9 +226,14 @@ describe("exportTrace: what a stop finds prefetched", () => {
 
   test("among the traces: a split that finishes with a piece prefetched before its node stopped, and one that fails with a piece lost before it was prefetched", async () => {
     let finished: string | null = null, failed: string | null = null;
-    for (let at = 0; !(finished && failed); at += 3) {
+    // every third step before the run is done, until both are found; the local tier
+    // tries only the two that find them (after 36 and 45 steps)
+    const steps = await stepsToDone(db.compile(q.sql, q.options).start());
+    const ats = pick(Array.from({ length: Math.ceil(steps / 3) }, (_, i) => i * 3), [12, 15]);
+    for (const at of ats) {
+      if (finished && failed) break;
       const run = await stopped(at);
-      if (!run) break;
+      assert.ok(run, `running after ${at} steps`);
       const { e, trace } = run;
       const stop = e.stops[0]!;
       const rec = trace.records[stop.before]!;

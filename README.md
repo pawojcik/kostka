@@ -25,8 +25,8 @@ const r = await db.query("select a + b as c from foo where a > 10");
 TypeScript run directly by Node (type stripping, Node 24 or later). Dependencies:
 `hyparquet` / `hyparquet-writer` (Parquet), `@sqlite.org/sqlite-wasm` (the catalog in
 the browser; Node uses the built-in `node:sqlite`), Preact, CodeMirror 6 and uPlot
-(the workbench). `npm test` runs the local tier of the tests (about 43 s on a
-Raspberry Pi), `npm run test:changed` only the test files a change reaches,
+(the workbench). `npm test` runs the local tier of the tests (about 49 to 54 s on
+a Raspberry Pi), `npm run test:changed` only the test files a change reaches,
 `npm run test:full` every test (see [Tests](#tests-test)), `npm run typecheck` the
 type checker, `npm run lint:prose` the width of the changed lines of prose,
 `npm run build` builds the workbench into `docs/`. On every push to `main`, GitHub
@@ -1720,9 +1720,9 @@ and copies `sqlite3.wasm`, the stylesheet and `index.html`.
 - **The full tier** (`npm run test:full`, and CI on every push): every case of every
   test, each file in its own process. It takes about 30 s on CI, and about 6 minutes on
   a small machine (a Raspberry Pi with 4 cores and 1 GB of memory).
-- **The local tier** (`npm test`): every test file, but the large matrices of cases run
-  a small, fixed part of their cases. It takes about 43 s on that small machine, under
-  its limit of a minute. Run it while you work; CI runs the full tier.
+- **The local tier** (`npm test`): every test file, but the large matrices of cases
+  run a small, fixed part of their cases. It takes about 49 to 54 s on that small
+  machine, under its limit of a minute. Run it while you work; CI runs the full tier.
 
 What runs where: on the Pi, while you work, the local tiers (`npm run test:changed`,
 `npm test`, and `npm run tla` when the model changes); on CI, on every push, the type
@@ -1746,7 +1746,9 @@ What the local tier cuts:
   with 1 and 2 cores.
 - Recovery: a worker or a node is stopped at one step of each query, not at every
   third (or fourth) step; the Spark-style recovery runs revenue per city only. Every
-  node's metrics: the sort that spills only, and one stop per engine.
+  node's metrics: the sort that spills only, and one stop per engine. What a stop
+  finds prefetched (the kostka trace): the two stops that find what it looks for, not
+  every third step until both are found.
 - The Spark-style planner: no SSB Q4.1 at scale 0.1 (generating it takes about a
   minute there), and the stages of SSB Q2.1 only, not of TPC-DS q65.
 - These files run only in the full tier, each saying why in its first comment: their
@@ -1755,17 +1757,17 @@ What the local tier cuts:
   `test/loaders/ssb.test.ts` (about 13 s) and `test/loaders/taxi.test.ts` (about 15 s).
 
 Starting a Node process for each test file costs about a second of CPU, so
-`tools/test.ts` runs the local tier as 2 groups of files side by side, each group in one
-process (`node --test --test-isolation=none <files>`), and keeps Node's compile cache in
-`.cache/node`. Test files in a group share a process, so a test keeps its state in its
-own objects, not in globals. Memory sets the number of groups: a group's process grows
-to 150-210 MB, and the Pi has 906 MB, so 4 groups swap (55-87 s) where 2 take about
-43 s. The run ends with its slowest group, so the groups are balanced by time:
-`SLOW_FILES` in `tools/test.ts` lists the test files that take far longer than the
-rest, with their seconds as measured on the Pi, and the files are handed out slowest
-first, each to the group with the fewest seconds so far. Each group's line in the
-output gives the seconds it was counted as; when the groups' times drift apart, measure
-the slow files again.
+`tools/test.ts` runs the local tier as 2 groups of files side by side, each group in
+one process (`node --test --test-isolation=none <files>`), and keeps Node's compile
+cache in `.cache/node`. Test files in a group share a process, so a test keeps its
+state in its own objects, not in globals. Memory sets the number of groups: a group's
+process grows to 150-210 MB, and the Pi has 906 MB, so 4 groups swap (55-87 s, with
+fewer tests) where 2 do not. The run ends with its slowest group, so the groups are
+balanced by time: `SLOW_FILES` in `tools/test.ts` lists the test files that take far
+longer than the rest, with their seconds as measured on the Pi, and the files are
+handed out slowest first, each to the group with the fewest seconds so far. Each
+group's line in the output gives the seconds it was counted as; when the groups'
+times drift apart, measure the slow files again.
 
 **Only the affected tests** (`npm run test:changed`, or `npm run test:changed -- main`
 to compare with a commit other than `HEAD`): `tools/affected-tests.ts` takes the files
