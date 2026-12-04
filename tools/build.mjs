@@ -1,11 +1,14 @@
 // Builds the workbench into docs/ (served by GitHub Pages): the page's bundle
 // (app.js), the engine's worker (worker.js), sqlite-wasm's binary, the stylesheet
-// (uPlot's, then the workbench's) and index.html. `--watch` rebuilds on every
-// change; `--serve` also serves docs/ on http://127.0.0.1:8765 (the workbench needs
-// http: workers and OPFS don't run on file://).
+// (uPlot's, then the workbench's), index.html, and each tutorial's starter code and
+// reference solutions (src/extend/tutorials/<id>/starter.ts and solution*.ts: source
+// text that no bundle imports) as docs/tutorials/<id>/<file>, for the page to fetch.
+// `--watch` rebuilds on every change; `--serve` also serves docs/ on
+// http://127.0.0.1:8765 (the workbench needs http: workers and OPFS don't run on
+// file://).
 
 import * as esbuild from "esbuild";
-import { copyFile, readFile, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
@@ -32,8 +35,23 @@ const common = {
   define: { __BUILD__: JSON.stringify(Date.now().toString(36)) },
 };
 
+/** A tutorial's file that is source text for the loader, not a module of the build. */
+const TUTORIAL_TEXT = /^(starter|solution(-\d+)?)\.ts$/;
+
+async function tutorials() {
+  const from = join(root, "src/extend/tutorials");
+  for (const dir of await readdir(from, { withFileTypes: true })) {
+    if (!dir.isDirectory()) continue;
+    await mkdir(join(out, "tutorials", dir.name), { recursive: true });
+    for (const name of (await readdir(join(from, dir.name))).filter((n) => TUTORIAL_TEXT.test(n))) {
+      await copyFile(join(from, dir.name, name), join(out, "tutorials", dir.name, name));
+    }
+  }
+}
+
 async function statics() {
   await copyFile(join(root, "node_modules/@sqlite.org/sqlite-wasm/dist/sqlite3.wasm"), join(out, "sqlite3.wasm"));
+  await tutorials();
   // uPlot's stylesheet (the Nodes tab's charts) first, so the workbench's rules win
   const uplot = await readFile(join(root, "node_modules/uplot/dist/uPlot.min.css"), "utf8");
   const css = `${uplot}\n${await readFile(join(root, "src/ui/style.css"), "utf8")}`;

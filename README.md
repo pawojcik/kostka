@@ -89,7 +89,8 @@ src/
                 NYC taxi, SSB and TPC-DS data and queries
   node.ts       openDatabase on Node, with every engine
   extend/       extensions: the extension API (the `kostka` object), the scope of
-                an install, and the loader (TypeScript source to a module)
+                an install, the loader (TypeScript source to a module), the
+                tutorials (tutorials/) and their checks
   ui/           the workbench: Session (in a Web Worker), RPC, the SQL editor, the
                 Preact app (app/; each engine's own views in app/engines/)
 test/           mirrors src/; results are checked against SQLite (node:sqlite)
@@ -1653,6 +1654,63 @@ infrastructure, which real IO could replace. `extend/` may import `core/` and
 (`test/architecture.test.ts` checks both). Nothing sandboxes an extension: it runs
 with the rights of the code that installed it, and one that reads the clock or
 `Math.random()` makes runs differ.
+
+### Tutorials and checks
+
+A **tutorial** walks a reader through writing an extension, step by step. It is
+data in the repository: a folder under `extend/tutorials/` (listed in
+`tutorials/index.ts`) with
+
+- `tutorial.ts`: the `Tutorial` (`extend/tutorial.ts`): its steps, each with a
+  title, instructions, the API members it uses, its checks, and the file of its
+  reference solution; and the tables the checks query;
+- `starter.ts`: the code the reader starts from;
+- `solution-1.ts`, `solution-2.ts`, …, `solution.ts`: the reference solution as it
+  is after each step (`solution.ts` after the last one). A later step may change
+  code an earlier one wrote, so each step has a file of its own;
+- `checks.ts`: the checks, and the tables' rows.
+
+The starter and the solutions are source text for the loader, not modules any
+bundle imports. The tests read them from disk, and `npm run build` copies them to
+`docs/tutorials/<id>/` for the workbench to fetch. They are type checked like the
+rest: `tsconfig.json` maps `"kostka"` (the `import type { Kostka }` the reader
+writes) to `extend/api.ts`, and leaves out `starter.ts`, which is unfinished on
+purpose.
+
+The reader's code is one file that carries over from step to step. A step may add
+starter code of its own, such as a stub of the function the step is about:
+`addStepStarter` puts it in place of the marker line `// @step <n>`, or at the end
+when the reader deleted the marker, and never over the reader's code.
+
+A **check** (`checks.ts`) has a name, which says what it shows, and a
+`run(ctx)` that throws a `CheckFailure` when the code is wrong. Its `CheckContext`
+has a fresh Database with the tutorial's tables and the code installed, `query(sql,
+engine?)`, and a reference SQLite with the same tables, for the expected answer
+of a query (timestamps are microseconds there, in integer columns, so `/` rounds
+toward zero as kostka's does). A failure says what was run, what was expected and
+what came back; `expectRows` shows at most 10 of the rows that differ, and every
+message is cut at 2 KB.
+
+`runChecks(tutorial, step, source, env)` loads the tables, installs the source,
+runs the checks of the step and of every step before it, in order, and uninstalls
+the source at the end, whatever happened. A check that throws anything fails with
+that error's message (and the line of the reader's code, for an
+`ExtensionError`), and the next one still runs; a failed install fails every
+check with the install's error. The caller gives the Database and the SQLite
+(`env`): the tests give `openNodeSqlite()`, the workbench's check worker
+sqlite-wasm, so `extend/` imports neither.
+
+The tutorial **"Add a function: `timestamp_diff`"** (`tutorials/timestamp-diff/`)
+has the reader write `timestamp_diff(unit string, start timestamp, end timestamp)
+→ int`: the whole units from start to end, rounded toward zero. Step 1 has the
+fixed units (microsecond to week), compared with SQLite. Step 2 has the calendar
+units (month, quarter, year), compared with a table of expected values: a month is
+complete only once end reaches start's day of the month and time of day, so
+2024-01-31 to 2024-02-29 is 0 months. Step 3 has nulls, dates (a date counts from
+its midnight), the unit's case, an unknown unit (an `ExecutionError` listing the
+units) and a query over a table of trips, on both engines. Its tests check that
+each step's checks fail on the step's starter code and pass on its solution, and
+that each check fails on a copy of the solution broken the way the check is about.
 
 ## Workbench (`ui/`, built into `docs/`)
 

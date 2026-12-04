@@ -14,7 +14,9 @@
     "verbatimModuleSyntax": true,
     "allowImportingTsExtensions": true,
     "noEmit": true,
-    "skipLibCheck": true
+    "skipLibCheck": true,
+    "paths": { "kostka": ["./src/extend/api.ts"] }
   },
-  "include": ["src", "test", "tools", "tla"]
+  "include": ["src", "test", "tools", "tla"],
+  "exclude": ["src/extend/tutorials/*/starter.ts"]
 }
