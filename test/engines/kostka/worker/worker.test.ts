@@ -1,7 +1,7 @@
 // kostka's worker (engines/kostka/worker/worker.ts) on the simulated cluster: one
 // worker per node, whose memory share is the node's whole memory, and, on a node of
 // 2 cores, a split whose state doesn't fit fails alone: it fails on its own state,
-// leaves nothing behind, and what the other splits of the worker wrote stays.
+// holds no state after, and what the other splits of the worker wrote stays.
 import assert from "node:assert/strict";
 import { before, describe, test } from "node:test";
 import { OutOfMemoryError } from "../../../../src/core/errors.ts";
@@ -48,7 +48,7 @@ describe("kostka's worker: one per node", () => {
     // the splits that ran on the worker before, on both cores, finished
     const done = e.units.filter((u) => u.report);
     assert.ok(done.length > 0 && new Set(done.map((u) => u.thread)).size === 2, "splits finished on both cores");
-    // the failed splits left nothing behind: what is held is what the finished splits
+    // no state is left of the failed splits: what is held is what the finished splits
     // wrote, and the hash tables they cached
     const st = e.workers[0]!.memory.state();
     const held = [...st.memory.items, ...st.disk.items];

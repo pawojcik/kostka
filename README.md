@@ -1760,7 +1760,8 @@ shared kernels have their own (`test/core/kernels.test.ts`).
 kostka's steps and rows are checked against a fixture
 (`test/fixtures/golden-kostka.json`), on 1 and 2 cores, recorded before the engine
 seam and again when nodes got threads and separate resources, which changed the
-times. A toy engine registered only in the tests runs through the Database and the
+times; the runs on 2 cores have their own entries, recorded when a worker began to
+run a split per core. A toy engine registered only in the tests runs through the Database and the
 Session, the cluster's parts have unit tests with no engine, and a test checks that
 the shared layers import no engine.
 Also: functions and casts (including int overflow), the parser and analyzer (errors

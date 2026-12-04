@@ -5,8 +5,10 @@
 // by threads, and again when a transfer between two nodes began to book both ends:
 // the simulated times changed then, by design (and with them the order of some
 // steps and of an unsorted result's rows), and the step counts did not. With 2 cores
-// per node they are the same too: a worker runs on one thread, which never waits for
-// a core. The local test tier runs every query on 4 nodes with 1 core.
+// per node a worker runs 2 splits at once, so those runs have their own entries
+// ("<key> · 2 cores"), recorded when the worker began to run a split per core: their
+// times differ from 1 core's, and so do some steps' order and one query's step count.
+// The local test tier runs every query on 4 nodes with 1 core.
 import { before, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -29,7 +31,9 @@ describe("kostka's steps and rows, against the fixture", () => {
       const o = { ...c.config, cluster: { ...c.config.cluster, cores, cpu: "model" as const } };
       const e = db.compile(c.sql, o).start();
       const rows = await e.run();
-      assert.deepEqual(goldenOf(e.events, rows), fixture[c.key]);
+      const want = fixture[cores === 1 ? c.key : `${c.key} · ${cores} cores`];
+      assert.ok(want, `the fixture has ${c.key} on ${cores} cores`);
+      assert.deepEqual(goldenOf(e.events, rows), want);
     });
   }
 });
