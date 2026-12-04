@@ -10,10 +10,10 @@
 // - `coverageProblems` says what the runs fail to show: a run with a stopped node for
 //   each query that has stops, and a split that ran again (attempt 2).
 // - `modelSteps` maps a trace's records to the model's steps. A split a worker ran is a
-//   Start, then a Finish (a "run" step); a node stopped is a StopNode; a coordinator decision is a Receive of the event
-//   it handled, then a Dispatch (or Move) per split its AddSplits sent; a pipeline made
-//   ready is a Ready with the splits made; a pipeline or the query done is a check of
-//   the model's state. The last step of a record also checks the partition owners.
+//   Start, then a Finish (a "run" step); a node stopped is a StopNode; a coordinator
+//   decision is a Receive of the event it handled, then a Dispatch (or Move) per split
+//   its AddSplits sent; a pipeline made ready is a Ready with the splits made; a
+//   pipeline or the query done is a check of the model's state. The last step of a record also checks the partition owners.
 //   Splits are numbered from 1 in the model (a TLA+ sequence), so split s of the code
 //   is s + 1 there; a file's token is its pipeline and path.
 // - `traceModule` writes the plan as the model's constants and the traces' steps as a

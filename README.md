@@ -1132,9 +1132,10 @@ The full tier, each checking every property, `Terminates` too:
   join's probe side, a build scan of 1 file shuffled into the build side, and the
   join as the result pipeline. 2 workers, 1 stop.
 
-On CI they took 3 min 30 s (`MCShuffleJoinCores`, 196,665 states), 47 s
-(`MCTwoStops`, 182,858) and 4 min 6 s (`MCJoinLimit`, 121,637), well within the
-budget below.
+On CI, over two runs, they took 2 to 3.5 minutes (`MCShuffleJoinCores`, 196,665
+states), about 1 minute (`MCTwoStops`, 182,858) and 4 to 5.5 minutes
+(`MCJoinLimit`, 121,637), well within the budget below. Runners differ in speed, so
+expect times in these ranges, not one number.
 
 **Running it.** `npm run tla` checks every configuration of the local tier, then the
 traces (below); `npm run tla -- --full` checks those of both tiers, then the traces;
@@ -1218,6 +1219,7 @@ the property it names, and no other; it names each one that does not. They are:
 | `ReleaseEarly` | a buffer is released while a reader still needs it | `ReleasedNotNeeded` |
 | `NoRecover` | `Recover` is skipped when a worker is gone | `Terminates` |
 | `QueueTooDeep` | a worker gets `QueueDepth + 1` splits, of all pipelines together | `QueuesBounded` |
+| `QueuePerPipeline` | a worker's splits are counted per pipeline, as the code does today (on `MCShuffleJoin`, whose two scans run at once) | `QueuesBounded` |
 | `StartTooMany` | a worker of 2 cores starts a third split while two run | `CoresBounded` |
 | `OwnersStay` | a gone worker's partitions never move | `OneOwner` |
 | `DoneTooSoon` | a pipeline is done while a split of it is still queued | `ExactlyOnce` |
@@ -1249,9 +1251,9 @@ coordinator's two checks (the worker is up, and the event is from the current
 attempt), since either one alone drops a late event. With only the first change,
 every safety property holds. Its instance has `QueueDepth` 6, one per split the plan
 can have: the forgotten split and the result's splits count against one limit, and
-with less `QueuesBounded` breaks first. `npm run tla -- --mutations` takes about 11
-minutes on a Raspberry Pi 4 (5 of them `OldAttempt`), and CI runs it in the
-`tla (--mutations)` job.
+with less `QueuesBounded` breaks first. `npm run tla -- --mutations` takes 10 to 12
+minutes on a Raspberry Pi 4 (about half of it `OldAttempt`), and under a minute on
+CI, in the `tla (--mutations)` job.
 
 **The trace of a run** (`engines/kostka/trace.ts`). The model checks the design; a
 **trace** ties it to the code. `exportTrace(execution)` returns a run of kostka's
@@ -1282,11 +1284,11 @@ with a stopped node, and some split ran again), and fails if they do not.
 Each record of a run's trace becomes one or more steps of the model: a split a
 worker ran is a `Start` and a `Finish`, a node stopped is a `StopNode`, a pipeline
 made ready is a `Ready` with the splits the code made (numbered from 1: split `s` of
-the code is `s + 1` in the model), and any other decision of the coordinator is a `Receive` of the
-event it handled, then a `Dispatch` (or a `Move`) per split its `AddSplits` sent. A
-pipeline done and the query done are checks of the model's state. Each step is the
-model's own action, with the record's choices put in, followed by a check that it did
-what the code did: the split is queued on that worker with that attempt, the pieces
+the code is `s + 1` in the model), and any other decision of the coordinator is a
+`Receive` of the event it handled, then a `Dispatch` (or a `Move`) per split its
+`AddSplits` sent. A pipeline done and the query done are checks of the model's
+state. Each step is the model's own action, with the record's choices put in,
+followed by a check that it did what the code did: the split is queued on that worker with that attempt, the pieces
 it reads are where the code said, the worker sent a `SplitDone` (or a `SplitFailed`
 for a lost piece), the events a stopped node lost are the ones the code lost, and
 after the record's last step the partition owners are the code's. The runner writes

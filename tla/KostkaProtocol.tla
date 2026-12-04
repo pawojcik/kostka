@@ -631,10 +631,11 @@ StopNode(n) ==
     /\ stops' = stops + 1
     /\ workerUp' = [workerUp EXCEPT ![n] = FALSE]
     /\ \E got \in SUBSET Prefetchable(n) :
-         queue' = [v \in Workers |->
-                     IF v = n THEN <<>>
-                     ELSE [j \in DOMAIN queue[v] |->
-                             [queue[v][j] EXCEPT !.fetched = @ \cup {t[3] : t \in {u \in got : u[1] = v /\ u[2] = j}}]]]
+         LET copies(v, j) == {t[3] : t \in {u \in got : u[1] = v /\ u[2] = j}}
+         IN queue' = [v \in Workers |->
+                        IF v = n THEN <<>>
+                        ELSE [j \in DOMAIN queue[v] |->
+                                [queue[v][j] EXCEPT !.fetched = @ \cup copies(v, j)]]]
     /\ store' = [store EXCEPT ![n] = {}]
     /\ cache' = [cache EXCEPT ![n] = {}]
     /\ inbox' = {e \in inbox : e.worker # n} \cup {WorkerGone(n)}

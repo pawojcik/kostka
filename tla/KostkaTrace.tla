@@ -193,7 +193,8 @@ Why ==
                queued |-> Cardinality(QueuedOn(st.worker))]
          [] st.kind \in {"start", "run"} ->
               [queue |-> [j \in DOMAIN queue[st.worker] |->
-                            <<queue[st.worker][j].split, queue[st.worker][j].attempt, queue[st.worker][j].running>>],
+                            LET e == queue[st.worker][j]
+                            IN <<e.split, e.attempt, e.running>>],
                down |-> {w \in Workers : ~workerUp[w]},
                tables |-> cache[st.worker]]
          [] st.kind = "receive" ->
