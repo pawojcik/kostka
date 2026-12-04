@@ -84,6 +84,18 @@ describe("modelSteps", () => {
     assert.ok(runs.some((s) => s.kind === "run" && s.worker === 2), "worker 2 ran a split");
   });
 
+  test("the SplitDone after which a Limit's gather holds enough is a Receive marked enough, then the check; every other Receive is not marked", async () => {
+    const limit = TRACE_QUERIES.find((q) => q.name === "limit_cores")!;
+    const { trace: t } = await run(limit, null);
+    const all = modelSteps(t);
+    const marked = all.filter((s) => s.kind === "receive" && s.enough);
+    assert.equal(marked.length, 1);
+    const at = marked[0]!;
+    assert.ok(at.kind === "receive" && at.type === "SplitDone" && t.records[at.rec]!.kind === "enough");
+    assert.ok(all.some((s) => s.rec === at.rec && s.kind === "check" && s.what === "enough"), "the record checks that the splits never sent are skipped");
+    assert.ok(steps.every((s) => s.kind !== "receive" || !s.enough), "the shuffle join has no Limit");
+  });
+
   test("on nodes with 2 cores, a worker runs 2 splits at once in the model, and never more", async () => {
     const cores = TRACE_QUERIES.find((q) => q.name === "shuffle_join_cores")!;
     const { trace: t } = await run(cores, null);
@@ -290,8 +302,8 @@ describe("parseVerdicts, parseWhy and describeStep", () => {
 
   test("names each kind of step with the model's action and the code's numbers", () => {
     assert.equal(describeStep({ kind: "dispatch", rec: 1, split: 4, worker: 2, attempt: 2, refs: [], whole: [] }), "Dispatch or Move: split 4 (the code's 3), attempt 2, to W2");
-    assert.equal(describeStep({ kind: "receive", rec: 1, type: "WorkerGone", worker: 1, split: 0, attempt: 0 }), "Receive: WorkerGone of W1");
-    assert.equal(describeStep({ kind: "receive", rec: 1, type: "SplitDone", worker: 1, split: 2, attempt: 1 }), "Receive: SplitDone of split 2 (the code's 1), attempt 1, from W1");
+    assert.equal(describeStep({ kind: "receive", rec: 1, type: "WorkerGone", worker: 1, split: 0, attempt: 0, enough: false }), "Receive: WorkerGone of W1");
+    assert.equal(describeStep({ kind: "receive", rec: 1, type: "SplitDone", worker: 1, split: 2, attempt: 1, enough: false }), "Receive: SplitDone of split 2 (the code's 1), attempt 1, from W1");
     assert.equal(describeStep({ kind: "stop", rec: 1, node: 1, lost: [], copies: [] }), "StopNode(1)");
     assert.equal(describeStep({ kind: "check", rec: 1, what: "done", pipeline: -1, released: [], releasedTo: [] }), "a check that the query is done");
     assert.equal(describeStep({ kind: "start", rec: 1, worker: 3, split: 1, attempt: 1 }), "Start: a core of W3 starts split 1 (the code's 0), attempt 1");

@@ -667,10 +667,11 @@ either known to be done, with all its outputs, or not done at all.
    (`ReleaseBuffer`); waiting pipelines may become ready. The query is done when
    every pipeline is.
 6. A gather that has **enough** rows for a Limit: the producer's pending splits
-   that were never sent are skipped. A pending split sent before still runs:
-   recovery may have put it back to make an output a reader still needs, and a
-   skipped split never runs again. A **failure** (`SplitFailed` with an error)
-   stops the query.
+   that were never sent are skipped, at the `SplitDone` that made it hold enough,
+   before the place the split freed is given out (so none of them is sent). A
+   pending split sent before still runs: recovery may have put it back to make an
+   output a reader still needs, and a skipped split never runs again. A **failure**
+   (`SplitFailed` with an error) stops the query.
 
 ### Recovery
 
@@ -880,7 +881,7 @@ so its steps are about splits:
 | `split_done` | the coordinator handles a `SplitDone`: outputs, filter keys, result rows; it refills the worker's queue |
 | `split_failed` | the coordinator handles a `SplitFailed`: the split goes back to pending (it read a lost piece) |
 | `pipeline_done` | buffer sealed, filters merged, `ReleaseBuffer`s |
-| `enough` | a gather holds enough rows for its Limit: splits skipped |
+| `enough` | a `split_done` after which a gather holds enough rows for its Limit: the splits never sent are skipped, then the worker's queue is refilled |
 | `worker_gone` | `WorkerGone`, and the recovery it starts |
 | `done`, `failed` | |
 
@@ -1019,21 +1020,21 @@ failed.
 - `StopNode(n)`: at most `MaxStops` times. The node's worker loses its queue, pieces
   and hash tables, the events it sent that are still in the inbox are lost, and a
   `WorkerGone` is sent. The splits of other workers that read pieces on the node may
-  have **prefetched** any of them before the stop: TLC tries every choice, and a
-  split that did keeps a copy, which its read finds when it finishes. A copy of a
-  piece of a released buffer can't exist, since a buffer is released only when every
-  reader is done. Handling the `WorkerGone` is recovery, in the four parts of
-  `Coordinator.workerGone`: the splits queued on the worker go back to pending; the
-  outputs it held are lost; its partitions move to workers up (any of them); and
-  `Recover` runs again every done split that made an output that is not available
-  (lost, or **released** because its buffer's readers were done) and still **needed**
-  (a reader has not started, or a pending or queued split reads it, as a stream or
-  whole). A split that runs again needs its own inputs, so `Recover` goes on to a
-  fixpoint, through several pipelines back to the scans: a done pipeline with a split
-  to run again is running again, and its buffer is filling again. With no worker left
-  the query fails. A queued split that reads a lost output needs it, so the output's
-  split runs again even when the reader then finds a prefetched copy and needs it no
-  more.
+  have **prefetched** any of them before the stop: TLC tries every choice
+  (`PrefetchChoices`), and a split that did keeps a copy, which its read finds when
+  it finishes. A copy of a piece of a released buffer can't exist, since a buffer is
+  released only when every reader is done. Handling the `WorkerGone` is recovery, in
+  the four parts of `Coordinator.workerGone`: the splits queued on the worker go back
+  to pending; the outputs it held are lost; its partitions move to workers up (any of
+  them); and `Recover` runs again every done split that made an output that is not
+  available (lost, or **released** because its buffer's readers were done) and still
+  **needed** (a reader has not started, or a pending or queued split reads it, as a
+  stream or whole). A split that runs again needs its own inputs, so `Recover` goes
+  on to a fixpoint, through several pipelines back to the scans: a done pipeline with
+  a split to run again is running again, and its buffer is filling again. With no
+  worker left the query fails. A queued split that reads a lost output needs it, so
+  the output's split runs again even when the reader then finds a prefetched copy and
+  needs it no more.
 - Once the query is done or failed nothing more happens, as the simulation stops
   stepping it.
 

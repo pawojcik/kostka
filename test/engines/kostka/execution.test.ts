@@ -175,6 +175,30 @@ describe("execution: a coordinator and workers", () => {
     assert.ok(last.whole && last.label.includes("Limit"));
   });
 
+  test("once the gather holds enough, no split never sent is sent: the SplitDone that makes it enough skips them before it refills the worker", async () => {
+    // 2 nodes of 2 cores, each worker holding 4 file splits of 30 rows each: the
+    // first SplitDone makes the gather hold the 30 rows the Limit needs
+    const e = kostka(db.compile("select k, v from f where v > 100 limit 30", { cluster: { nodes: 2, cores: 2, cpu: "model" } }).start());
+    await e.run();
+    const scan = e.plan.pipelines.find((p) => p.sink.writes()?.enough != null);
+    const enough = scan?.sink.writes()?.enough;
+    assert.ok(scan && enough, "the scan writes the Limit's gather");
+    let rows = 0, checked = 0;
+    for (const step of e.events) {
+      const sent = e.messagesAt(step.seq);
+      // the rows of the SplitDones the coordinator took (a split's own step sends one)
+      for (const { dir, message: m } of sent) if (step.kind !== "process" && dir === "event" && m.type === "SplitDone" && m.pipeline === scan.index) rows += m.pieces.reduce((a, p) => a + p.rows, 0);
+      if (rows < enough) continue;
+      checked++;
+      for (const { dir, message: m } of sent) {
+        if (dir === "command" && m.type === "AddSplits" && m.pipeline === scan.index) assert.ok(m.splits.every((a) => a.attempt > 1), `step ${step.seq} (${step.text}) sends a split never sent before, while the gather holds ${rows} rows`);
+      }
+    }
+    assert.ok(checked > 0, "the gather held enough");
+    const first = e.events.find((s) => s.kind === "enough");
+    assert.ok(first && e.messagesAt(first.seq).some((x) => x.dir === "event" && x.message.type === "SplitDone"), "the enough step is the one that takes the SplitDone");
+  });
+
   test("step and wave", async () => {
     const q = db.compile("select s, count(*) from f group by s", { cluster: { nodes: 4 } });
     const execution = q.start();

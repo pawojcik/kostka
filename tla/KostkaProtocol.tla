@@ -661,6 +661,13 @@ SumTokens(f, S) ==
     ELSE LET k == CHOOSE x \in S : TRUE
          IN Cardinality(f[k].tokens) + SumTokens(f, S \ {k})
 
+\* Whether the available outputs of a Limit's gather b (in outs) hold at
+\* least its Enough tokens. Trace validation replaces it (KostkaTrace.tla,
+\* TraceHoldsEnough) with the code's answer: the code counts rows, which the
+\* model leaves out.
+HoldsEnough(b, outs) ==
+    SumTokens(outs, {k \in DOMAIN outs : outs[k].buffer = b /\ outs[k].status = "available"}) >= Bufs[b].enough
+
 \* Enough (Coordinator.enough): after a SplitDone of p, whose sink is a
 \* Limit's gather, the gather's available outputs (in outs) hold at least
 \* Enough tokens, so every pending split of p (in sp) that was never sent
@@ -669,8 +676,7 @@ SumTokens(f, S) ==
 \* reader still needs, and a skipped split is never run again.
 SkipForEnough(p, sp, outs) ==
     LET b == Pipes[p].sink
-        held == SumTokens(outs, {k \in DOMAIN outs : outs[k].buffer = b /\ outs[k].status = "available"})
-    IN IF b # NoBuffer /\ Bufs[b].enough # NoLimit /\ held >= Bufs[b].enough
+    IN IF b # NoBuffer /\ Bufs[b].enough # NoLimit /\ HoldsEnough(b, outs)
        THEN [j \in DOMAIN sp |-> IF sp[j].pipeline = p /\ sp[j].status = "pending" /\ sp[j].attempt = 0
                                  THEN [sp[j] EXCEPT !.status = "skipped"] ELSE sp[j]]
        ELSE sp

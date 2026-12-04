@@ -70,6 +70,13 @@ TraceOwnerChoices(todo, up) ==
          THEN {[k \in todo |-> (CHOOSE o \in Step.owners : o[1] = k[1] /\ o[2] = k[2])[3]]}
          ELSE {}
 
+\* Whether a Limit's gather holds enough after the SplitDone being taken:
+\* the code's answer, from the record that took it (Step.enough: the code
+\* skipped the splits never sent then). It replaces HoldsEnough
+\* (Trace_<query>.cfg): the code counts rows, and a trace's tokens say
+\* nothing of them.
+TraceHoldsEnough(b, outs) == Step.kind = "receive" /\ Step.enough
+
 \* What the splits of other workers prefetched from node n before it
 \* stopped, as the code's prefetch did: of what the model says they could
 \* have (Prefetchable), a split a core runs read it all (in the code it ran
@@ -172,7 +179,8 @@ CheckStep(st) ==
               /\ \A b \in st.released : bufStatus[b] = "released"
               /\ st.released # {} => st.releasedTo = UpWorkers
          [] st.what = "enough" ->
-              \A i \in SplitIds : splits[i].pipeline = st.pipeline => splits[i].status # "pending"
+              \A i \in SplitIds : splits[i].pipeline = st.pipeline /\ splits[i].attempt = 0 =>
+                                    splits[i].status # "pending"
          [] st.what = "done" -> query = "done"
          [] st.what = "failed" -> query = "failed"
          [] OTHER -> FALSE

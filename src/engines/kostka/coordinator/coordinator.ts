@@ -10,8 +10,10 @@
 //                      pipelines in the order they became ready); file splits
 //                      anywhere, a partition's splits to its owner; a worker with
 //                      nothing left gets a partition that has not started
-//   SplitDone       -> its outputs (where its pieces are), keys, result rows; the
-//                      place it freed goes to its pipeline first, then to the rest
+//   SplitDone       -> its outputs (where its pieces are), keys, result rows; if a
+//                      Limit's gather now holds enough, the splits never sent are
+//                      skipped; the place it freed goes to its pipeline first, then
+//                      to the rest
 //   all splits done -> the pipeline is done: its buffer is sealed, runtime filter
 //                      keys merged, buffers nobody reads any more released, and
 //                      pipelines waiting for it may become ready
@@ -504,29 +506,34 @@ export class Coordinator {
       this.state.results.push({ split: e.split, rows: e.result, seq: this.seq });
       texts.push(`${plural(e.result.length, "result row")}`);
     }
+    // a Limit's gather that holds enough skips the splits never sent before the place
+    // this split freed is filled, so that none of them is sent
+    const enough = this.enough(p, ps);
+    if (enough) texts.push(enough);
     const left = ps.splits.filter((x) => x.now.status === "pending" || x.now.status === "queued").length;
     const refill = this.fill(p, ps, e.worker);
     if (refill) texts.push(refill.text);
     else if (left) texts.push(`${plural(left, "split")} of P${p.index} not done yet`);
-    this.decide(now, "split_done", `${W(e.worker)} reported split ${e.split}${e.attempt > 1 ? ` (attempt ${e.attempt})` : ""} of P${p.index} done: ${texts.join("; ")}`, refill?.commands ?? [], { worker: e.worker, pipeline: p.index, split: e.split });
-    if (out?.enough !== null && out?.enough !== undefined) this.enough(p, ps, now);
+    this.decide(now, enough ? "enough" : "split_done", `${W(e.worker)} reported split ${e.split}${e.attempt > 1 ? ` (attempt ${e.attempt})` : ""} of P${p.index} done: ${texts.join("; ")}`, refill?.commands ?? [], { worker: e.worker, pipeline: p.index, split: e.split });
     if (ps.splits.every((x) => x.now.status === "done" || x.now.status === "skipped") && ps.now.status === "running") this.complete(p, ps, now);
     else this.dispatch(now);
   }
 
-  /** A gather for a Limit holds enough rows: the producer's pending splits never sent
-   * (attempt 0) are skipped. A pending split sent before still runs: recovery
-   * may have put it back to make an output a reader still needs (the reader's split
-   * lists every output of the gather, that one too), and a skipped split is never
-   * run again, so skipping it would leave that reader blocked forever. */
-  private enough(p: Pipeline, ps: PipelineState, now: number): void {
-    const out = p.sink.writes()!;
+  /** After a SplitDone of `p`: if `p` writes a Limit's gather that holds enough rows,
+   * the producer's pending splits never sent (attempt 0) are skipped, and it says so;
+   * else null. A pending split sent before still runs: recovery may have put it back
+   * to make an output a reader still needs (the reader's split lists every output of
+   * the gather, that one too), and a skipped split is never run again, so skipping
+   * it would leave that reader blocked forever. */
+  private enough(p: Pipeline, ps: PipelineState): string | null {
+    const out = p.sink.writes();
+    if (!out || out.enough === null) return null;
     const b = this.state.buffers[out.index]!;
     const rows = [...b.outputs.values()].filter((o) => o.available).reduce((a, o) => a + o.now.rows, 0);
     const fresh = ps.splits.filter((s) => s.now.status === "pending" && s.now.attempt === 0);
-    if (rows < out.enough! || !fresh.length) return;
+    if (rows < out.enough || !fresh.length) return null;
     for (const s of fresh) s.set(this.seq, { status: "skipped", reason: `${out.name} already holds ${rows.toLocaleString("en")} rows, enough for the Limit` });
-    this.decide(now, "enough", `${out.name} holds ${plural(rows, "row")}, enough for the Limit of ${out.enough}: the coordinator skips P${p.index}'s ${plural(fresh.length, "pending split")} never sent (the queued ones, and the pending ones sent before, still run)`, [], { pipeline: p.index, buffer: out.index });
+    return `${out.name} holds ${plural(rows, "row")}, enough for the Limit of ${out.enough}: the coordinator skips P${p.index}'s ${plural(fresh.length, "pending split")} never sent (the queued ones, and the pending ones sent before, still run)`;
   }
 
   private splitFailed(e: Extract<WorkerEvent, { type: "SplitFailed" }>, now: number): void {

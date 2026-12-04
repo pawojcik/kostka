@@ -215,7 +215,12 @@ export type ModelStep = StepBase & (
   | { readonly kind: "dispatch"; readonly split: number; readonly worker: number; readonly attempt: number; readonly refs: readonly Place[]; readonly whole: readonly Place[] }
   | { readonly kind: "start"; readonly worker: number; readonly split: number; readonly attempt: number }
   | { readonly kind: "run"; readonly worker: number; readonly pipeline: number; readonly split: number; readonly attempt: number; readonly outcome: "done" | "lost" | "error"; readonly parts: readonly number[] }
-  | { readonly kind: "receive"; readonly type: "SplitDone" | "SplitFailed" | "WorkerGone"; readonly worker: number; readonly split: number; readonly attempt: number }
+  | {
+      readonly kind: "receive"; readonly type: "SplitDone" | "SplitFailed" | "WorkerGone"; readonly worker: number; readonly split: number; readonly attempt: number;
+      /** A SplitDone after which the code found that a Limit's gather holds enough
+       * rows, and skipped the splits never sent (the record is an "enough"). */
+      readonly enough: boolean;
+    }
   | { readonly kind: "check"; readonly what: "pipeline_done" | "enough" | "done" | "failed"; readonly pipeline: number; readonly released: readonly number[]; readonly releasedTo: readonly number[] }
 );
 
@@ -314,7 +319,7 @@ function stepsOf(r: TraceRecord, rec: number, ends: Ends): ModelStep[] {
     const [type, worker, split, attempt] = eventKey(e.message);
     if (type !== "SplitDone" && type !== "SplitFailed" && type !== "WorkerGone") throw new Error(`record ${rec} handles a ${type}`);
     if (type !== "WorkerGone") end(e.message);
-    steps.push({ kind: "receive", rec, type, worker, split, attempt });
+    steps.push({ kind: "receive", rec, type, worker, split, attempt, enough: r.kind === "enough" });
   }
   const released: number[] = [], releasedTo = new Set<number>();
   for (const { dir, message: c } of r.messages) {
@@ -447,7 +452,7 @@ function stepValue(s: ModelStep, diagnose: boolean): Tla {
     case "run":
       return { rec: { kind: s.kind, rec: s.rec, worker: s.worker, pipeline: s.pipeline, split: s.split, attempt: s.attempt, outcome: s.outcome, parts: set(s.parts), ...extra } };
     case "receive":
-      return { rec: { kind: s.kind, rec: s.rec, type: s.type, worker: s.worker, split: s.split, attempt: s.attempt, ...extra } };
+      return { rec: { kind: s.kind, rec: s.rec, type: s.type, worker: s.worker, split: s.split, attempt: s.attempt, enough: s.enough, ...extra } };
     case "check":
       return { rec: { kind: s.kind, rec: s.rec, what: s.what, pipeline: s.pipeline, released: set(s.released), releasedTo: set(s.releasedTo), ...extra } };
     default: {
@@ -543,6 +548,7 @@ CONSTANTS
     Outs <- TraceOuts
     OwnerChoices <- TraceOwnerChoices
     PrefetchChoices <- TracePrefetchChoices
+    HoldsEnough <- TraceHoldsEnough
 
 INIT TraceInit
 NEXT TraceNext
