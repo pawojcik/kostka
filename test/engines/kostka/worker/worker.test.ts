@@ -82,12 +82,37 @@ describe("kostka's worker: one per node", () => {
     assert.ok(splits.length >= 3, `${splits.length} splits of P0`);
     const add = (xs: Assigned[]) => w.handle({ type: "AddSplits", worker: 0, pipeline: 0, splits: xs, filters: [] }, 0);
     add(splits.slice(0, 2));
-    assert.equal(w.held(), 2);
+    assert.equal(w.held(0), 2);
     assert.throws(() => add(splits.slice(2, 3)), /internal error: W0 got 1 more splits of P0 while it holds 2: more than its limit of 2/);
-    assert.equal(w.held(), 2, "it queued none of them");
+    assert.equal(w.held(0), 2, "it queued none of them");
     // too many in one AddSplits fails too
     const other = new WorkerNode(0, e.plan, ports, { memory: node.memory, disk: node.diskSpace, blocks: node.blocks }, node.memory.capacity, 2);
     assert.throws(() => other.handle({ type: "AddSplits", worker: 0, pipeline: 0, splits: splits.slice(0, 3), filters: [] }, 0), /got 3 more splits of P0 while it holds 0/);
+    // a limit below 1 split, or not a whole number, is refused when the worker is made
+    for (const bad of [0, 1.5]) {
+      assert.throws(() => new WorkerNode(0, e.plan, ports, { memory: node.memory, disk: node.diskSpace, blocks: node.blocks }, node.memory.capacity, bad),
+        new RegExp(`W0 may hold at most ${bad} splits: it must be a whole number, 1 or more`));
+    }
+  });
+
+  test("a split it ran counts until its end: one too many while it runs fails the assertion, after its end it fits", async () => {
+    // 1 node of 1 core: the worker may hold 2 splits; f has 16 data files
+    const e = kostka(db.compile("select count(*) from f", { cluster: { nodes: 1, cores: 1, cpu: "model" } }).start());
+    while (!e.events.some((x) => x.kind === "process")) await e.step();
+    const w = e.workers[0]!;
+    const u = e.units[0]!;
+    assert.ok(u.start < u.end, "the split takes time");
+    // the coordinator gave it 2 splits: one ran (and runs until u.end), one is queued
+    assert.equal([...w.queues.values()].reduce((a, q) => a + q.length, 0), 1);
+    assert.equal(w.held(u.start), 2, "the queued split and the running one");
+    assert.equal(w.held(u.end - 1), 2);
+    assert.equal(w.held(u.end), 1, "the split ran has ended");
+    const pending = e.coordinator.state.pipelines[0]!.splits.filter((s) => s.now.status === "pending").map((s): Assigned => ({ split: s.split, attempt: 1, pieces: [], inputs: [] }));
+    assert.ok(pending.length >= 1);
+    const add = (at: number) => w.handle({ type: "AddSplits", worker: 0, pipeline: 0, splits: pending.slice(0, 1), filters: [] }, at);
+    assert.throws(() => add(u.end - 1), /internal error: W0 got 1 more splits of P0 while it holds 2: more than its limit of 2/);
+    add(u.end);
+    assert.equal(w.held(u.end), 2);
   });
 
   test("splits of two pipelines that arrive at the same time start in the order they were sent", () => {

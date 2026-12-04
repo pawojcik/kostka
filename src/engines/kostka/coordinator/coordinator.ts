@@ -340,8 +340,8 @@ export class Coordinator {
   }
 
   /** Gives every up worker splits of the running pipelines, while it has room: the
-   * pipelines in the order they first became ready (one running again after a
-   * recovery keeps its place), so the one ready first takes the room first. */
+   * pipelines in the order they became ready (`readyAt`; on a tie, the sort keeps
+   * the plan's order), so the one ready first takes the room first. */
   private dispatch(now: number): void {
     const readyAt = (p: Pipeline): number => {
       const at = this.state.pipelines[p.index]!.now.readyAt;
@@ -349,7 +349,7 @@ export class Coordinator {
       return at;
     };
     const running = this.plan.pipelines.filter((p) => this.state.pipelines[p.index]!.now.status === "running")
-      .sort((a, b) => readyAt(a) - readyAt(b) || a.index - b.index);
+      .sort((a, b) => readyAt(a) - readyAt(b));
     for (const p of running) {
       const ps = this.state.pipelines[p.index]!;
       if (this.over || ps.now.status !== "running") continue;

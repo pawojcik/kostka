@@ -92,7 +92,7 @@ function Square({ s, lit, hot, next, hover }: { s: Json; lit: Lit; hot: boolean;
 
 function Cluster({ state }: { state: Json }) {
   // the places of a worker, for splits of every pipeline: 2 × cores
-  const k = state.queue_depth ?? 2;
+  const k = state.queue_depth;
   const mine = (w: Json): Json[] => state.splits.filter((s: Json) => s.status === "queued" && s.worker === w.worker);
   return (
     <div class="qcluster">

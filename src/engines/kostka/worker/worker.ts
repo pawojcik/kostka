@@ -159,6 +159,9 @@ export class WorkerNode {
   readonly cache = new Map<string, Cached>();
   /** How many splits have arrived: the next one's `order`. */
   private arrived = 0;
+  /** When the splits it ran end (ns), for `held`. Runs start in time order, so an
+   * end before a new run's start is past for every later command, and is dropped. */
+  private ends: number[] = [];
   /** The splits it may hold at most, queued or running, of every pipeline: the
    * coordinator's limit, which it asserts on each AddSplits. */
   readonly maxSplits: number;
@@ -192,7 +195,7 @@ export class WorkerNode {
     switch (cmd.type) {
       case "AddSplits": {
         // the coordinator checked the limit when it sent them; check it on receipt too
-        const held = this.held();
+        const held = this.held(now);
         if (held + cmd.splits.length > this.maxSplits) {
           throw internal(`W${this.id} got ${cmd.splits.length} more splits of P${cmd.pipeline} while it holds ${held}: more than its limit of ${this.maxSplits}`);
         }
@@ -222,12 +225,14 @@ export class WorkerNode {
     }
   }
 
-  /** The splits it holds, of every pipeline. A split leaves its queue when it runs,
-   * and `run` returns only when it has ended, so when a command arrives every split
-   * the worker holds is in a queue. */
-  held(): number {
+  /** The splits it holds at `now` (ns), of every pipeline: the ones queued, and the
+   * ones running then. A split leaves its queue when it runs, and `run` lays it out
+   * on the timeline at once, but in time it runs until its end: a command that
+   * arrives before then finds it running. */
+  held(now: number): number {
     let n = 0;
     for (const q of this.queues.values()) n += q.length;
+    for (const end of this.ends) if (end > now) n++;
     return n;
   }
 
@@ -265,6 +270,15 @@ export class WorkerNode {
   /** Runs a split starting at `start`; returns when it ended, and the error if it
    * failed for good (a lost piece is not one: the split can run again). */
   run(work: Work, start: number): { end: number; error: Error | null } {
+    const r = this.runSplit(work, start);
+    this.ends = this.ends.filter((end) => end > start);
+    this.ends.push(r.end);
+    // the splits running at `start` are at most one per core, and it holds them
+    if (this.ends.length > this.maxSplits) throw internal(`W${this.id} has ${this.ends.length} splits running at ${start} ns, more than the ${this.maxSplits} it may hold`);
+    return r;
+  }
+
+  private runSplit(work: Work, start: number): { end: number; error: Error | null } {
     const q = this.queues.get(work.pipeline.index)!;
     q.splice(q.indexOf(work), 1);
     const chain = work.chain ?? this.chain(work.pipeline);
