@@ -24,6 +24,9 @@ without stopped nodes. `KNOWN_TRACES` is empty. Serves G1 and G4.
   and which failed, as it already replaces other free choices with the code's.
 - Add trace runs with 2 cores per node, including a stop where a prefetched piece's
   node goes and one where a piece is lost before it was prefetched.
+- Include a trace of a `Limit` query with a stop, so the rule fixed in task 02 (a
+  `Limit` skips only splits never sent) is checked against the model from a run of
+  the code (none covered it; review of 02).
 - A trace rejected for a bug in the code: fix it (in the code, and the model if the
   model is wrong too), with a test; say in the Log what it was.
 

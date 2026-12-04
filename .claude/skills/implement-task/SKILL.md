@@ -177,6 +177,9 @@ run TLC and the tests at once.
     queues, every file's header comment true, comments that say why.
   - **The docs are true:** `README.md`, the tutorials and the comments you touched
     describe the code as it now is; grep for the old names and numbers you changed.
+    When you change a rule, grep the whole repo (README, `tla/`, `tools/`, `src/`,
+    comments, step texts, error messages) for the words that described the old rule,
+    and fix every hit: a stale sentence elsewhere is the most common review finding.
     Paragraphs you edited are rewrapped to the file's width.
   - **The review learnings:** each **review** entry of `LEARNINGS.md` and of your
     project's `learnings.md` was checked against your diff.
