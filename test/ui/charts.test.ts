@@ -25,8 +25,9 @@ describe("chart times and values", () => {
   });
 
   test("an end that differs from the last span's end only by rounding adds no point", () => {
-    // 120 spans of 0.1 ms end at 12.000000000000002 or so, not exactly 12
-    const times = chartTimes(120, 12 / 120, 12);
+    // 120 spans of 61.05 / 120 ms end at 61.04999999999999, a little before 61.05
+    const times = chartTimes(120, 61.05 / 120, 61.05);
+    assert.ok((times[120] ?? 0) < 61.05, "the case rounds down");
     assert.equal(times.length, 121);
   });
 
