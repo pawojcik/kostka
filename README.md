@@ -1358,7 +1358,12 @@ what the splits of other workers prefetched from a node before it stopped comes 
 the stop's copies (`TracePrefetchChoices` replaces `PrefetchChoices`): a split a core
 runs read all its pieces already (in the code it ran before the stop), and a queued
 split has a copy of an output when the record says so. A copy the model says no
-queued split could have taken rejects the trace at the stop.
+queued split could have taken rejects the trace at the stop. Whether a Limit's
+gather holds enough comes from the record too (`TraceHoldsEnough` replaces
+`HoldsEnough`): the `SplitDone` taken at a step of kind `enough` makes it hold
+enough. The code counts rows, which the model leaves out, so a trace checks what the
+coordinator did once it had enough (no split never sent stays pending, and none is
+sent), not when it had enough.
 
 **Reading a rejected trace.** TLC prints `<<"took", tr, l>>` for each step it takes
 and `<<"accepted", tr>>` when it took them all. When no action of the model can take

@@ -99,7 +99,9 @@ export interface NodeStop {
 }
 
 /** A piece on a stopped node that a queued split of another worker reads, and the
- * copy of it the worker held at the stop, read before it (null if none). */
+ * copy of it the worker held at the stop, read before it (null if none). The copy is
+ * the worker's own object, not a snapshot: its `dropped` says if the worker dropped
+ * it later, to make room (trace.ts's `copiesAt` reads that). */
 export interface StopCopy extends QueuedCopy {
   readonly worker: number;
 }

@@ -2,7 +2,9 @@
 // simulation: it gets a plan and events by hand, and what it decides is recorded.
 // Its queue limit is per worker, across pipelines: a pipeline that becomes ready
 // while a worker holds `queueDepth` splits of other pipelines gets nothing from it
-// until a split is done.
+// until a split is done. A Limit's gather that holds enough skips the producer's
+// splits never sent, at the SplitDone that made it enough and before that split's
+// place is given out; a split sent before still runs.
 import assert from "node:assert/strict";
 import { before, describe, test } from "node:test";
 import type { Database } from "../../../../src/api/database.ts";
@@ -110,5 +112,43 @@ describe("kostka's coordinator: at most queueDepth splits per worker, of every p
     const { c, decisions } = coordinator("select count(*) from f join s1 on f.k = s1.k join s2 on f.k = s2.k join s3 on f.k = s3.k", 3);
     c.start(0);
     assert.deepEqual(sent(decisions), [[0, [0]], [1, [1]], [2, [2]]]);
+  });
+});
+
+describe("kostka's coordinator: a Limit's gather that holds enough", () => {
+  /** The Limit of 25 rows over f's 4 files: P0 scans them into the gather. */
+  function limit() {
+    const { c, decisions } = coordinator("select k from f limit 25", 2);
+    const out = c.plan.pipelines[0]!.sink.writes();
+    assert.ok(out && out.enough === 25, "P0 writes the Limit's gather");
+    const piece = (split: number, rows: number) => ({ id: split, buffer: out.index, partition: 0, worker: 0, split, rows, bytes: rows * 8 });
+    c.start(0);
+    assert.deepEqual(sent(decisions), [[0, [0, 1]]], "W0 holds 2 of P0's 4 splits");
+    return { c, decisions, piece };
+  }
+
+  test("a SplitDone short of enough skips nothing, and refills the worker", () => {
+    const { c, decisions, piece } = limit();
+    const before = decisions.length;
+    c.on(done(c, 0, 0, [piece(0, 10)]), 1);
+    assert.deepEqual(decisions.slice(before).map((d) => d.kind), ["split_done"]);
+    assert.deepEqual(sent(decisions.slice(before)), [[0, [2]]]);
+    assert.ok(c.state.pipelines[0]!.splits.every((s) => s.now.status !== "skipped"));
+  });
+
+  test("the SplitDone that makes it enough skips the splits never sent, in its own step and before the refill: no split is sent; a split sent before still runs", () => {
+    const { c, decisions, piece } = limit();
+    // split 0 fails for a lost piece: it goes back to pending and is sent again
+    // (attempt 2), taking the place it freed
+    c.on({ type: "SplitFailed", worker: 0, pipeline: 0, split: 0, attempt: 1, error: "PieceLostError: gone", name: "PieceLostError", lost: { worker: 0, piece: 9 } }, 1);
+    assert.deepEqual([c.state.split(0).now.status, c.state.split(0).now.attempt], ["queued", 2]);
+    const before = decisions.length;
+    c.on(done(c, 0, 1, [piece(1, 30)]), 2);
+    const made = decisions.slice(before);
+    assert.equal(made[0]!.kind, "enough", "one step takes the SplitDone and skips");
+    assert.match(made[0]!.text, /W0 reported split 1 of P0 done: .*B\d+ holds 30 rows, enough for the Limit of 25: the coordinator skips P0's 2 pending splits never sent/);
+    assert.deepEqual(sent(made), [], "the place split 1 freed goes to none of the skipped splits");
+    assert.deepEqual([2, 3].map((i) => c.state.split(i).now.status), ["skipped", "skipped"]);
+    assert.equal(c.state.split(0).now.status, "queued", "the split sent before still runs");
   });
 });

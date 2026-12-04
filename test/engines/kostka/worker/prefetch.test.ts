@@ -3,7 +3,9 @@
 // splits in the order they arrived, each once, reading a data file's bytes and the
 // pieces on other nodes, not its own pieces nor a build side whose hash table it has
 // cached, and not what has no room in memory or on disk; a piece whose node is gone
-// is left for the split. On the simulated cluster: with memory too small for the
+// is left for the split; `copiesOf` lists the pieces of a stopped worker that queued
+// splits read, with the copy each holds, and `copyUsable` says a copy read before the
+// stop stands in for its piece. On the simulated cluster: with memory too small for the
 // next split's input, its prefetch goes to the node's disk and the split reads it
 // from there; with the disk too small as well, the prefetch is dropped and the split
 // reads its input itself; the rows are the same. The Workers state shows a queued
@@ -15,7 +17,7 @@ import type { Execution } from "../../../../src/execution/engine.ts";
 import { SimExecution } from "../../../../src/engines/kostka/sim.ts";
 import type { PieceRef } from "../../../../src/engines/kostka/physical/buffer.ts";
 import { PieceLostError, type Assigned } from "../../../../src/engines/kostka/protocol.ts";
-import { WorkerNode, type PrefetchContext } from "../../../../src/engines/kostka/worker/worker.ts";
+import { WorkerNode, copyUsable, type PrefetchContext } from "../../../../src/engines/kostka/worker/worker.ts";
 import { tables } from "../../../helpers/db.ts";
 
 let db: Database;
@@ -54,7 +56,7 @@ describe("kostka's worker: prefetch, with fake ports", () => {
   /** W0 of a broadcast join on 2 nodes, with its node's memory `memoryMB` and disk
    * `diskMB`, and two splits of the probe pipeline: each reads a data file, and the
    * build side whole, whose pieces are one on W0 and one on W1. */
-  function setup(memoryMB = 2, diskMB = 16, lost: ReadonlySet<number> = new Set()) {
+  function setup(memoryMB = 2, diskMB = 16, lost: ReadonlySet<number> = new Set(), stream: (piece: (id: number, worker: number) => PieceRef) => PieceRef[] = () => []) {
     const e = kostka(db.compile("select count(*) from f join d on f.k = d.k", { cluster: { nodes: 2, memoryMB, diskMB }, settings: { joinStrategy: "broadcast" } }).start());
     const probe = e.plan.pipelines.find((p) => p.chain.some((op) => op.wholeInputs().length > 0));
     assert.ok(probe, "the probe pipeline reads the build side whole");
@@ -64,7 +66,7 @@ describe("kostka's worker: prefetch, with fake ports", () => {
     const piece = (id: number, worker: number): PieceRef => ({ id, buffer: build, partition: 0, worker, split: id, rows: 1, bytes: 100 });
     const assigned = (i: number): Assigned => ({
       split: { kind: "file", id: 10 + i, pipeline: probe.index, rows: 250, bytes: 1000, label: `file ${i}`, file: r.files[i]!, partition: null },
-      attempt: 1, pieces: [], inputs: [{ buffer: build, partition: 0, pieces: [piece(1, 0), piece(2, 1)] }],
+      attempt: 1, pieces: stream(piece), inputs: [{ buffer: build, partition: 0, pieces: [piece(1, 0), piece(2, 1)] }],
     });
     const fake = fakeContext(lost);
     let prefetches = 0;
@@ -101,6 +103,35 @@ describe("kostka's worker: prefetch, with fake ports", () => {
     // the frame shows each queued split's prefetch
     const st = w.state().queued[0]!.splits;
     assert.deepEqual(st.map((s) => s.prefetch && [s.prefetch.memory, s.prefetch.disk, s.prefetch.dropped]), [[fileBytes(0) + 100, 0, 0], [fileBytes(1) + 100, 0, 0]]);
+  });
+
+  test("copiesOf: the pieces on a stopped worker's node that queued splits read, with the copy each holds", () => {
+    // each split also reads pieces 3 (on W1) and 4 (on W2) as a stream
+    const { w, build } = setup(2, 16, new Set(), (piece) => [piece(3, 1), piece(4, 2)]);
+    const first = w.nextPrefetch();
+    assert.ok(first);
+    w.prefetch(first, 0);
+    // the memory manager drops the copy of piece 2 to make room
+    const two = first.prefetch?.pieces.get("W1:2");
+    assert.ok(two);
+    two.dropped = true;
+    const of1 = () => w.copiesOf(1).map((c) => [c.split, c.attempt, c.ref.id, c.copy ? c.copy.rows : null]);
+    // only W1's pieces: not piece 1 (its own) nor piece 4 (W2's); the second split is
+    // not prefetched yet
+    assert.deepEqual(of1(), [[10, 1, 3, [[3]]], [10, 1, 2, null], [11, 1, 3, null], [11, 1, 2, null]]);
+    assert.deepEqual(w.copiesOf(2).map((c) => [c.split, c.ref.id, c.copy !== null]), [[10, 4, true], [11, 4, false]]);
+    // with the build side's hash table in the cache, its pieces are not read: left out
+    w.cache.set("hash:x:p0", { buffer: build, partition: 0, key: "hash:x:p0", value: null, holdKey: "cache:hash:x:p0", readyAt: 0, hits: 0 });
+    assert.deepEqual(of1(), [[10, 1, 3, [[3]]], [11, 1, 3, null]]);
+    assert.throws(() => w.copiesOf(0), /W0 reads its own pieces on its own node/);
+  });
+
+  test("copyUsable: a copy stands in for its piece if the piece's node is up, or stopped after the copy was read", () => {
+    const copy = { bytes: 1, rows: [], readAt: 5, readyAt: 5, spilled: false, dropped: false };
+    assert.equal(copyUsable(copy, null), true);
+    assert.equal(copyUsable(copy, 5), true, "read at the moment it stopped");
+    assert.equal(copyUsable(copy, 9), true);
+    assert.equal(copyUsable(copy, 4), false, "it stopped before the read: the read never happened");
   });
 
   test("a build side whose hash table is in the cache is not read ahead", () => {

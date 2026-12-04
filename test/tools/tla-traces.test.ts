@@ -96,6 +96,20 @@ describe("modelSteps", () => {
     assert.ok(steps.every((s) => s.kind !== "receive" || !s.enough), "the shuffle join has no Limit");
   });
 
+  test("a split whose event is never taken has no Run; an event taken a second time has no Run before it", () => {
+    // the trace cut right after a split ran: its event is never taken
+    const ran = trace.records.findIndex((r) => r.kind === "process");
+    const cut = modelSteps({ ...trace, records: trace.records.slice(0, ran + 1) });
+    assert.equal(cut.filter((s) => s.kind === "start").length, 1);
+    assert.equal(cut.filter((s) => s.kind === "run").length, 0);
+    // a record that takes a SplitDone, put in again later (as a bad trace does)
+    const taken = trace.records.findIndex((r) => r.kind === "split_done");
+    const again = modelSteps({ ...trace, records: [...trace.records, trace.records[taken]!] });
+    const last = again.filter((s) => s.rec === trace.records.length);
+    assert.ok(last[0]?.kind === "receive", "the copy is a Receive, with no Run before it: the model rejects it");
+    assert.equal(again.filter((s) => s.kind === "run").length, steps.filter((s) => s.kind === "run").length);
+  });
+
   test("on nodes with 2 cores, a worker runs 2 splits at once in the model, and never more", async () => {
     const cores = TRACE_QUERIES.find((q) => q.name === "shuffle_join_cores")!;
     const { trace: t } = await run(cores, null);
