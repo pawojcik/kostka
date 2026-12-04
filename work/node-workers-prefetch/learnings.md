@@ -134,3 +134,10 @@ Lessons from this project, for its later tasks and for fold-learnings at the end
 - **Seen:** 2026-12-04 (06, 07)
 - **Evidence:** 06 round 1: the Workers state's `reading` flag had no test. 07 round 1: `WorkerNode.copiesOf` had no unit test of its branches.
 - **Do:** list each public function, method and state field the diff adds, and name the unit test of each branch (now in `implement-task`'s self-review).
+
+### A time budget erodes as later tasks add tests
+
+- **Kind:** planning
+- **Seen:** 2026-12-04 (12)
+- **Evidence:** task 10 brought `npm test` to about 43 s; six tasks later it took 61-66 s (65 more tests, golden entries for 2 cores), and nobody saw it until the project's end check.
+- **Do:** when a task adds a test file or a slow case, time `npm test` once before reporting and add the file to `SLOW_FILES` if it takes over 2 s; the orchestrator times `npm test` after each merge that adds tests.

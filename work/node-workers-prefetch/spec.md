@@ -317,3 +317,5 @@ None.
   kinds and a `wait:prefetch` wait, instead of a `prefetch` segment kind on the split's
   lane: the read happens on a thread of its own, so the timeline shows it where it runs.
   A prefetch makes no step.
+- **Ad hoc task 12 (local tier under a minute again)**, run last: the tests tasks
+  04-09 added took `npm test` to 61-66 s, over the promise in `AGENTS.md`.
