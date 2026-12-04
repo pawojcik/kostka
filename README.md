@@ -578,7 +578,9 @@ of P1 that W0 runs.
     from the split reports; the result rows, by split.
 - **Workers** (`engines/kostka/worker/`), one on each node: worker *n* is on node
   *n*. Each has the plan, a queue of splits per pipeline, its pieces of every output
-  buffer and its cache of hash tables, one of each for the node. A piece's rows are
+  buffer and its cache of hash tables, one of each for the node. It holds at most
+  2 × cores splits, queued or running, of every pipeline together (one running and
+  one next per core), and asserts it on each `AddSplits`. A piece's rows are
   a block of its node. The worker runs up to one split per **core** of its node at
   once, each on a thread of its own: when a thread is free, the split that arrived
   first starts on it. Its running splits take turns on the node's cores, network and
@@ -605,7 +607,7 @@ Commands (coordinator → worker) and events (→ coordinator), `engines/kostka/
 
 | command | |
 |---|---|
-| `AddSplits` | splits of one pipeline for its queue, at most `k` = 2 queued per pipeline; with the pieces of each output they read, the pieces of the build sides they read whole, and the pipeline's runtime filter keys |
+| `AddSplits` | splits of one pipeline for its queue, while the worker holds at most 2 × cores splits not done, of every pipeline together; with the pieces of each output they read, the pieces of the build sides they read whole, and the pipeline's runtime filter keys |
 | `ReleaseBuffer` | free its pieces of a buffer and the hash tables built from it: every reader is done |
 
 | event | |
@@ -625,15 +627,20 @@ either known to be done, with all its outputs, or not done at all.
    its splits: data files (skipping files the runtime filters rule out), or splits
    cut from the sealed input buffer's outputs. For a buffer read it assigns the
    partitioning's partitions to workers (most bytes held first, balanced).
-3. **Assignment**: the coordinator fills each worker's queue for the pipeline up to
-   k = 2 with `AddSplits`: file splits to any worker (a fair share at first),
-   offered to the least loaded workers first (by the rows of splits queued on
-   them across every pipeline, so independent pipelines of a split or two each
-   spread out instead of piling on W0), a partition's splits to its owner. A worker pulls nothing: it runs what is
-   queued.
-4. **`SplitDone`**: the coordinator records the outputs and refills the queue. A
-   worker with nothing left gets a partition that has not started on its owner
-   (no stealing of started partitions): the partition moves.
+3. **Assignment**: the coordinator gives each worker splits with `AddSplits` while it
+   holds fewer than 2 × cores splits that are not done (queued, running, or done
+   but not reported yet), of every pipeline together: one running and one next
+   per core. The room goes to the running pipelines in the order they became
+   ready. File splits go to any worker (a fair share at first), offered to the
+   least loaded workers first (by the rows of splits queued on them across every
+   pipeline, so independent pipelines of a split or two each spread out instead of
+   piling on W0); a partition's splits go to its owner. A worker pulls nothing: it
+   runs what is queued. The coordinator checks the limit before it sends an
+   `AddSplits`, and the worker again when it gets one.
+4. **`SplitDone`**: the coordinator records the outputs, and the place the split
+   freed goes to its pipeline first, then to the others. A worker with nothing left
+   gets a partition that has not started on its owner (no stealing of started
+   partitions): the partition moves.
 5. **Pipeline done** (every split done or skipped): its output buffer is sealed;
    runtime filter keys are merged; buffers every reader is done with are released
    (`ReleaseBuffer`); waiting pipelines may become ready. The query is done when
@@ -865,12 +872,12 @@ frame before.
 ## The model (`tla/`)
 
 The protocol between the coordinator and the workers has many parts that meet:
-splits made when a pipeline is ready, queues with room for k splits, attempts,
-events that arrive late, outputs lost with a node, splits that run again from
-lineage, buffers sealed and released. The tests run queries and stop nodes, but
-they see only the orders of events the simulation happens to produce. A bug that
-needs a rarer order (an event of an old attempt arriving after its split ran again,
-a node stopping while a pipeline runs again) could go unseen.
+splits made when a pipeline is ready, workers with room for 2 × cores splits,
+attempts, events that arrive late, outputs lost with a node, splits that run again
+from lineage, buffers sealed and released. The tests run queries and stop nodes,
+but they see only the orders of events the simulation happens to produce. A bug
+that needs a rarer order (an event of an old attempt arriving after its split ran
+again, a node stopping while a pipeline runs again) could go unseen.
 
 So the protocol also has a **model** in TLA+ (`tla/KostkaProtocol.tla`). TLA+
 describes a system as a **state** and the **steps** that may change it. **TLC**, its
@@ -893,14 +900,14 @@ first) is one of them, so the model checks every policy at once.
 worker and its node are one (stopping node `w` stops worker `w`); a worker with
 `Cores` cores runs up to `Cores` splits at once; and the coordinator gives a worker
 at most `QueueDepth` splits that are not done, across all pipelines (the simulation
-will set it to 2 × cores: one running and one next per core). A worker
+sets it to 2 × cores: one running and one next per core). A worker
 **prefetches** what its next splits read while others run. Prefetch has no rows in
 the model, so only its effect is modeled: a split may have taken a copy of a piece
 before the piece's node stopped, and then its read of that piece succeeds instead of
-failing with lost. The code has one worker per node, running a split per core, but
-until it follows the rest (it queues 2 splits per worker and pipeline, and does not
-prefetch), trace validation checks runs on nodes of 1 core, with `Cores` 1, and the
-runs that break the new limit are listed as known (see Trace validation, below).
+failing with lost. The code has one worker per node, running a split per core, with
+the coordinator's limit of 2 × cores splits per worker, but until it prefetches,
+trace validation checks runs on nodes of 1 core, with `Cores` 1 (see Trace
+validation, below).
 
 **The plan's shape.** The constants describe a plan the way the coordinator sees
 it. Each pipeline has the pipelines it depends on, its source (files, or a buffer:
@@ -1077,7 +1084,7 @@ stateDiagram-v2
 
 **Instances.** Each `tla/MC<name>.tla` gives the constants (the plan's pipelines and
 buffers, and the workers, one per node), and `tla/MC<name>.cfg` sets `Cores`,
-`QueueDepth` (2 × `Cores`, as the simulation will set it, unless a comment says why
+`QueueDepth` (2 × `Cores`, as the simulation sets it, unless a comment says why
 not), `MaxStops` (how many nodes may stop) and `Errors` (whether a split may fail
 with an error), and names the properties to check. The states grow fast with splits,
 workers and cores, so the instances come in two **tiers**, as the tests do:
@@ -1204,11 +1211,6 @@ others pending. Its output was never made again, and the Limit's reader was bloc
 forever (`ReleasedNotNeeded` was violated, and the query was stuck). Now the gather
 skips only the pending splits never sent, and the mutation `SkipSentBefore` brings
 the old rule back.
-
-While the model is ahead of the code, trace validation rejects the runs where the
-code's coordinator, which still counts 2 splits per worker and per pipeline, gives a
-worker more than `QueueDepth` splits of all pipelines together. They are listed in
-`KNOWN_TRACES` and `tla/KNOWN.md` until the coordinator keeps the new limit.
 
 **Mutations.** A property that holds may also be one that can never fail: it checks
 the wrong thing, or no configuration reaches the case it is for. So each property

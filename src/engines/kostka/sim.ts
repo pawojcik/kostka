@@ -8,7 +8,8 @@
 //   on each: when a thread is free, the worker's oldest queued split starts on the
 //   thread free first. A split waits for the node's cores, network and disk only
 //   when they are busy. The worker may hold the node's whole memory (its share), and
-//   keeps its pieces in the node's block store.
+//   keeps its pieces in the node's block store. It holds at most 2 × cores splits
+//   (one running and one next per core): the limit the coordinator keeps.
 // - Transport and executor: the shared event loop (cluster/loop.ts). Commands reach
 //   their worker at once; a worker's events go through the loop's queue, so the
 //   coordinator handles them in the order they happened. A split runs atomically,
@@ -185,9 +186,11 @@ export class SimExecution implements Execution {
       instrument: measured ? timed : (_: unknown, i: OperatorInstance) => i,
       instrumentSource: measured ? timedSource : (_: unknown, i: SourceInstance) => i,
     };
-    // worker n on node n, which it has to itself: the node's memory is its share
+    // worker n on node n, which it has to itself: the node's memory is its share.
+    // It holds at most 2 splits per core of its node: one running and one next.
+    const maxSplits = 2 * config.cores;
     this.workers = cluster.nodes.map((node) =>
-      new WorkerNode(node.id, plan, ports, { memory: node.memory, disk: node.diskSpace, blocks: node.blocks }, node.memory.capacity));
+      new WorkerNode(node.id, plan, ports, { memory: node.memory, disk: node.diskSpace, blocks: node.blocks }, node.memory.capacity, maxSplits));
     this.loop = new EventLoop(cluster, {
       deliver: (event, at) => {
         this.now = at;
@@ -207,7 +210,7 @@ export class SimExecution implements Execution {
       },
     });
     this.history = new History(cluster.nodes, (n) => [this.frameOf(this.workerOf(n.id))]);
-    this.coordinator = new Coordinator(plan, { workers: this.workers.length, splitRows: config.splitRows, queueDepth: 2 }, {
+    this.coordinator = new Coordinator(plan, { workers: this.workers.length, splitRows: config.splitRows, queueDepth: maxSplits }, {
       decide: (d, now) => this.decided(d, now),
       seq: () => this.events.length,
     });

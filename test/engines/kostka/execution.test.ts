@@ -1,7 +1,8 @@
 // kostka's execution on the simulated cluster: the coordinator's protocol, splits and
 // partition owners, limits, memory and disk, recovery from a worker or a node stopped
 // at many steps (every third or fourth step before the query is done; the local test
-// tier stops at one of them), and one worker per node running a split per core.
+// tier stops at one of them), one worker per node running a split per core, and the
+// coordinator's limit of 2 × cores splits per worker, of every pipeline together.
 import assert from "node:assert/strict";
 import { before, describe, test } from "node:test";
 import { OutOfDiskError, OutOfMemoryError, ExecutionError } from "../../../src/core/errors.ts";
@@ -11,7 +12,9 @@ import type { ExecEvent, Execution } from "../../../src/execution/engine.ts";
 import { SimExecution } from "../../../src/engines/kostka/sim.ts";
 import { sqliteCopy, tables } from "../../helpers/db.ts";
 import { stepsToDone } from "../../helpers/steps.ts";
-import { pick } from "../../helpers/tier.ts";
+import { full, pick } from "../../helpers/tier.ts";
+import { openDatabase } from "../../../src/node.ts";
+import { QUERIES as TPCDS } from "../../../src/loaders/tpcds/queries.ts";
 
 let db: Database;
 before(async () => {
@@ -70,31 +73,36 @@ describe("execution: a coordinator and workers", () => {
     assert.equal(new Set(first.map((e) => e.node)).size, 3, first.map((e) => `P${e.refs.pipeline}→W${e.node}`).join(" "));
   });
 
-  test("the protocol: AddSplits (k = 2 per worker and pipeline), SplitDone, ReleaseBuffer", async () => {
+  test("the protocol: AddSplits (at most 2 × cores splits per worker, of every pipeline), SplitDone, ReleaseBuffer", async () => {
     const { execution, state, rows } = await run(joinSql, joinOpts);
     assert.equal(rows.length, 500);
     const ms = messages(execution.events);
-    const pipelineOf = new Map<number, number>(state.splits.map((s: any) => [s.id, s.pipeline]));
-    const queued = new Map<string, number>();
+    // the splits each worker holds (given, not reported done): at most 2 of every
+    // pipeline together, on nodes of 1 core (here P1 waits for P0's runtime filter
+    // keys, so no two pipelines run at once; the coordinator's tests and X1 show the
+    // limit across pipelines)
+    const held = new Map<number, Set<number>>();
     const given = new Map<number, number>();
+    let filled = 0;
     for (const [i, m] of ms.entries()) {
       if (m.type === "AddSplits") {
-        const p = Number(/P(\d+)/.exec(m.text)![1]);
         const ids = [...m.text.matchAll(/split (\d+)/g)].map((x) => Number(x[1]));
-        const k = `${W(m, "to")}:${p}`;
-        queued.set(k, (queued.get(k) ?? 0) + ids.length);
-        assert.ok(queued.get(k)! <= 2, `${k} has ${queued.get(k)} queued`);
+        const w = held.get(W(m, "to")) ?? new Set<number>();
+        for (const id of ids) w.add(id);
+        held.set(W(m, "to"), w);
+        assert.ok(w.size <= 2, `W${W(m, "to")} holds ${w.size} splits`);
+        if (w.size === 2) filled++;
         for (const id of ids) given.set(id, i);
       }
       // a SplitDone shows twice: sent, in its process step, and handled, in its split_done step
       if (m.type === "SplitDone" && m.kind === "split_done") {
         const id = Number(/split (\d+)/.exec(m.text)![1]);
-        const k = `${W(m, "from")}:${pipelineOf.get(id)}`;
-        queued.set(k, queued.get(k)! - 1);
+        assert.ok(held.get(W(m, "from"))!.delete(id), `split ${id} was held by W${W(m, "from")}`);
         assert.ok(given.get(id)! < i, `split ${id} was given out before it was done`);
       }
     }
-    assert.ok([...queued.values()].every((n) => n === 0));
+    assert.ok([...held.values()].every((w) => w.size === 0));
+    assert.ok(filled > 0, "a worker was full");
     // one SplitDone per split, and every buffer is released in the end
     assert.equal(ms.filter((m) => m.type === "SplitDone" && m.kind === "split_done").length, state.splits.length);
     assert.equal(ms.filter((m) => m.type === "SplitDone" && m.kind === "process").length, state.splits.length);
@@ -596,5 +604,31 @@ describe("execution: one worker per node, a split per core", () => {
     assert.ok(waited.length > 0, "a probe split waited for the table being built");
     assert.ok(waited.every((u) => u.thread !== builder.thread && u.start < builder.end), "only while the other core was building it");
     assert.equal(key(e.result()), key(await db.compile(q, o(1, 1, { settings: { joinStrategy: "broadcast" } })).start().run()));
+  });
+
+  // loading TPC-DS takes about 25 s on a small machine: the full tier only
+  if (full) test("TPC-DS X1 at scale 0.01 on 2 nodes of 2 cores: no worker holds more than 4 splits at any step, across pipelines", async () => {
+    const tpcds = openDatabase();
+    await tpcds.loadTpcds(0.01);
+    const x1 = TPCDS.find((q) => q.id === "x1");
+    assert.ok(x1, "there is a query x1");
+    const e = kostka(tpcds.compile(x1.sql, { cluster: { nodes: 2, cores: 2, cpu: "model" } }).start());
+    assert.equal((await e.run()).length, 100);
+    let filled = 0, mixed = 0;
+    for (let at = 0; at < e.events.length; at++) {
+      const st = e.state(at) as any;
+      for (const w of st.workers) {
+        // what the worker holds: queued, and running on its cores at the time of the step
+        const holds = w.queued.reduce((a: number, q: any) => a + q.splits.length, 0) + w.running.length;
+        assert.ok(holds <= 4, `step ${at}: W${w.worker} holds ${holds} splits`);
+        // what the coordinator counts: splits queued on it, not reported done
+        const counted = st.splits.filter((x: any) => x.status === "queued" && x.worker === w.worker);
+        assert.ok(counted.length <= 4, `step ${at}: the coordinator has ${counted.length} splits queued on W${w.worker}`);
+        if (counted.length === 4) filled++;
+        if (new Set(counted.map((x: any) => x.pipeline)).size > 1) mixed++;
+      }
+    }
+    assert.ok(filled > 0, "a worker was full at some step");
+    assert.ok(mixed > 0, "a worker held splits of two pipelines at once");
   });
 });

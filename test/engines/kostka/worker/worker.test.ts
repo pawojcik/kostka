@@ -1,13 +1,16 @@
 // kostka's worker (engines/kostka/worker/worker.ts) on the simulated cluster: one
 // worker per node, whose memory share is the node's whole memory, and, on a node of
 // 2 cores, a split whose state doesn't fit fails alone: it fails on its own state,
-// holds no state after, and what the other splits of the worker wrote stays.
+// holds no state after, and what the other splits of the worker wrote stays. It holds
+// at most 2 × cores splits, of every pipeline, and asserts it on AddSplits.
 import assert from "node:assert/strict";
 import { before, describe, test } from "node:test";
 import { OutOfMemoryError } from "../../../../src/core/errors.ts";
 import type { Database } from "../../../../src/api/database.ts";
 import type { Execution } from "../../../../src/execution/engine.ts";
 import { SimExecution } from "../../../../src/engines/kostka/sim.ts";
+import { WorkerNode } from "../../../../src/engines/kostka/worker/worker.ts";
+import type { Assigned } from "../../../../src/engines/kostka/protocol.ts";
 import { tables } from "../../../helpers/db.ts";
 
 let db: Database;
@@ -54,5 +57,54 @@ describe("kostka's worker: one per node", () => {
     const held = [...st.memory.items, ...st.disk.items];
     assert.ok(held.some((x) => x.kind === "output"));
     assert.ok(held.every((x) => x.kind === "output" || (x.kind === "hash" && x.label.endsWith("(cached)"))), `only finished splits' pieces and tables are held: ${JSON.stringify(held)}`);
+  });
+
+  test("it may hold 2 × cores splits: the simulation gives it the coordinator's limit", () => {
+    for (const cores of [1, 2]) {
+      const e = kostka(db.compile("select count(*) from f", { cluster: { nodes: 2, cores } }).start());
+      assert.deepEqual(e.workers.map((w) => w.maxSplits), [2 * cores, 2 * cores]);
+      assert.equal(e.coordinator.settings.queueDepth, 2 * cores);
+    }
+  });
+
+  test("a worker given one split too many fails its assertion", () => {
+    // a worker of its own, which may hold 2 splits, on the node of a compiled query;
+    // its splits never run, so its ports are never used
+    const e = kostka(db.compile("select count(*) from f", { cluster: { nodes: 1 } }).start());
+    const ports = {
+      begin: () => assert.fail("no split runs"),
+      instrument: (_: unknown, i: never) => i,
+      instrumentSource: (_: unknown, i: never) => i,
+    };
+    const node = e.cluster.nodes[0]!;
+    const w = new WorkerNode(0, e.plan, ports, { memory: node.memory, disk: node.diskSpace, blocks: node.blocks }, node.memory.capacity, 2);
+    const splits = e.coordinator.state.pipelines[0]!.splits.map((s): Assigned => ({ split: s.split, attempt: 1, pieces: [], inputs: [] }));
+    assert.ok(splits.length >= 3, `${splits.length} splits of P0`);
+    const add = (xs: Assigned[]) => w.handle({ type: "AddSplits", worker: 0, pipeline: 0, splits: xs, filters: [] }, 0);
+    add(splits.slice(0, 2));
+    assert.equal(w.held(), 2);
+    assert.throws(() => add(splits.slice(2, 3)), /internal error: W0 got 1 more splits of P0 while it holds 2: more than its limit of 2/);
+    assert.equal(w.held(), 2, "it queued none of them");
+    // too many in one AddSplits fails too
+    const other = new WorkerNode(0, e.plan, ports, { memory: node.memory, disk: node.diskSpace, blocks: node.blocks }, node.memory.capacity, 2);
+    assert.throws(() => other.handle({ type: "AddSplits", worker: 0, pipeline: 0, splits: splits.slice(0, 3), filters: [] }, 0), /got 3 more splits of P0 while it holds 0/);
+  });
+
+  test("splits of two pipelines that arrive at the same time start in the order they were sent", () => {
+    const e = kostka(db.compile("select count(*) from f", { cluster: { nodes: 1 } }).start());
+    const ports = {
+      begin: () => assert.fail("no split runs"),
+      instrument: (_: unknown, i: never) => i,
+      instrumentSource: (_: unknown, i: never) => i,
+    };
+    const node = e.cluster.nodes[0]!;
+    const w = new WorkerNode(0, e.plan, ports, { memory: node.memory, disk: node.diskSpace, blocks: node.blocks }, node.memory.capacity, 2);
+    assert.equal(e.plan.pipelines.length, 2);
+    const [a, b] = e.coordinator.state.pipelines[0]!.splits.map((s): Assigned => ({ split: s.split, attempt: 1, pieces: [], inputs: [] }));
+    // P1's split first, then P0's, at the same time: P1's queue is made after P0's
+    w.handle({ type: "AddSplits", worker: 0, pipeline: 0, splits: [], filters: [] }, 0);
+    w.handle({ type: "AddSplits", worker: 0, pipeline: 1, splits: [a!], filters: [] }, 5);
+    w.handle({ type: "AddSplits", worker: 0, pipeline: 0, splits: [b!], filters: [] }, 5);
+    assert.equal(w.next()?.pipeline.index, 1, "the split sent first");
   });
 });

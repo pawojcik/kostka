@@ -91,7 +91,9 @@ function Square({ s, lit, hot, next, hover }: { s: Json; lit: Lit; hot: boolean;
 }
 
 function Cluster({ state }: { state: Json }) {
+  // the places of a worker, for splits of every pipeline: 2 × cores
   const k = state.queue_depth ?? 2;
+  const mine = (w: Json): Json[] => state.splits.filter((s: Json) => s.status === "queued" && s.worker === w.worker);
   return (
     <div class="qcluster">
       {state.workers.map((w: Json) => {
@@ -102,24 +104,24 @@ function Cluster({ state }: { state: Json }) {
         return (
           <div class={`qworker wk-${w.worker % 8} ${gone ? "gone" : ""}`}>
             <div class="row"><b class="qwname">W{w.worker}</b><Chip kind={gone ? "bad" : "ok"}>{gone ? "gone" : "up"}</Chip><span class="grow" /><span class="faint" title={gone ? `its node, node ${w.node}, was stopped` : `it runs on node ${w.node}; stop the node on the Nodes tab`}>{gone ? `node ${w.node} gone` : `node ${w.node}`}</span></div>
-            <div class="qqueues">
-              {state.pipelines.filter((p: Json) => p.status === "running").map((p: Json) => {
-                const queued = state.splits.filter((s: Json) => s.pipeline === p.index && s.status === "queued" && s.worker === w.worker);
-                return (
-                  <div class="qqueue" title={`the coordinator has ${queued.length} of P${p.index}'s splits queued on W${w.worker} (at most ${k})`}>
-                    <i class={`sw ${pc(p.index)}`} /><span class="mono faint">P{p.index}</span>
-                    {Array.from({ length: k }, (_, i) => {
-                      const s = queued[i];
-                      return (
-                        <span class={`qslot ${s ? `full ${s.ran ? "ran" : ""} ${s.attempt > 1 ? "again" : ""}` : ""}`}
-                          title={s ? `split ${s.id}: ${s.label}${s.attempt > 1 ? `\nattempt ${s.attempt}: ${s.reason ?? "it runs again"}` : ""}${s.ran ? "\nit ran; SplitDone is on the way" : ""}` : "an empty slot"}>
-                          {s ? s.id : ""}{s && s.attempt > 1 && <sup>{s.attempt}</sup>}
-                        </span>
-                      );
-                    })}
-                  </div>
-                );
-              })}
+            <div class="qqueues" title={`the coordinator has ${mine(w).length} splits queued on W${w.worker}, of every pipeline (at most ${k})`}>
+              {state.pipelines.filter((p: Json) => mine(w).some((s: Json) => s.pipeline === p.index)).map((p: Json) => (
+                <div class="qqueue">
+                  <i class={`sw ${pc(p.index)}`} /><span class="mono faint">P{p.index}</span>
+                  {mine(w).filter((s: Json) => s.pipeline === p.index).map((s: Json) => (
+                    <span class={`qslot full ${s.ran ? "ran" : ""} ${s.attempt > 1 ? "again" : ""}`}
+                      title={`split ${s.id} of P${p.index}: ${s.label}${s.attempt > 1 ? `\nattempt ${s.attempt}: ${s.reason ?? "it runs again"}` : ""}${s.ran ? "\nit ran; SplitDone is on the way" : ""}`}>
+                      {s.id}{s.attempt > 1 && <sup>{s.attempt}</sup>}
+                    </span>
+                  ))}
+                </div>
+              ))}
+              {!gone && mine(w).length < k && (
+                <div class="qqueue">
+                  <span class="mono faint">free</span>
+                  {Array.from({ length: k - mine(w).length }, () => <span class="qslot" title="an empty place: the coordinator may give a split of any running pipeline here" />)}
+                </div>
+              )}
             </div>
             <div class="qfacts">
               <span title="outputs the coordinator knows this worker holds">{gone ? "lost " : ""}{n(gone ? state.buffers.reduce((a: number, b: Json) => a + b.outputs.filter((o: Json) => o.worker === w.worker && o.status === "lost").length, 0) : held)} outputs</span>
@@ -270,7 +272,7 @@ export function QueryStateView({ state }: { state: Json }) {
     <div class="stack qstate">
       <p class="note">What the <b>coordinator</b> knows right after step {n(state.at)}, built only from the plan and the events it handled: which workers are up, which splits it gave out and to whom, every <b>output</b> (what a split wrote to a partition, and where it is), the partition owners and the runtime filter keys. A worker that is gone takes its outputs with it: the coordinator marks them <b>lost</b> and runs again the splits that made them, if a reader still needs them. Hover a split or an output for its lineage.</p>
       <section class="panel stack" data-tour="state-cluster">
-        <div class="row"><h4 class="grow">Cluster</h4><span class="note">{n(state.workers.length - gone)} of {n(state.workers.length)} workers up · at most {n(state.queue_depth)} splits queued per worker and pipeline · no new workers are provisioned</span></div>
+        <div class="row"><h4 class="grow">Cluster</h4><span class="note">{n(state.workers.length - gone)} of {n(state.workers.length)} workers up · at most {n(state.queue_depth)} splits queued per worker, of every pipeline · no new workers are provisioned</span></div>
         <Cluster state={state} />
       </section>
       <section class="panel stack" data-tour="state-pipes">

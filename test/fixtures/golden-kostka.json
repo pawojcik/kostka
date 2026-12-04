@@ -1,650 +1,650 @@
 {
  "0: select id, name from users where age > 40 order by id": {
   "steps": 14,
-  "digest": "3b2e2644d182fe96cb104ac286c42a83489bb2ef1769adaf7fd4215577f6e610"
+  "digest": "e924dbd83135f0d8a997ada456c5fdd570fe79036a6dab0bdae18b514f90bd19"
  },
  "0: select id, amount from orders where amount between 100 and 200 and status <> 'new' order by id": {
   "steps": 32,
-  "digest": "4529c1e0e80e575a2738e63b41d4520bfb3fcedbe42e21d91c63eeef50e58758"
+  "digest": "c313ee3d9f13892fe5122eff59c4a7b130a5b7224daec2c4ea038439217bcdfc"
  },
  "0: select status, count(*) n, sum(amount) s, min(amount) mn, max(amount) mx from orders group by status order by status nulls first": {
   "steps": 39,
-  "digest": "359a07014bcf144c2a5fbb092b2d6153de89ed6001caad02598df769f20ea1c2"
+  "digest": "214863b2312baf0ba07612b99ab91cf8bfb7cb51003463bdf28a529dfad8c727"
  },
  "0: select u.id, count(o.id) n from users u left join orders o on o.user_id = u.id group by u.id order by u.id": {
   "steps": 46,
-  "digest": "12772f5423c14f27a0789da05f02ad3dbcf85867d6046a129c49c60ea7c2ace1"
+  "digest": "8ee752ddc0e09afa3935760767ae92f13d5038bf6e4a44ede4c14027c4fb2f79"
  },
  "0: select country, count(*) from users group by country having count(*) > 5 order by country nulls last": {
   "steps": 21,
-  "digest": "82aa6c446f9c5085bce9acca4f086d378c5630295ea926e6550f26cc20101085"
+  "digest": "ddcec094bf1975767945f1a78dce45b5e4ef4bba84dcbc66d31e896aaa7f74ce"
  },
  "0: select user_id, avg(amount) a from orders group by 1 having a > 200 order by user_id nulls first": {
   "steps": 39,
-  "digest": "5b99e9581f07db2f2549942287b38f8851ea78e35865c106fe303ec8b37804d7"
+  "digest": "b871b35451d63058f1d53e3f73672808d32965f4ec717096867210644c2c058f"
  },
  "0: select country c, count(*) n from users group by c having n > 5 and c <> 'DE' order by c nulls first": {
   "steps": 21,
-  "digest": "e755eda0f181b887a2cac986e7e49251c634f7fbfae69ab2f104b0a2f1a079c7"
+  "digest": "68554ac29389796e573494402884823acad827a6427ac18cc97a067733564ca6"
  },
  "0: select status, sum(amount) total from orders group by status having total > 1000 and count(*) > 10 order by status nulls first": {
   "steps": 39,
-  "digest": "73219176c667c6ba27f118f022317f445d528bd6729d1a107d5cf83995c311af"
+  "digest": "fc23f9e1a0e53a2f4083a55850ff7aacf409a640ec0e57a7fcc0997a0a13a301"
  },
  "0: select o.id oid, u.name uname from orders o join users u on o.user_id = u.id where u.country = 'PL' order by o.id desc limit 15": {
   "steps": 39,
-  "digest": "7e8da5f4d593a5c7b453423fa0fbe724f3aac1eab50e9b823086895b0e0f2c11"
+  "digest": "ee851606f74d62e86d04e85ce29878b6a3511d60c0f8fbe76bf18ad44fbef6f9"
  },
  "0: select id from orders where status in ('new', 'paid') and item is not null order by amount desc nulls last, id limit 7": {
   "steps": 32,
-  "digest": "96c7c3075e0b18ccb14435add8b5fe97fb77468b633de403a9d0f06789d26774"
+  "digest": "d469e2b6582ef3abbb3972f37a06b4f23644614ff1d6386591c04eba16d0b3c8"
  },
  "0: select distinct status from orders order by status nulls first": {
   "steps": 39,
-  "digest": "e80d9199b671b75836a6664fcf3fee28c31b5a9b21f639dbf510b617090610c2"
+  "digest": "bbc027030a8ed0a06fe8b14e0d3c220e47fe01a9f6e6d82b8236766a6aaf16af"
  },
  "0: with big as (select user_id, sum(amount) total from orders group by user_id) select u.id, b.total from users u join big b on b.user_id = u.id where b.total > 1000 order by u.id": {
   "steps": 46,
-  "digest": "674abd46ad19e368d97f0d7dd3c447b065cdb0db34ea8668554ab0ffee5b8c5e"
+  "digest": "fc84b15b85df955d47f5e753f94426934fa56ccbef27bf0e3828f691e2fe159a"
  },
  "0: select o.id oid, i.name iname from orders o left join items i on o.item = i.id where o.id < 50 order by o.id": {
   "steps": 19,
-  "digest": "d8ac715f51d95b4bf24f64bcf7a47d129d70e6d112b054e277ced91fe5b0b75a"
+  "digest": "2139bef21f769c6bbf905d5265e13026ea13ca60119de4c341aa0badb86e05e2"
  },
  "0: select u.id uid, o.id oid from users u right join orders o on o.user_id = u.id where o.id < 40 order by o.id": {
   "steps": 21,
-  "digest": "a39ad713dd991398c62ba4eba9684accce32b833c994f5c0a5fbde420f401ec4"
+  "digest": "0c480db388eda7aa265de7dafe2a415b9aa9d7244100fafadf3d737271cd7a8a"
  },
  "0: select x.status, x.n from (select status, count(*) n from orders where amount > 50 group by status) x where x.n > 10 order by x.status nulls first": {
   "steps": 39,
-  "digest": "2a5c23c8ba748c3dc6497014a493a8678578f79d9fdbb185c03debea30cea760"
+  "digest": "e38ed926e3e315b6268042cd1d7c96e7ff749130997516618acfe1cf8f9d6b02"
  },
  "0: select id, case when amount > 250 then 'high' when amount > 100 then 'mid' else 'low' end from orders order by id limit 30": {
   "steps": 32,
-  "digest": "c7987ae7bc1948ddc648081c60759b69af50ede6286c205ad819e4bad74273df"
+  "digest": "52c2ae5c5131d33d2c61c1a9cad14dc66dda2f2f9999c74e0fa0c10ddec5d456"
  },
  "0: select u.name, sum(o.amount) from users u, orders o, items i where o.user_id = u.id and o.item = i.id and i.weight > 2 group by u.name order by u.name nulls first": {
   "steps": 51,
-  "digest": "13658212ab2910fe29db0bd7003575d7f64c500f31649d577eace24f2c2a9165"
+  "digest": "0de5a1139b3f26be47a1362d1548281042e21f2f99c4677b9361e2541946fd4c"
  },
  "0: select count(*), count(age), sum(age), min(name), max(name) from users": {
   "steps": 14,
-  "digest": "4851f45ff1c82669475e75cc80856b99a4969709a5f2846f1d1f21fa6ce34e76"
+  "digest": "4449ae2c08c5a717ca7c2af8b98927c866fab72ae14df373f3b5a96461ca24ef"
  },
  "0: select count(*) from orders where user_id not in (1, 2, 3)": {
   "steps": 32,
-  "digest": "6884413a999a7a5f3438798789f63683f1737db00e84de00c0cdf9f30e605731"
+  "digest": "f9b36ffd0de335d29607717984c4d8567f73ea07a12b77c8a22ef1f998c68945"
  },
  "0: select id, coalesce(name, 'none') from users where id <= 10 order by id": {
   "steps": 12,
-  "digest": "4fa7ce1099b312571305e0be0ace95e43ef766f7e4bbb7bbba38560254f96879"
+  "digest": "15929bba2d30a488bac24d6cca688ae7fabcf3c203f5be88841861b078650d25"
  },
  "0: select status, count(distinct_users) from (select distinct status, user_id distinct_users from orders where user_id is not null) d group by status order by status nulls first": {
   "steps": 46,
-  "digest": "5fe3c613ca607295198eb93e4971344728c991051f276a7e91403fab41e8c82c"
+  "digest": "c795ce1ea194bfe067c47a1fea4266bf7e86a5161cce17651eb91edc14a1294c"
  },
  "0: select a.id aid, b.id bid from users a join users b on a.age = b.age and a.id < b.id where a.id < 20 order by a.id, b.id": {
   "steps": 19,
-  "digest": "bfb4d9c5b1224520f4f99ba46d8a1437cf0f2958a89207b3ea6b896c3e49a809"
+  "digest": "76bb6491d2c308eae979948d0888405cc06a12eaa7623b3b09c9253f4e44dbba"
  },
  "0: select * from orders where amount > 400": {
   "steps": 27,
-  "digest": "b62e13f038a60843f6dba5f8504eb5c04554c3548970b0ccf985d5afda813621"
+  "digest": "7fa3c7464213318317643f75a898d3c1f652d067bd94ee4f30c46ce97a5f47fe"
  },
  "0: select o.status, u.country from orders o join users u on u.id = o.user_id": {
   "steps": 34,
-  "digest": "216e43d1fdd7801701e580bb5cbef577c09b03c071f47ec871cb50fb7da6ba92"
+  "digest": "10ec4c8d262364869c1b47b972d7c31ae7daaab048edead5c8a1f9bb726d016f"
  },
  "0: select user_id, item, count(*) from orders group by user_id, item": {
   "steps": 34,
-  "digest": "70e209667ca4c98b75bdcb2844f01c19ab615161e4d8a1f506644324e4a99193"
+  "digest": "39c2da5f588a6131a80815b188b3b58e60619c499c3480d1ec3440d4ebe4ccb4"
  },
  "0: select u.id uid, i.name iname from users u cross join items i where u.id < 4": {
   "steps": 12,
-  "digest": "3f9a2c5145eea25cf55f4b910666b81fd5e32cdd973566e96dd849701f64931d"
+  "digest": "154adc6050c4dc54947c2109ef1a4116646b6b529ca5784dee3365e986007f67"
  },
  "0: select * from users where name like '%a%' or age < 25": {
   "steps": 9,
-  "digest": "d5c39aef00392cb5d7dc146a0c1919d7e9c07a7720bb8a8c7f9d22332d01b16e"
+  "digest": "e7f87697289df23e3366164029c95cac73fdc91aacabd0c80a2c8c763592f6fc"
  },
  "1: select id, name from users where age > 40 order by id": {
   "steps": 15,
-  "digest": "a9a9198e11d143f774e072af2d1a1b86801b2e58e7a41fcd39b338cfc043e37d"
+  "digest": "0873479e4ba17a808dd23ee248e0dd72b83803368e8498a1405827be64ab5c94"
  },
  "1: select id, amount from orders where amount between 100 and 200 and status <> 'new' order by id": {
   "steps": 34,
-  "digest": "bcf7e822de8e019d8619d4adea09e250177647a6278aa82ba66428ebb51b4b17"
+  "digest": "c433f03ddaca95da2dca0308287c102b0cb7b40a9e260307b31d306514b5ccc7"
  },
  "1: select status, count(*) n, sum(amount) s, min(amount) mn, max(amount) mx from orders group by status order by status nulls first": {
   "steps": 39,
-  "digest": "8cbd6c4bf09f76825f4e436dabe406a8b09f9931c01c51e6b81aebe53f8f8579"
+  "digest": "aaccd0821a51fad58b730e0c497a60de05dd6a854bf60d5b4f8e9912ad625948"
  },
  "1: select u.id, count(o.id) n from users u left join orders o on o.user_id = u.id group by u.id order by u.id": {
   "steps": 53,
-  "digest": "263b51764e3051ee4f9f48ba398bb95edd7df064de6844a10687fc9153960013"
+  "digest": "c008efa02b0dfcd89404effd5f13358a41b63c0f9f71b7ca2ab76b72ba5bab39"
  },
  "1: select country, count(*) from users group by country having count(*) > 5 order by country nulls last": {
   "steps": 23,
-  "digest": "70e543d7d3814ccba2edf56088d46b2e2ff8f5e43fd7cad2ca1de7ecd8705e0a"
+  "digest": "15381f9396fa2f52827416db45639db307a69fbd14ec7e3efe650e8c07d8c5a4"
  },
  "1: select user_id, avg(amount) a from orders group by 1 having a > 200 order by user_id nulls first": {
   "steps": 45,
-  "digest": "aba40856137b439af85038400310a5ad3af5d6af7ae6936f9244d1b7e8e6e17a"
+  "digest": "63e6b60ec64ac2cf59615f138d97dccc8cfae9015945442b33f89ac58804ce63"
  },
  "1: select country c, count(*) n from users group by c having n > 5 and c <> 'DE' order by c nulls first": {
   "steps": 23,
-  "digest": "c277d7089f0d88f5c4f26d98783f4713904e0b1316b6fbb50715f9f4c28e58e9"
+  "digest": "93b27b65bee372d017bbcab7402bcc56a5393540e5ff357cad965c0d1206b112"
  },
  "1: select status, sum(amount) total from orders group by status having total > 1000 and count(*) > 10 order by status nulls first": {
   "steps": 39,
-  "digest": "4733ec67e0217d52e7443e60b5393aea2bc4e04728128268bdeff1fd6f21e095"
+  "digest": "8d8b65d4534e84ca449b6e944131db0fe3d27d438408679fea31992532051f7f"
  },
  "1: select o.id oid, u.name uname from orders o join users u on o.user_id = u.id where u.country = 'PL' order by o.id desc limit 15": {
   "steps": 42,
-  "digest": "833f4dae17e69ed0a5ae4ce3301e4603a2e43ad015e84a7ea619d85841060484"
+  "digest": "1da84f4c6ea7d621002836143da446613306b931f9be7cde63a43c153cda7180"
  },
  "1: select id from orders where status in ('new', 'paid') and item is not null order by amount desc nulls last, id limit 7": {
   "steps": 34,
-  "digest": "e5e85868f29a4e42263471062de3f8d9f8a78904607e2baebbd4a129f5d03a94"
+  "digest": "83d0f923f0c91b613ee9a3a7396a395269d8f624848ff2f2f20a243ce8b6dfd8"
  },
  "1: select distinct status from orders order by status nulls first": {
   "steps": 39,
-  "digest": "eca936ef785ad440072c05d96037862d42f5246357d6ee3376bc0c09ff9be1ec"
+  "digest": "9815a598414f7fd8f820968cded3038efe0fef8fd7eb5da834a6cfd0387d45e4"
  },
  "1: with big as (select user_id, sum(amount) total from orders group by user_id) select u.id, b.total from users u join big b on b.user_id = u.id where b.total > 1000 order by u.id": {
   "steps": 53,
-  "digest": "49ed36f7abb9771a7bc90158e813eb1f61666cbdd4361ce62c5b9e7350ce408b"
+  "digest": "e4734e24c79f4773981b2ac88b4228dcaf013b5fd0b57660a57aaed68b7bc230"
  },
  "1: select o.id oid, i.name iname from orders o left join items i on o.item = i.id where o.id < 50 order by o.id": {
   "steps": 20,
-  "digest": "b25e2bbe374c1b9a8b94f4d9b95ef36b4d65051de03278d0775b45b1bc5d616d"
+  "digest": "26a095e7477f13e4a3f0c2c9c8cb3b9ebaccdb9b359496ae9e50992c46e968e8"
  },
  "1: select u.id uid, o.id oid from users u right join orders o on o.user_id = u.id where o.id < 40 order by o.id": {
   "steps": 23,
-  "digest": "fa114eb284ebd02ddff8504175dfecf909348f30d3ba7781ad3ec63bbaa79da1"
+  "digest": "67d14e1a8ba1672c9f0dacc659705f62587f96e5e4973fd7722b274e90d7b61d"
  },
  "1: select x.status, x.n from (select status, count(*) n from orders where amount > 50 group by status) x where x.n > 10 order by x.status nulls first": {
   "steps": 39,
-  "digest": "fa3e953b066c87702cfaf94980632fb105931100f5446e8e11646b78f24976ce"
+  "digest": "f3cca089351f65930ba1fa95ca4ed057ef8c91b38f7aafe0cbe20fc5c72f8d65"
  },
  "1: select id, case when amount > 250 then 'high' when amount > 100 then 'mid' else 'low' end from orders order by id limit 30": {
   "steps": 34,
-  "digest": "7f577c58dd71986518bbb2153df8d29e1ade1017bcf0342646040adc1fa39153"
+  "digest": "80248aa82e6e5a87ea6cb00e18b25f7c7af1dd4c02643d571c1674881d93f3ca"
  },
  "1: select u.name, sum(o.amount) from users u, orders o, items i where o.user_id = u.id and o.item = i.id and i.weight > 2 group by u.name order by u.name nulls first": {
   "steps": 58,
-  "digest": "2c31823f0f2ce2959656418523f42bd5e0f5c182f028cf6930425d554272c6fc"
+  "digest": "a1ae2b8de58dbcc6364a0faf8dd42f5a023c73e972eaa75f940625c36db60473"
  },
  "1: select count(*), count(age), sum(age), min(name), max(name) from users": {
   "steps": 15,
-  "digest": "9d67ebc938681b5f374f9a98acf17927104cb739cf16066fe75836c8dbb1f50d"
+  "digest": "e0735f675933de0b0348d2d6dab21eac861492d2297849dfba9fd59634d19a14"
  },
  "1: select count(*) from orders where user_id not in (1, 2, 3)": {
   "steps": 34,
-  "digest": "a12be6d6a7ee80d1b186f807476f88de236a11073956f689dfd3907a4134fe4a"
+  "digest": "b27c81ec4c68cd8e6ad09a672e6ccf9aafd4541ab00c41ff5d54612c054a75b6"
  },
  "1: select id, coalesce(name, 'none') from users where id <= 10 order by id": {
   "steps": 12,
-  "digest": "91fcb0f81fe439ed7228aa000f6a382991546d65d45cbb13c19817e1835d9b82"
+  "digest": "7d793f5452ebc1695f8d451ad13dd480e767eae5f1277d6024e7c81ab9fa2619"
  },
  "1: select status, count(distinct_users) from (select distinct status, user_id distinct_users from orders where user_id is not null) d group by status order by status nulls first": {
   "steps": 50,
-  "digest": "efda3074700eba2de25bbaa9af4d099445de91d8548b4fe95657d9d8b3aa08a7"
+  "digest": "a988725266a13ffe55e39e25ad9bf126ff042a38536038cd8da8bc90c18d1359"
  },
  "1: select a.id aid, b.id bid from users a join users b on a.age = b.age and a.id < b.id where a.id < 20 order by a.id, b.id": {
   "steps": 20,
-  "digest": "557d7218710334c3bf8f5bf688af955f3c57d081ae375afa30954a50d32e3a27"
+  "digest": "74a72bbe4d7a3ae2df20c1a92690159d374d9b17efd699d282a68fd4a0c3d349"
  },
  "1: select * from orders where amount > 400": {
   "steps": 29,
-  "digest": "56133673f09a32f9de5adad226d60b7c01992c04ae9098721e0fb4f0667d78ed"
+  "digest": "1214f94d2ef5147867cc094c43724246a9a71ff6098ae5a25458a97a27a59058"
  },
  "1: select o.status, u.country from orders o join users u on u.id = o.user_id": {
   "steps": 37,
-  "digest": "252b377f9745b135da81a31a53dafb94d69e169081679392b336c4c69bd9ad7c"
+  "digest": "fa6c2c7a5baca42a6598c1f0a0a601da534abecffbc98f26511da1438388ec80"
  },
  "1: select user_id, item, count(*) from orders group by user_id, item": {
   "steps": 40,
-  "digest": "213f3054e6d6a1b05f2537c7e95e50b707aa13199b72043d6994b4f95d0a3cb4"
+  "digest": "fd745bfabeef569054f9d0494dc4ba5fee3f52a678f02f6b084c1eb59535655e"
  },
  "1: select u.id uid, i.name iname from users u cross join items i where u.id < 4": {
   "steps": 12,
-  "digest": "e58e6c074509308fec067316daca907fc9902476cae3a04ea063fa7389926fcf"
+  "digest": "00ffc6ca1aecca5330836effa070e71adb0dbf753ea1673f10756058d890de80"
  },
  "1: select * from users where name like '%a%' or age < 25": {
   "steps": 10,
-  "digest": "802b2cbf5068c4f0864f9ce31c36319c4655db5111aed991b889b2d9a6963d66"
+  "digest": "d82f1009e6b2d5544471e0ecc2c95f59b2a66666d69033ceec4c55bd0e6c1dd9"
  },
  "2: select id, name from users where age > 40 order by id": {
   "steps": 15,
-  "digest": "c8e13396f8e58d7e80e7ab4b891065085d5d490857fafef796b1adc58c2d6845"
+  "digest": "e12b76d14adbba2ac26f716f5f39fd6d8a1a48c57545b457cb807069aabb6272"
  },
  "2: select id, amount from orders where amount between 100 and 200 and status <> 'new' order by id": {
   "steps": 35,
-  "digest": "2ec866e9812d536afa3a5781fe8479b385983b3bdd5c409c19a4c037c0d7cea8"
+  "digest": "012581e100352b4dbcb1da69531adc05c6119c3ce3ce7c8b039aea2aa764597d"
  },
  "2: select status, count(*) n, sum(amount) s, min(amount) mn, max(amount) mx from orders group by status order by status nulls first": {
   "steps": 43,
-  "digest": "8914ade2e3a60be3bcff6c4728b660846bda76482d2d959fe7d2c038d2e94ead"
+  "digest": "6b57554e6958525275414f8ef1c07c2aa66bcf0e6938a6639a40b1892d5da44e"
  },
  "2: select u.id, count(o.id) n from users u left join orders o on o.user_id = u.id group by u.id order by u.id": {
   "steps": 83,
-  "digest": "4b991aa5997132f8c6b5e193aecbd6e8cf20620aaba379803dd1f001851a9606"
+  "digest": "9a1d87088ec4d869bb44a38d11477aac2c456d6da91782f941ed520fbe3e2155"
  },
  "2: select country, count(*) from users group by country having count(*) > 5 order by country nulls last": {
   "steps": 26,
-  "digest": "518944b3c0b3e5fdefefbd9f7b581483d8a99c7d6e4dcc2e392a4f9cb28e65e2"
+  "digest": "ec5fba6871e0af3c0179a35e0ba9fdfa78b594a153555ef671f16d9159ff9e71"
  },
  "2: select user_id, avg(amount) a from orders group by 1 having a > 200 order by user_id nulls first": {
   "steps": 50,
-  "digest": "54062fc82fb93dcfe62aad50e575fcf59554b85514957301f90f66bed6c41fad"
+  "digest": "16548ce1775d140b36c67c551c3398cfbf587b76481a4717dd2f82697ae2c5d0"
  },
  "2: select country c, count(*) n from users group by c having n > 5 and c <> 'DE' order by c nulls first": {
   "steps": 20,
-  "digest": "8ab9c39c41849f69512c5729eedff86e222592c421c4dd082d2411ecc470fc9e"
+  "digest": "7c6c0b6e60f9b2a1f535c9e7401b4aa63369614810631a1f9309e6b5d2ab5d55"
  },
  "2: select status, sum(amount) total from orders group by status having total > 1000 and count(*) > 10 order by status nulls first": {
   "steps": 43,
-  "digest": "ae34a1fcbcc2d600a68ba60680842939de61625266b2b36cfce401578e0d32b9"
+  "digest": "721d961cf9fb506a94c2c9e455731d6b539585597e1cc5da4b3bd44c9b1d8d61"
  },
  "2: select o.id oid, u.name uname from orders o join users u on o.user_id = u.id where u.country = 'PL' order by o.id desc limit 15": {
   "steps": 149,
-  "digest": "0430023a0b0f64487907780663cfcd86f40654b137d25ee64d9e2f2de73ff29a"
+  "digest": "ab3e79f31072e957f707cadab8a65f35c681b56daaa0afd4e05f24e798f7fd25"
  },
  "2: select id from orders where status in ('new', 'paid') and item is not null order by amount desc nulls last, id limit 7": {
   "steps": 35,
-  "digest": "1ba02cf43aff38d7522aff0521638db8baa71417ae9e9bf469347b198744e5c8"
+  "digest": "8833c1c4de5c5673921e2e3b635a211bc96e106cba5e19c4606725cce9faf134"
  },
  "2: select distinct status from orders order by status nulls first": {
   "steps": 43,
-  "digest": "e5bdff5e74838fe683e0b876663b802f4d966c18ebd7a77faddf94d7ee8724fb"
+  "digest": "27593bcff178f259c612b5d573cd2d47afe37b807e4d7019c8a9d6ea5536e81f"
  },
  "2: with big as (select user_id, sum(amount) total from orders group by user_id) select u.id, b.total from users u join big b on b.user_id = u.id where b.total > 1000 order by u.id": {
   "steps": 82,
-  "digest": "af62c8ff761ba8e845794a042b9b846fcfb650255ed70a77e0076275913598c2"
+  "digest": "087cefb565f66669bfb05b2783be55925adbea69d81408f28b90c4b76f1461dc"
  },
  "2: select o.id oid, i.name iname from orders o left join items i on o.item = i.id where o.id < 50 order by o.id": {
   "steps": 38,
-  "digest": "7d75327bf4019d3795e62b42e44c02a9b2d264f6db9d325f615b48871f5c1dbe"
+  "digest": "2c3f47cf8f9bf201281fc3963223238c6272d7b4e8fa8cac4e2fab4e37cdb329"
  },
  "2: select u.id uid, o.id oid from users u right join orders o on o.user_id = u.id where o.id < 40 order by o.id": {
   "steps": 38,
-  "digest": "58227e0945af899a1ef61eb2ee1d2e08339dd771a81ce61cb2d07ccd6b582a72"
+  "digest": "f7996e88af94420fe7c102dd7c5e66975464fc2f6e09dad628176f03e66c5bcb"
  },
  "2: select x.status, x.n from (select status, count(*) n from orders where amount > 50 group by status) x where x.n > 10 order by x.status nulls first": {
   "steps": 43,
-  "digest": "176a79a7bfe955821a371dda093428c2c45532ec724516e7fb9472947c2a1504"
+  "digest": "b83e1dcf64f611c774d94ccdc5edd66f2bbf1a76affe9dd34174304a2553d864"
  },
  "2: select id, case when amount > 250 then 'high' when amount > 100 then 'mid' else 'low' end from orders order by id limit 30": {
   "steps": 35,
-  "digest": "079da9da78049fbd9a2a66f35137e535bf595c8d6198fdd08b5f0750a06ac4c2"
+  "digest": "d2afa73aab6615ba8cd1e99a72e8c282374fdaffa01950a3a273bbeb19e983ac"
  },
  "2: select u.name, sum(o.amount) from users u, orders o, items i where o.user_id = u.id and o.item = i.id and i.weight > 2 group by u.name order by u.name nulls first": {
-  "steps": 211,
-  "digest": "0d41915b14c377548e7126fc0eea597410eedcb5f8cc99d102b4ccac8e9a71e2"
+  "steps": 214,
+  "digest": "a5731f1a2f430294e0bedecc23fc2d8a0e370c772ca02037933993e8e30e3cb8"
  },
  "2: select count(*), count(age), sum(age), min(name), max(name) from users": {
   "steps": 15,
-  "digest": "6c53c9467b2efde474d75ea26c10cd52b13109e9512abfc924686bde9f58a8de"
+  "digest": "f04c304b6399d29c8e76a05f3e57fad379d716910193470ba9007ecbcc2ba502"
  },
  "2: select count(*) from orders where user_id not in (1, 2, 3)": {
   "steps": 35,
-  "digest": "4d41a1055b6f44029a0f0d931c0a13990ecd85e2f02e6544a8014873fdc60886"
+  "digest": "4685f1b13370424d106284edc55d762e468883e769d37803463aada40a5bbcb2"
  },
  "2: select id, coalesce(name, 'none') from users where id <= 10 order by id": {
   "steps": 12,
-  "digest": "daeb85ec4a34deaa94575e1eb5483bf76e8534f1652e6687da895039aeafb370"
+  "digest": "54deb15919654e26593efe7b0542fcbb011843bd2ec5e4b26b88daddd32607ca"
  },
  "2: select status, count(distinct_users) from (select distinct status, user_id distinct_users from orders where user_id is not null) d group by status order by status nulls first": {
   "steps": 59,
-  "digest": "a1a450eb79286686352cfc04987cc3f949aec38048f1edd08f510c97d654259e"
+  "digest": "396d8d26301f514a6fee2d29b46e45cf4a2328dea839cf7f0e31b544edae62a8"
  },
  "2: select a.id aid, b.id bid from users a join users b on a.age = b.age and a.id < b.id where a.id < 20 order by a.id, b.id": {
   "steps": 35,
-  "digest": "415226492e021fc2fb1715a1b0b1f3f5713fdee9f99d7192e994e3c91989d9aa"
+  "digest": "fe9e220503a773cc9566ea27bbe5206c29a0520d9e6f07ca7776318b1c79bad9"
  },
  "2: select * from orders where amount > 400": {
   "steps": 30,
-  "digest": "2c5be5a435aa72edec506704e9e4fb41390107a30785159fcf13fa4fa4a52c9a"
+  "digest": "369fdbed93f9bc3c5dc25315218ad9dda54527e15a67a7741d5a2ad2da70a55b"
  },
  "2: select o.status, u.country from orders o join users u on u.id = o.user_id": {
   "steps": 144,
-  "digest": "9ed4d17be32dea0617cb61bcbfca8d93cb4b9b86de162cce6e0c535515c3de99"
+  "digest": "29a6263f7e7d285d6c79747cd6f49018bcd9b81657a4655d7e694eb0ba5fd447"
  },
  "2: select user_id, item, count(*) from orders group by user_id, item": {
   "steps": 45,
-  "digest": "9f99ae371eac38480c7d6aa42943190a1802d1fcca2cd0c61ff229761834429c"
+  "digest": "dd23de62769372aa602e8d33e7b12d0273ee11bb95200191e9316d00a839c247"
  },
  "2: select u.id uid, i.name iname from users u cross join items i where u.id < 4": {
   "steps": 12,
-  "digest": "dec7b89ae6910cc584d564d3fd8538eece757f41e7159a20a613939147e51edc"
+  "digest": "85e7ee65ba88e024ffc834f3f9b700655ee5e7fcd862f020cfd6b1a16d4a2af9"
  },
  "2: select * from users where name like '%a%' or age < 25": {
   "steps": 10,
-  "digest": "df2611aa2ef0dc0e99590b8fcfa78dfe1c6266bfa745f4a71b91941a7abe6c84"
+  "digest": "a86b881de1eca2de192ae7e9632084812e74d910a1985a93b9dc1181a7fd064a"
  },
  "0: select id, name from users where age > 40 order by id · 2 cores": {
   "steps": 14,
-  "digest": "a6e7b2c2d77e766367290cc3394b7a009823198115c1d9b6de2c61aa2c92d056"
+  "digest": "9fda1d088ffcffcc53eaf4c88ef3f4d2811d87214e797f74c8971d82fd670263"
  },
  "0: select id, amount from orders where amount between 100 and 200 and status <> 'new' order by id · 2 cores": {
   "steps": 32,
-  "digest": "5852426ea1b5f0c36d8022644050b2be0ccea6c0b5bb6a9f09ea9bf0ace2d7cf"
+  "digest": "2c4871c890771165d61ca0b668a44f9c5d5b46872b00edef23726c8039057b45"
  },
  "0: select status, count(*) n, sum(amount) s, min(amount) mn, max(amount) mx from orders group by status order by status nulls first · 2 cores": {
   "steps": 39,
-  "digest": "775a732b067b2f9d8a0ed3365973fdf21bd25ca615dba45787fc31fc4e1aaf4c"
+  "digest": "cdeaa9cec492ca3ad8c2bf79a6a93b16a3497818062fbfbfdf14334fe3ec7ab8"
  },
  "0: select u.id, count(o.id) n from users u left join orders o on o.user_id = u.id group by u.id order by u.id · 2 cores": {
   "steps": 46,
-  "digest": "b9083e3b187d7980213e710f69e8f2ca7cc94e76f9350eff9cffc8cbb7ef9471"
+  "digest": "832e21a34798a7224d542645ccd617ce0b9c94518969baaef9fbc8a74d244a02"
  },
  "0: select country, count(*) from users group by country having count(*) > 5 order by country nulls last · 2 cores": {
   "steps": 21,
-  "digest": "a07955e498a03ad5a94b55fd0a3ed13c0fcbbeec18698125bc2789f7df70d266"
+  "digest": "87753cd85fe3d00c80a24993f041afafc2553449be9e037c66e22496c7127639"
  },
  "0: select user_id, avg(amount) a from orders group by 1 having a > 200 order by user_id nulls first · 2 cores": {
   "steps": 39,
-  "digest": "78190f994845c016c4458a916a572ee97f919344d53afa1045d3029c5e4ae2fe"
+  "digest": "6ea929d31618b0a1ec520c0bab27f090f350a78e7b3ccb976272ff1f2f795fec"
  },
  "0: select country c, count(*) n from users group by c having n > 5 and c <> 'DE' order by c nulls first · 2 cores": {
   "steps": 21,
-  "digest": "6ac2c8a85861a48417c4d66eb9b705a58c64de5b282857549236e2eb4dc11dda"
+  "digest": "f0907aa7b033120c23b4f55ae7c06b5f81097f2c151946f9c5493d2499f44da5"
  },
  "0: select status, sum(amount) total from orders group by status having total > 1000 and count(*) > 10 order by status nulls first · 2 cores": {
   "steps": 39,
-  "digest": "fabad2422748c7ccbde75e6a868be639b6f2e762ff413738d357e0e7612fb4bc"
+  "digest": "1abfbea08207aad4469c1d2337f687cb304f540f9b69951931360c840b714757"
  },
  "0: select o.id oid, u.name uname from orders o join users u on o.user_id = u.id where u.country = 'PL' order by o.id desc limit 15 · 2 cores": {
   "steps": 39,
-  "digest": "eb80787e2c2d3a3fce627b854921a03599e9205c51b3e6d6f104f7b61fcb8729"
+  "digest": "93d57a6d940db2d614e1d04f0c7d8fa3a4fd14293f0f88af0c3957545afceb91"
  },
  "0: select id from orders where status in ('new', 'paid') and item is not null order by amount desc nulls last, id limit 7 · 2 cores": {
   "steps": 32,
-  "digest": "61c74f59144b804d061f08bbf117606fab5425ad07e11efad0825291ce447c19"
+  "digest": "5158b8b8f0ad7b4759c35293e362787bfe15df4797d18cf31ea56989f51bf152"
  },
  "0: select distinct status from orders order by status nulls first · 2 cores": {
   "steps": 39,
-  "digest": "5cd2cf7a47dc0e0d0ba3de1d84fbe0b1ac41216100ff3cb0865ba88b763490b8"
+  "digest": "61e5722f34ccd534795066cfe18337a9f2f55bf103859c79978cf80d01722a0a"
  },
  "0: with big as (select user_id, sum(amount) total from orders group by user_id) select u.id, b.total from users u join big b on b.user_id = u.id where b.total > 1000 order by u.id · 2 cores": {
   "steps": 46,
-  "digest": "6d1fbad7c20ae7ea6b027073f33c0456d2c5a5f4d63846f74abe4b8c0ed0efac"
+  "digest": "087e13d1135c7ba217fff4dae7a1d1693d9aa9322879a8a9b5ec200c703dd6c0"
  },
  "0: select o.id oid, i.name iname from orders o left join items i on o.item = i.id where o.id < 50 order by o.id · 2 cores": {
   "steps": 19,
-  "digest": "b42dd2d8204fa3621f14997a4f2568cf5436b3375b0062a0886f20154bad1b79"
+  "digest": "281f0aef3e563bb07d60a9c9553f42a0b363af95fd4f2713f1b813e289f1e8bc"
  },
  "0: select u.id uid, o.id oid from users u right join orders o on o.user_id = u.id where o.id < 40 order by o.id · 2 cores": {
   "steps": 21,
-  "digest": "e00dd979656124fe2f7f7c6bf2e70809ea002bb102e44901e75785df5efd5d36"
+  "digest": "5bc2c79ccf3cbadff47f41bc7148966f66ece8f7806c10bbc510aeb831e2348c"
  },
  "0: select x.status, x.n from (select status, count(*) n from orders where amount > 50 group by status) x where x.n > 10 order by x.status nulls first · 2 cores": {
   "steps": 39,
-  "digest": "221040d2095cca916097a5031c58768d262f8ff6ac0308ecc7ef801a41eb05b0"
+  "digest": "20bac8f6943490bd1709545f25fcc5351af978cc5f68b7c9e5d3cb0162542dfa"
  },
  "0: select id, case when amount > 250 then 'high' when amount > 100 then 'mid' else 'low' end from orders order by id limit 30 · 2 cores": {
   "steps": 32,
-  "digest": "694fc0576a60a0ca6933136d1908a495cdcec30c221c6c7d4cf6fee8a01b9c79"
+  "digest": "c363e67037f8e2658104daf50666d2e5e103cdaa3c9b26db9368aaaae59723db"
  },
  "0: select u.name, sum(o.amount) from users u, orders o, items i where o.user_id = u.id and o.item = i.id and i.weight > 2 group by u.name order by u.name nulls first · 2 cores": {
   "steps": 51,
-  "digest": "508d133a40b0160b4a8d76883969a7d7267124c58d23a2a8f1af14151ce05b6e"
+  "digest": "72f4d62b49d731b2e79f7a02fbbd2380390285e23ba4a2c1cbc89ed1e0e68c40"
  },
  "0: select count(*), count(age), sum(age), min(name), max(name) from users · 2 cores": {
   "steps": 14,
-  "digest": "59a801fff8e0b5367b5342b01f7dbcda5a7704e39ce8ea6a11bb458b9671f9bd"
+  "digest": "7eb178b28f6ce437ceba4b9c28573aafb1ae91b770fde5b1ba2bb0b6c53674d3"
  },
  "0: select count(*) from orders where user_id not in (1, 2, 3) · 2 cores": {
   "steps": 32,
-  "digest": "a8345a8b5ab0e2694c95c4ef90baecc7f92f4f5d34f3966e74ea816648e8ccac"
+  "digest": "78e84641385a7c0bb40a8181bfaec70e333d080f67eb31cdcd6e27223c7557fb"
  },
  "0: select id, coalesce(name, 'none') from users where id <= 10 order by id · 2 cores": {
   "steps": 12,
-  "digest": "4fa7ce1099b312571305e0be0ace95e43ef766f7e4bbb7bbba38560254f96879"
+  "digest": "09c1973a5e7988e2d9ac30f5b6cbbdda82e625a74bcbcc6cf66b830a5010d5fd"
  },
  "0: select status, count(distinct_users) from (select distinct status, user_id distinct_users from orders where user_id is not null) d group by status order by status nulls first · 2 cores": {
   "steps": 46,
-  "digest": "092f5d35e2622fefc0e0d36e92fda88bebf990952c13044cf6038ad164d4f8bd"
+  "digest": "48745f69540ef00ee9cc2c3924652c090929200ae88c0903b5a94a96d1b528c5"
  },
  "0: select a.id aid, b.id bid from users a join users b on a.age = b.age and a.id < b.id where a.id < 20 order by a.id, b.id · 2 cores": {
   "steps": 19,
-  "digest": "f4a0334f7783750cc7e172a32f91436675840e2f4ee0eaed52e2a82572e23421"
+  "digest": "d5ccbb1f2551c6fd289dc3a1e81b6e9882c2dd18b38cdf39c19cf3725b50d524"
  },
  "0: select * from orders where amount > 400 · 2 cores": {
   "steps": 27,
-  "digest": "b195f78d448c6adccc92e7b5e697fc6c5c59006cc7599e767c23be193bd964a7"
+  "digest": "2624c8c4cd704991f3496d7ad762ea52464699c682d23b09e8d0726672e95818"
  },
  "0: select o.status, u.country from orders o join users u on u.id = o.user_id · 2 cores": {
   "steps": 34,
-  "digest": "3677f9ed05d1379b127be5b80f09e784513f5aedd6219117581451d985550134"
+  "digest": "cbdddb6ba104426c007cd7d6048ae45bb508bed4b3070461a9ff02d1e78da55b"
  },
  "0: select user_id, item, count(*) from orders group by user_id, item · 2 cores": {
   "steps": 34,
-  "digest": "8dcc85c537a51cf8a64a4863d41a30c21903521fb50e662c37226fe75640c44d"
+  "digest": "b54c2ddc4950ac59172b2ba76708920b67b2ba783795c76619199a1be204133c"
  },
  "0: select u.id uid, i.name iname from users u cross join items i where u.id < 4 · 2 cores": {
   "steps": 12,
-  "digest": "3f9a2c5145eea25cf55f4b910666b81fd5e32cdd973566e96dd849701f64931d"
+  "digest": "daf82c8abca7cf1b1d35e7207d2c4ef3f5d941b5b28f707208adb2200b5dc6aa"
  },
  "0: select * from users where name like '%a%' or age < 25 · 2 cores": {
   "steps": 9,
-  "digest": "af2eecb1dd934063e8e02cf98133a64e13817c4dedd20a6ff922b481f5b6380a"
+  "digest": "bf1a045a1e36aafe560038c7ef8e94e6fcf0e1f4e0d24b5f2ec8bbc0000b20ac"
  },
  "1: select id, name from users where age > 40 order by id · 2 cores": {
   "steps": 15,
-  "digest": "a9a9198e11d143f774e072af2d1a1b86801b2e58e7a41fcd39b338cfc043e37d"
+  "digest": "ba37dcdd6c62e29e899c50c0bc2817a4e4fce882d4cde0407f26f4913251cdf3"
  },
  "1: select id, amount from orders where amount between 100 and 200 and status <> 'new' order by id · 2 cores": {
   "steps": 34,
-  "digest": "c016060b67ea6be1d48256f05e33d46a0773ee1a518e8c358a55380a62ab60b2"
+  "digest": "c613d5b7e260fe3e14912a8387330882be9bf07ce0da21069b391f4d18e80a17"
  },
  "1: select status, count(*) n, sum(amount) s, min(amount) mn, max(amount) mx from orders group by status order by status nulls first · 2 cores": {
   "steps": 39,
-  "digest": "dd861b2f627fb6b47e87577024294c1e10da86d9c7072a3eec0886faca66d21e"
+  "digest": "3b0215f06c1c516144d3ff09c2ddf4a5a0e63be48ef892c25c050281f5b0f127"
  },
  "1: select u.id, count(o.id) n from users u left join orders o on o.user_id = u.id group by u.id order by u.id · 2 cores": {
   "steps": 53,
-  "digest": "5f82b34d8fe9eba2ca0149fe8bc287d62f3031c52cd72346f43bc8f2d714edf2"
+  "digest": "269c17156785ed693151fb18da4001b40c3287c245026f7d1a5e536b13612b12"
  },
  "1: select country, count(*) from users group by country having count(*) > 5 order by country nulls last · 2 cores": {
   "steps": 23,
-  "digest": "70e543d7d3814ccba2edf56088d46b2e2ff8f5e43fd7cad2ca1de7ecd8705e0a"
+  "digest": "0e64d21b98f22beda2d6c75fbc250f27ce42186693ea54ba8d95ef1c41c2ef23"
  },
  "1: select user_id, avg(amount) a from orders group by 1 having a > 200 order by user_id nulls first · 2 cores": {
   "steps": 45,
-  "digest": "7947036c2800d8c369f662d3de6d58206f3b47d60ad10f6fc1bc34604b43ea7c"
+  "digest": "f6e740b60f42c8d030f34cdc46e6c81217b81923d40f6894e5ab3e2886532c47"
  },
  "1: select country c, count(*) n from users group by c having n > 5 and c <> 'DE' order by c nulls first · 2 cores": {
   "steps": 23,
-  "digest": "c277d7089f0d88f5c4f26d98783f4713904e0b1316b6fbb50715f9f4c28e58e9"
+  "digest": "5687e9f68f6c4d8bff01da70a68b047abe91c0ff0600f25b10f377a113be7a99"
  },
  "1: select status, sum(amount) total from orders group by status having total > 1000 and count(*) > 10 order by status nulls first · 2 cores": {
   "steps": 39,
-  "digest": "71ee5d7827cd9e0f1e39f1c15d6d4d8419dd9f931f4e629923b8afa4e5ee9ce9"
+  "digest": "101ccff48231fc42bcbd479466801b15ac88de2f3abd022787092b370030e292"
  },
  "1: select o.id oid, u.name uname from orders o join users u on o.user_id = u.id where u.country = 'PL' order by o.id desc limit 15 · 2 cores": {
   "steps": 42,
-  "digest": "ed90b304da15f4dbf96f4e7d0d570087a5811186a876079ab7fa9813f1a2cf04"
+  "digest": "eb6dd968a1699df1dc7c2874d5d9beceb4fb99fc7077343bccc25871f436ea1d"
  },
  "1: select id from orders where status in ('new', 'paid') and item is not null order by amount desc nulls last, id limit 7 · 2 cores": {
   "steps": 34,
-  "digest": "77a76ff07323cec2624fb8ded07c84f6010269bf599f015fb10ab81726362529"
+  "digest": "b821245138da150c4790d3b873591c8f1b8bbd51a6addb053b3371cf3083536f"
  },
  "1: select distinct status from orders order by status nulls first · 2 cores": {
   "steps": 39,
-  "digest": "d082d0265477d8f52a5a3a998e5fae0641b872e9bc69118f0ee489ab4c07beef"
+  "digest": "31476d0d3a929adf45662000c38f837da053f53d6b7fef79d1d6108e5d48e2eb"
  },
  "1: with big as (select user_id, sum(amount) total from orders group by user_id) select u.id, b.total from users u join big b on b.user_id = u.id where b.total > 1000 order by u.id · 2 cores": {
   "steps": 53,
-  "digest": "55f31a9dcfb20e4d49cd2ba848d0df03afa242026e7c78e8914c2c358e5593c8"
+  "digest": "b8613f840ca159d65ef77d0bb9bf465bc5d8935ad2dbc48614ca886ecb290a42"
  },
  "1: select o.id oid, i.name iname from orders o left join items i on o.item = i.id where o.id < 50 order by o.id · 2 cores": {
   "steps": 20,
-  "digest": "b25e2bbe374c1b9a8b94f4d9b95ef36b4d65051de03278d0775b45b1bc5d616d"
+  "digest": "85014d0879d9a4759d999858cb1a9f16263aa204eaaad5fc088d7f6b0a4eb601"
  },
  "1: select u.id uid, o.id oid from users u right join orders o on o.user_id = u.id where o.id < 40 order by o.id · 2 cores": {
   "steps": 23,
-  "digest": "fa114eb284ebd02ddff8504175dfecf909348f30d3ba7781ad3ec63bbaa79da1"
+  "digest": "5f607156db6c7d63942539200fbd5ef9c219b6cd550062ef2625bf0bf44b8446"
  },
  "1: select x.status, x.n from (select status, count(*) n from orders where amount > 50 group by status) x where x.n > 10 order by x.status nulls first · 2 cores": {
   "steps": 39,
-  "digest": "c7a9d77326511a8d4aa75fc05855cf13554c72ece00d8a55bba7c1edbd690d80"
+  "digest": "f41be36c22387d470038a66c74e836f7b8412b68986bdd26929a14b6f94aac96"
  },
  "1: select id, case when amount > 250 then 'high' when amount > 100 then 'mid' else 'low' end from orders order by id limit 30 · 2 cores": {
   "steps": 34,
-  "digest": "e516d07cd0088025a1228d0e7f5accb5e914202ac7941b4be7e3dc6780bed27e"
+  "digest": "467ea9afa3b0d1e6eedd62f223b329205fd242f503c1dad11dfd1b700ea44d1b"
  },
  "1: select u.name, sum(o.amount) from users u, orders o, items i where o.user_id = u.id and o.item = i.id and i.weight > 2 group by u.name order by u.name nulls first · 2 cores": {
   "steps": 58,
-  "digest": "7b4f468a0b0ff64569207dfa6f02e678f15eaac99f50c04fb69f33fc836591ab"
+  "digest": "8b91e95b683674e67e0d2bd38959c95e7c33be9985f670e7fc155de47144814c"
  },
  "1: select count(*), count(age), sum(age), min(name), max(name) from users · 2 cores": {
   "steps": 15,
-  "digest": "9d67ebc938681b5f374f9a98acf17927104cb739cf16066fe75836c8dbb1f50d"
+  "digest": "c4878c993ae7ad6adeb962905d4e28b4af0289d8131f64aba4ea3a6b6ce46b69"
  },
  "1: select count(*) from orders where user_id not in (1, 2, 3) · 2 cores": {
   "steps": 34,
-  "digest": "844b2ce59c18770e3d5d2ed9268056c0a1ce8706a3f6de27c1da13ae9e621b07"
+  "digest": "80c2b2c95057ea5e7d2b5ee92f3a5f6adc6a198230d3a90be3745149ebc782ce"
  },
  "1: select id, coalesce(name, 'none') from users where id <= 10 order by id · 2 cores": {
   "steps": 12,
-  "digest": "91fcb0f81fe439ed7228aa000f6a382991546d65d45cbb13c19817e1835d9b82"
+  "digest": "da053b29fdac09b5f9c1c11d98d46136d1a4e8c62f53fa2c6e94e405a16424ef"
  },
  "1: select status, count(distinct_users) from (select distinct status, user_id distinct_users from orders where user_id is not null) d group by status order by status nulls first · 2 cores": {
   "steps": 50,
-  "digest": "e8c81641c4ec5b0594ed272c24b92657920dfaa487ca9b191d21da00adb0578e"
+  "digest": "30df2260d38d7fcb74e64c2b7292570405a5a0f171515a247051ead1ac5a9f16"
  },
  "1: select a.id aid, b.id bid from users a join users b on a.age = b.age and a.id < b.id where a.id < 20 order by a.id, b.id · 2 cores": {
   "steps": 20,
-  "digest": "557d7218710334c3bf8f5bf688af955f3c57d081ae375afa30954a50d32e3a27"
+  "digest": "c03de7e2fc425ab5c66ec70f22629b3b6ea03214e142bd5a684d8b7875de8def"
  },
  "1: select * from orders where amount > 400 · 2 cores": {
   "steps": 29,
-  "digest": "27c60860e0ba1a4134391b742c3df1211ab7c50c8d0fbed445c17755d820b785"
+  "digest": "7e524aba9a2a0339b5e8bd4d7a4a8f6fce4149c98f5c695721f1a234ac3a219c"
  },
  "1: select o.status, u.country from orders o join users u on u.id = o.user_id · 2 cores": {
   "steps": 37,
-  "digest": "033487fb266ba52627419052a5a0963e2bbe494d68cc417525421e93cd7c3df4"
+  "digest": "16656131e8894a12776e4fd5b09e5aa0a32291f367434c6794d7a9fb53e0166d"
  },
  "1: select user_id, item, count(*) from orders group by user_id, item · 2 cores": {
   "steps": 40,
-  "digest": "13b03e5a5c5f095135ce9170fb41f9b336028717b0f13e9da2aa1546d8d36a6a"
+  "digest": "36f4ffcc508b4ccb7ea65df0aff341121f59c7f33ad4a3f7df783f0cb6edf6ad"
  },
  "1: select u.id uid, i.name iname from users u cross join items i where u.id < 4 · 2 cores": {
   "steps": 12,
-  "digest": "e58e6c074509308fec067316daca907fc9902476cae3a04ea063fa7389926fcf"
+  "digest": "f9b517935d4f77374d23ab3fa1d0fcabcdb03f4f3145712e24220acaf062b819"
  },
  "1: select * from users where name like '%a%' or age < 25 · 2 cores": {
   "steps": 10,
-  "digest": "802b2cbf5068c4f0864f9ce31c36319c4655db5111aed991b889b2d9a6963d66"
+  "digest": "f704a6d3b1df6fce88a4776c2a25bc59cb98bb2b8a9195e96e2b6cea241eea13"
  },
  "2: select id, name from users where age > 40 order by id · 2 cores": {
   "steps": 15,
-  "digest": "c8e13396f8e58d7e80e7ab4b891065085d5d490857fafef796b1adc58c2d6845"
+  "digest": "1d0810899d82724da746515163b27ca1e091887cccf5bbd1971b79d7c251285d"
  },
  "2: select id, amount from orders where amount between 100 and 200 and status <> 'new' order by id · 2 cores": {
   "steps": 35,
-  "digest": "9b1ebd5704d5514cf211f354679836936d70f454a88739902ef75cb5c9ec89df"
+  "digest": "df678d475051fc902d04647beb08356973c7d1905b996d99d684caf566d8305d"
  },
  "2: select status, count(*) n, sum(amount) s, min(amount) mn, max(amount) mx from orders group by status order by status nulls first · 2 cores": {
   "steps": 43,
-  "digest": "3c10e9e2b6b0365c6ea3e8d01ac5962a82aecd4d708600a5805eaaa257dddbbd"
+  "digest": "7fa970b4bb41ce72410268a5fcaea7ef9a1e914e777752a191d5bcadc28bcb4e"
  },
  "2: select u.id, count(o.id) n from users u left join orders o on o.user_id = u.id group by u.id order by u.id · 2 cores": {
-  "steps": 83,
-  "digest": "27eaa5f3481a97a2f21f099537b787d0aa7a5e7b8006fb2a9e1ebc2dcf63f72b"
+  "steps": 81,
+  "digest": "636574ad2b0b838e277576452be1e12a84e62ae45d8f5410815535c47ea8d5f6"
  },
  "2: select country, count(*) from users group by country having count(*) > 5 order by country nulls last · 2 cores": {
   "steps": 26,
-  "digest": "518944b3c0b3e5fdefefbd9f7b581483d8a99c7d6e4dcc2e392a4f9cb28e65e2"
+  "digest": "0f1e996819b47b1d1563c56f79c95d7c4c5287c16e997c31bad235b95aba368c"
  },
  "2: select user_id, avg(amount) a from orders group by 1 having a > 200 order by user_id nulls first · 2 cores": {
   "steps": 50,
-  "digest": "f1f140503b9f3cadc57a8b9f32b61cc9ad3211388e219b11c98ece63808e39e4"
+  "digest": "1f12c57f3dd8f5ef72d9dd329a9b939330bcae3ed941d4ceefe36e3a9b614d11"
  },
  "2: select country c, count(*) n from users group by c having n > 5 and c <> 'DE' order by c nulls first · 2 cores": {
   "steps": 20,
-  "digest": "8ab9c39c41849f69512c5729eedff86e222592c421c4dd082d2411ecc470fc9e"
+  "digest": "71253c43cf88b67eaefb03bd20c33ea6a7994d89483792f579d32eda9fc2067a"
  },
  "2: select status, sum(amount) total from orders group by status having total > 1000 and count(*) > 10 order by status nulls first · 2 cores": {
   "steps": 43,
-  "digest": "744eb493676283aaf780708a88e904632f21c2a52031d5e642ea63f31ec83d8a"
+  "digest": "10b29925f474360971cb3a902a1419f7e4b42e0184a3c395677bd4bbccc536b0"
  },
  "2: select o.id oid, u.name uname from orders o join users u on o.user_id = u.id where u.country = 'PL' order by o.id desc limit 15 · 2 cores": {
-  "steps": 149,
-  "digest": "8188a84eb65f854693c0daf88d11eb33d40d50c7294088f2f462403f2bbc6495"
+  "steps": 147,
+  "digest": "f3dbed0ab1b62ab9393383d9dad7caae2e8d6499ca0f7c296c68aaa133d3da10"
  },
  "2: select id from orders where status in ('new', 'paid') and item is not null order by amount desc nulls last, id limit 7 · 2 cores": {
   "steps": 35,
-  "digest": "b04b0baeeae6b89cb09dfc8f5af05e224ca511239911c1a8435fe399682eb714"
+  "digest": "52b362deb06431b2ebc66acc9906ccbec23f5fb53695fc27a800b9a059f7b712"
  },
  "2: select distinct status from orders order by status nulls first · 2 cores": {
   "steps": 43,
-  "digest": "f9309448d85d6ebf1092348ff095ac4c0cef1692ac0d937fcbe6e2fdc0f0be4b"
+  "digest": "9cb98fb542e26f05e40e70b340824503d813b8b0faf0acad554a72f1f31cf21b"
  },
  "2: with big as (select user_id, sum(amount) total from orders group by user_id) select u.id, b.total from users u join big b on b.user_id = u.id where b.total > 1000 order by u.id · 2 cores": {
-  "steps": 82,
-  "digest": "ac8675543fd175c6953a2e9ea349a21c2aa8acf7751faabd3d1ecb10f8e4694c"
+  "steps": 81,
+  "digest": "bf7f0a362a32982d6a6cb419a0671d3b2838e84d4ce63f8f3d9a066494be4986"
  },
  "2: select o.id oid, i.name iname from orders o left join items i on o.item = i.id where o.id < 50 order by o.id · 2 cores": {
   "steps": 38,
-  "digest": "077ba88f1827b7c4ac6ddc53ee31b5462b3d3f84c2b2adf83000e6b6b4788e20"
+  "digest": "57a4919ae93ef2eda55584b96f49c97a62fa0d9598c6f0bc7fe8c05e3cb2c87e"
  },
  "2: select u.id uid, o.id oid from users u right join orders o on o.user_id = u.id where o.id < 40 order by o.id · 2 cores": {
   "steps": 38,
-  "digest": "385eb091bdae59c243a2d2d571502b2af2fe67eb6c659930eaf5ad149836e2dd"
+  "digest": "f8ae744cc5af0fb3875366ee5b77ca659935630b74dea1b51bd602c39d63fb5e"
  },
  "2: select x.status, x.n from (select status, count(*) n from orders where amount > 50 group by status) x where x.n > 10 order by x.status nulls first · 2 cores": {
   "steps": 43,
-  "digest": "86b27606f13f80ba4eb21d32ef69e25990fbe997c49719139f31057853875183"
+  "digest": "f8dabb916e5a5354e1e1d10e7bb32646f5df89c1e086a61640cc317a65d4a628"
  },
  "2: select id, case when amount > 250 then 'high' when amount > 100 then 'mid' else 'low' end from orders order by id limit 30 · 2 cores": {
   "steps": 35,
-  "digest": "56c59b7113937eb99cc5b10336f32a55bee95217d56a83a883882494a89ea4d5"
+  "digest": "593366c893d073e5d4d22c29678c8c147b8df1feb7954f54837ae65ca249de27"
  },
  "2: select u.name, sum(o.amount) from users u, orders o, items i where o.user_id = u.id and o.item = i.id and i.weight > 2 group by u.name order by u.name nulls first · 2 cores": {
   "steps": 210,
-  "digest": "f5bf0f26a07e021c00395106a812e836bd663f32016c89c14be1c25d1eec5fac"
+  "digest": "d66f6c8d80a071d598074abb7b89b9526958cc21303ef8d939a46a063a387160"
  },
  "2: select count(*), count(age), sum(age), min(name), max(name) from users · 2 cores": {
   "steps": 15,
-  "digest": "6c53c9467b2efde474d75ea26c10cd52b13109e9512abfc924686bde9f58a8de"
+  "digest": "bf5825e7ff928e74437f16ee5091fb1df1be851db3a2fb06d825f5a9d21a6e8a"
  },
  "2: select count(*) from orders where user_id not in (1, 2, 3) · 2 cores": {
   "steps": 35,
-  "digest": "e0a1a83e144d7c059da03782d88df57dea8019bf09aae92544e6ca63c9489eea"
+  "digest": "6bb0c08deb11e4a51756da790f5c050a9ca0fb278c9623f665f900450f843cdd"
  },
  "2: select id, coalesce(name, 'none') from users where id <= 10 order by id · 2 cores": {
   "steps": 12,
-  "digest": "daeb85ec4a34deaa94575e1eb5483bf76e8534f1652e6687da895039aeafb370"
+  "digest": "a107098213a46fe8de6c1a018c59ce2f144abd0c2507f81be1dd31d4f6aba320"
  },
  "2: select status, count(distinct_users) from (select distinct status, user_id distinct_users from orders where user_id is not null) d group by status order by status nulls first · 2 cores": {
-  "steps": 59,
-  "digest": "f1e1005ba914f71a96f88b3a35446a58002a7393d8be622c3868b0afdc25eb33"
+  "steps": 58,
+  "digest": "ded91b3388d74fce69bcdfea44f187e761442115477fe7144aa7917f5bfc8a64"
  },
  "2: select a.id aid, b.id bid from users a join users b on a.age = b.age and a.id < b.id where a.id < 20 order by a.id, b.id · 2 cores": {
   "steps": 35,
-  "digest": "af046e2e69ec05c76b7ac15b37ffc27759258f428d7386b2de0da509d73ab5ff"
+  "digest": "9ce4a93d3cc09498cbd84e72fb1ac6f9b1b9cb93d8e3ca35c5c51727ed67ac21"
  },
  "2: select * from orders where amount > 400 · 2 cores": {
   "steps": 30,
-  "digest": "e4558e8403ce1728eb4ba837f04b3b9d6631206ef8ae4a493d92c9e556553bf7"
+  "digest": "0ce493975d824c87ea5f9544d8e32225833d807aa3da0bff862647e23b14361f"
  },
  "2: select o.status, u.country from orders o join users u on u.id = o.user_id · 2 cores": {
-  "steps": 144,
-  "digest": "ee1fd4de91bcdd88be1cd58e3466345002cedd9e6f2bad480e14c44dc8231b98"
+  "steps": 142,
+  "digest": "720a4991fc796754dae87fc4a1ab4ba98adfc4b85b6ef18d2f3b266eae96eec9"
  },
  "2: select user_id, item, count(*) from orders group by user_id, item · 2 cores": {
   "steps": 45,
-  "digest": "3a4dc019594f45c6ac655607018ad0e728437f2c1a3f82a890e340b274c4612f"
+  "digest": "48703e843c50b7e68f1681fd118d46423c687e7d05ba18ae33943e544a19300c"
  },
  "2: select u.id uid, i.name iname from users u cross join items i where u.id < 4 · 2 cores": {
   "steps": 12,
-  "digest": "dec7b89ae6910cc584d564d3fd8538eece757f41e7159a20a613939147e51edc"
+  "digest": "986be2f7fbcf9a0580ccffe9bf104775b61c91a91e0558d7ae78434c9fff075c"
  },
  "2: select * from users where name like '%a%' or age < 25 · 2 cores": {
   "steps": 10,
-  "digest": "df2611aa2ef0dc0e99590b8fcfa78dfe1c6266bfa745f4a71b91941a7abe6c84"
+  "digest": "ed4529005adff4a4c9e1e9605ac45638069d295386b1627da09f6aa3eb64dc47"
  }
 }

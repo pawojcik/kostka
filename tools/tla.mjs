@@ -240,58 +240,15 @@ function checkMutation(name) {
 
 // --- traces ---------------------------------------------------------------------
 
-/** Why the runs in KNOWN_TRACES are rejected: the model's limit and the code's
- * differ, until the coordinator keeps the new one. */
-const QUEUE_PER_PIPELINE = "the code queues up to 2 splits per worker and pipeline, and here sends a split to a worker that already has 2 of other pipelines, more than the model's QueueDepth of 2 per worker; task 07 removes these entries, once the coordinator keeps the new limit (task 05)";
-
 /**
  * Runs the model rejects because of a known bug in the code, or because the code
  * does not follow the model's design yet, recorded in tla/KNOWN.md:
  * { query, stop, rec, bug }, where `query` is a name in TRACE_QUERIES
  * (tools/tla-traces.ts), `stop` the steps after which a node stopped (null: no stop)
  * and `rec` the record of its history the model rejects. Such a run passes only when
- * the model rejects it at that record.
+ * the model rejects it at that record. There is none now.
  */
-const KNOWN_TRACES = [
-  { query: "shuffle_join", stop: 6, rec: 16, bug: QUEUE_PER_PIPELINE },
-  { query: "shuffle_join", stop: 9, rec: 19, bug: QUEUE_PER_PIPELINE },
-  { query: "shuffle_join", stop: 12, rec: 22, bug: QUEUE_PER_PIPELINE },
-  { query: "shuffle_join", stop: 15, rec: 25, bug: QUEUE_PER_PIPELINE },
-  { query: "shuffle_join", stop: 18, rec: 28, bug: QUEUE_PER_PIPELINE },
-  { query: "shuffle_join", stop: 21, rec: 31, bug: QUEUE_PER_PIPELINE },
-  { query: "shuffle_join", stop: 24, rec: 34, bug: QUEUE_PER_PIPELINE },
-  { query: "shuffle_join", stop: 27, rec: 37, bug: QUEUE_PER_PIPELINE },
-  { query: "shuffle_join", stop: 30, rec: 42, bug: QUEUE_PER_PIPELINE },
-  { query: "shuffle_join", stop: 33, rec: 45, bug: QUEUE_PER_PIPELINE },
-  { query: "shuffle_join", stop: 36, rec: 51, bug: QUEUE_PER_PIPELINE },
-  { query: "shuffle_join", stop: 39, rec: 54, bug: QUEUE_PER_PIPELINE },
-  { query: "shuffle_join", stop: 42, rec: 57, bug: QUEUE_PER_PIPELINE },
-  { query: "shuffle_join", stop: 45, rec: 60, bug: QUEUE_PER_PIPELINE },
-  { query: "shuffle_join", stop: 48, rec: 63, bug: QUEUE_PER_PIPELINE },
-  { query: "shuffle_join", stop: 51, rec: 66, bug: QUEUE_PER_PIPELINE },
-  { query: "shuffle_join", stop: 54, rec: 69, bug: QUEUE_PER_PIPELINE },
-  { query: "shuffle_join", stop: 57, rec: 72, bug: QUEUE_PER_PIPELINE },
-  { query: "shuffle_join", stop: 60, rec: 76, bug: QUEUE_PER_PIPELINE },
-  { query: "shuffle_join", stop: 63, rec: 79, bug: QUEUE_PER_PIPELINE },
-  { query: "shuffle_join", stop: 66, rec: 83, bug: QUEUE_PER_PIPELINE },
-  { query: "shuffle_join", stop: 69, rec: 90, bug: QUEUE_PER_PIPELINE },
-  { query: "shuffle_join", stop: 72, rec: 94, bug: QUEUE_PER_PIPELINE },
-  { query: "shuffle_join", stop: 75, rec: 97, bug: QUEUE_PER_PIPELINE },
-  { query: "broadcast_limit", stop: 6, rec: 15, bug: QUEUE_PER_PIPELINE },
-  { query: "broadcast_limit", stop: 9, rec: 18, bug: QUEUE_PER_PIPELINE },
-  { query: "broadcast_limit", stop: 12, rec: 21, bug: QUEUE_PER_PIPELINE },
-  { query: "broadcast_limit", stop: 15, rec: 24, bug: QUEUE_PER_PIPELINE },
-  { query: "broadcast_limit", stop: 18, rec: 27, bug: QUEUE_PER_PIPELINE },
-  { query: "broadcast_limit", stop: 21, rec: 30, bug: QUEUE_PER_PIPELINE },
-  { query: "broadcast_limit", stop: 24, rec: 33, bug: QUEUE_PER_PIPELINE },
-  { query: "broadcast_limit", stop: 27, rec: 36, bug: QUEUE_PER_PIPELINE },
-  { query: "broadcast_limit", stop: 30, rec: 39, bug: QUEUE_PER_PIPELINE },
-  { query: "broadcast_limit", stop: 36, rec: 49, bug: QUEUE_PER_PIPELINE },
-  { query: "broadcast_limit", stop: 39, rec: 52, bug: QUEUE_PER_PIPELINE },
-  { query: "broadcast_limit", stop: 42, rec: 55, bug: QUEUE_PER_PIPELINE },
-  { query: "broadcast_limit", stop: 45, rec: 61, bug: QUEUE_PER_PIPELINE },
-  { query: "count", stop: 33, rec: 41, bug: QUEUE_PER_PIPELINE },
-];
+const KNOWN_TRACES = [];
 
 const tracesDir = join(cacheDir, "traces");
 const badTracesDir = join(tlaDir, "bad-traces");

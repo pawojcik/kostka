@@ -5,7 +5,9 @@
 // with events; it never sees the coordinator's state, and reads other workers'
 // pieces only through the data plane.
 //
-//   AddSplits     -> queues them (at most k per pipeline: the coordinator keeps the rest)
+//   AddSplits     -> queues them; it holds at most `maxSplits` splits not done, of
+//                    every pipeline (2 × cores: the coordinator keeps the rest), and
+//                    asserts it
 //   a split runs  -> SplitDone: the pieces it wrote, runtime filter keys, result rows
 //                    (or SplitFailed: an error, or a piece it read is gone)
 //   ReleaseBuffer -> frees its pieces of a buffer and the tables built from it
@@ -30,6 +32,7 @@
 // (its share); the worker says what it holds, and keeps the rows of its pieces as
 // the node's blocks.
 
+import { internal } from "../../../core/errors.ts";
 import type { Row, Value } from "../../../core/types.ts";
 import type { OutputBuffer, PieceRef } from "../physical/buffer.ts";
 import type { Category, Charged, ExecContext, HoldKind } from "../physical/context.ts";
@@ -125,6 +128,9 @@ export interface Work {
   readonly assigned: Assigned;
   /** When it arrived. */
   readonly at: number;
+  /** Its place in the order splits arrived at the worker, of every pipeline: two
+   * splits that arrive at the same time still have an order. */
+  readonly order: number;
   chain?: Chain;
 }
 
@@ -151,6 +157,11 @@ export class WorkerNode {
   /** Pipeline -> runtime filter keys. */
   readonly filters = new Map<number, Map<number, ReadonlySet<Value>>>();
   readonly cache = new Map<string, Cached>();
+  /** How many splits have arrived: the next one's `order`. */
+  private arrived = 0;
+  /** The splits it may hold at most, queued or running, of every pipeline: the
+   * coordinator's limit, which it asserts on each AddSplits. */
+  readonly maxSplits: number;
   /** Stopped by the infrastructure: it runs nothing more. */
   gone = false;
   /** Events not sent yet, with when they happened. */
@@ -158,9 +169,11 @@ export class WorkerNode {
   private readonly ports: WorkerPorts;
 
   /** `memoryShare`: the bytes of the node's memory it may hold (all of them: it is
-   * the node's only worker). */
-  constructor(id: number, plan: PhysicalPlan, ports: WorkerPorts, node: NodeResources, memoryShare: number) {
+   * the node's only worker). `maxSplits`: the splits it may hold at most. */
+  constructor(id: number, plan: PhysicalPlan, ports: WorkerPorts, node: NodeResources, memoryShare: number, maxSplits: number) {
+    if (!Number.isInteger(maxSplits) || maxSplits < 1) throw internal(`W${id} may hold at most ${maxSplits} splits: it must be a whole number, 1 or more`);
     this.id = id;
+    this.maxSplits = maxSplits;
     this.plan = plan;
     this.node = node;
     this.memory = new WorkerMemory(`W${id}`, memoryShare, node.memory, node.disk);
@@ -178,9 +191,14 @@ export class WorkerNode {
     if (this.gone) return;
     switch (cmd.type) {
       case "AddSplits": {
+        // the coordinator checked the limit when it sent them; check it on receipt too
+        const held = this.held();
+        if (held + cmd.splits.length > this.maxSplits) {
+          throw internal(`W${this.id} got ${cmd.splits.length} more splits of P${cmd.pipeline} while it holds ${held}: more than its limit of ${this.maxSplits}`);
+        }
         const p = this.plan.pipelines[cmd.pipeline]!;
         const q = this.queues.get(p.index) ?? [];
-        for (const a of cmd.splits) q.push({ pipeline: p, assigned: a, at: now });
+        for (const a of cmd.splits) q.push({ pipeline: p, assigned: a, at: now, order: this.arrived++ });
         this.queues.set(p.index, q);
         if (cmd.filters.length) {
           const f = this.filters.get(p.index) ?? new Map<number, ReadonlySet<Value>>();
@@ -204,13 +222,23 @@ export class WorkerNode {
     }
   }
 
+  /** The splits it holds, of every pipeline. A split leaves its queue when it runs,
+   * and `run` returns only when it has ended, so when a command arrives every split
+   * the worker holds is in a queue. */
+  held(): number {
+    let n = 0;
+    for (const q of this.queues.values()) n += q.length;
+    return n;
+  }
+
   // --- running splits -------------------------------------------------------------
 
-  /** The split it would run next: the one that arrived first. */
+  /** The split it would run next: the one that arrived first (by `order`: splits of
+   * two pipelines sent at the same time start in the order they were sent). */
   next(): Work | null {
     if (this.gone) return null;
     let best: Work | null = null;
-    for (const q of this.queues.values()) if (q[0] && (!best || q[0].at < best.at)) best = q[0];
+    for (const q of this.queues.values()) if (q[0] && (!best || q[0].order < best.order)) best = q[0];
     return best;
   }
 

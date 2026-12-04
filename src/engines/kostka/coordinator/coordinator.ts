@@ -5,10 +5,13 @@
 //
 //   pipeline ready  -> its splits (files, or cut from the input buffer's outputs);
 //                      partition owners
-//   dispatch        -> AddSplits: at most k queued per worker and pipeline; file
-//                      splits anywhere, a partition's splits to its owner; a worker
-//                      with nothing left gets a partition that has not started
-//   SplitDone       -> its outputs (where its pieces are), keys, result rows; refill
+//   dispatch        -> AddSplits: at most `queueDepth` splits not done per worker,
+//                      of every pipeline together (the room goes to the running
+//                      pipelines in the order they became ready); file splits
+//                      anywhere, a partition's splits to its owner; a worker with
+//                      nothing left gets a partition that has not started
+//   SplitDone       -> its outputs (where its pieces are), keys, result rows; the
+//                      place it freed goes to its pipeline first, then to the rest
 //   all splits done -> the pipeline is done: its buffer is sealed, runtime filter
 //                      keys merged, buffers nobody reads any more released, and
 //                      pipelines waiting for it may become ready
@@ -26,6 +29,7 @@ import { RuntimeFilterOp } from "../physical/operators/streaming.ts";
 import { MAX_PLAN_ROWS, type LargestNode, type PhysicalPlan, type Pipeline } from "../physical/pipeline.ts";
 import type { Assigned, Command, CoordinatorEvent, WholeInputPieces, WorkerEvent } from "../protocol.ts";
 import type { Row } from "../../../core/types.ts";
+import { internal } from "../../../core/errors.ts";
 import { History } from "../../../core/history.ts";
 import { addReport, OutputState, QueryState, SplitState, type PipelineState } from "./state.ts";
 
@@ -59,7 +63,9 @@ export interface CoordinatorPorts {
 export interface CoordinatorSettings {
   readonly workers: number;
   readonly splitRows: number;
-  /** Splits queued per worker and pipeline at most. */
+  /** Splits a worker holds at most (queued, running, or done but not reported yet),
+   * of every pipeline together. The simulation sets it to 2 × cores: one running and
+   * one next per core. */
   readonly queueDepth: number;
 }
 
@@ -321,15 +327,30 @@ export class Coordinator {
     return ps.splits.filter((s) => s.now.status === "queued" && s.now.worker === w);
   }
 
+  /** How many splits worker `w` holds, of every pipeline: the ones queued on it that
+   * it has not reported done (running ones included). */
+  private heldBy(w: number): number {
+    return this.state.pipelines.reduce((a, ps) => a + this.queuedOn(ps, w).length, 0);
+  }
+
   /** Pending splits of `p` that worker `w` may get now, in the order it should. */
   private eligible(p: Pipeline, ps: PipelineState, w: number): SplitState[] {
     const files = p.source.reading().kind === "files";
     return ps.splits.filter((s) => s.now.status === "pending" && (files || this.owner(p, s.split.partition!) === w) && !this.blocked(s));
   }
 
-  /** Gives every up worker splits of every running pipeline, while it has room. */
+  /** Gives every up worker splits of the running pipelines, while it has room: the
+   * pipelines in the order they first became ready (one running again after a
+   * recovery keeps its place), so the one ready first takes the room first. */
   private dispatch(now: number): void {
-    for (const p of this.plan.pipelines) {
+    const readyAt = (p: Pipeline): number => {
+      const at = this.state.pipelines[p.index]!.now.readyAt;
+      if (at === null) throw internal(`P${p.index} is running but never became ready`);
+      return at;
+    };
+    const running = this.plan.pipelines.filter((p) => this.state.pipelines[p.index]!.now.status === "running")
+      .sort((a, b) => readyAt(a) - readyAt(b) || a.index - b.index);
+    for (const p of running) {
       const ps = this.state.pipelines[p.index]!;
       if (this.over || ps.now.status !== "running") continue;
       const up = this.state.cluster.up;
@@ -360,12 +381,14 @@ export class Coordinator {
     return [...up].sort((a, b) => rows.get(a)! - rows.get(b)! || count.get(a)! - count.get(b)! || a - b);
   }
 
-  /** Fills worker `w`'s queue for `p` up to k. With nothing left for it, a partition
-   * none of whose splits went out yet moves to it from its owner. */
+  /** Gives worker `w` splits of `p` while it holds fewer than `queueDepth` splits of
+   * every pipeline. With nothing of `p` left for it, a partition none of whose splits
+   * went out yet moves to it from its owner. */
   private fill(p: Pipeline, ps: PipelineState, w: number, share = Infinity): { text: string; commands: Command[]; first: number; partition?: number } | null {
     if (ps.now.status !== "running" || !this.state.cluster.workers[w]!.up) return null;
     const queued = this.queuedOn(ps, w).length;
-    const room = this.settings.queueDepth - queued;
+    const held = this.heldBy(w);
+    const room = this.settings.queueDepth - held;
     if (room <= 0) return null;
     const texts: string[] = [];
     let mine = this.eligible(p, ps, w);
@@ -380,6 +403,8 @@ export class Coordinator {
     }
     const pick = mine.slice(0, Math.max(0, Math.min(room, share)));
     if (!pick.length) return null;
+    // the limit the worker checks too, when the AddSplits reaches it
+    if (held + pick.length > this.settings.queueDepth) throw internal(`the coordinator would give ${W(w)} ${plural(pick.length, "split")} of P${p.index} while it holds ${held}: more than its limit of ${this.settings.queueDepth}`);
     const assigned: Assigned[] = [];
     for (const s of pick) {
       const attempt = s.now.attempt + 1;
@@ -399,7 +424,7 @@ export class Coordinator {
     const builds = assigned.flatMap((a) => a.inputs.map((i) => `${this.plan.buffers[i.buffer]!.name}${this.plan.buffers[i.buffer]!.n > 1 ? ` #${i.partition}` : ""}`));
     if (builds.length) texts.push(`with the locations of ${list([...new Set(builds)])} (read whole)`);
     if (filters.length) texts.push(`and the keys of ${plural(filters.length, "runtime filter")}`);
-    texts.push(`${plural(this.queuedOn(ps, w).length, "split")} of P${p.index} queued on ${W(w)}; ${plural(ps.splits.filter((s) => s.now.status === "pending").length, "split")} not given out yet`);
+    texts.push(`${W(w)} holds ${held + pick.length} of its ${this.settings.queueDepth} splits at most (${this.queuedOn(ps, w).length} of P${p.index}); ${plural(ps.splits.filter((s) => s.now.status === "pending").length, "split")} of P${p.index} not given out yet`);
     return { text: texts.join("; "), commands: [{ type: "AddSplits", worker: w, pipeline: p.index, splits: assigned, filters }], first: pick[0]!.split.id, partition: pick[0]!.split.partition ?? undefined };
   }
 

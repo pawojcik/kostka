@@ -32,24 +32,7 @@ was blocked forever. Now it skips only the pending splits never sent (attempt 0)
 The mutation `SkipSentBefore` brings the old rule back, and `MCLimit` catches it
 with `ReleasedNotNeeded`.
 
-## Runs rejected until the code follows the model
-
-The model describes the design of the `node-workers-prefetch` project ahead of the
-code: the coordinator gives a worker at most `QueueDepth` splits not done, of all
-pipelines together. The code still queues up to 2 splits per worker **and per
-pipeline** (`queueDepth: 2` in `sim.ts`, counted by `Coordinator.fill` per
-pipeline). So when two pipelines run at once, the code sends a worker a third split
-that the model, with `QueueDepth` 2 and `Cores` 1 (the trace queries run on nodes of
-1 core, so their worker runs one split at a time), refuses: `Dispatch` finds no room.
-
-That happens in every run with a stop whose recovery sends a split again (attempt 2)
-to a worker that already has 2 splits of other pipelines queued: 24 runs of
-`shuffle_join`, 13 of `broadcast_limit` and 1 of `count`. Each is in `KNOWN_TRACES`
-with the record of its history that the model rejects, an `AddSplits ... runs again`;
-at that record the model has the split pending and not blocked, its worker up, and 2
-splits queued on the worker. Every other run, and both bad traces (now on runs of
-`count`, which the model accepts up to the records they put in), is checked as
-before.
-
-Task 05 makes the coordinator count every pipeline's splits, and task 07 removes
-these entries (and runs the traces with 2 cores per node).
+No run is rejected now either. Until the coordinator gave a worker at most
+`QueueDepth` splits of all pipelines together, trace validation rejected the runs
+where the code queued 2 splits per worker and per pipeline and so sent a worker a
+third split; they were listed in `KNOWN_TRACES` until the code kept the new limit.

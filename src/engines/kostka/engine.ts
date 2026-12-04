@@ -48,7 +48,7 @@ export function kostkaSettings(given: Readonly<Record<string, unknown>>): Kostka
 export const KOSTKA_STEPS: readonly StepKindInfo[] = [
   { kind: "start", by: "scheduler", label: "submitted", bad: false, doc: "the coordinator gets the plan and the workers; every worker has every pipeline; nothing ran yet" },
   { kind: "plan", by: "scheduler", label: "splits made", bad: false, doc: "a pipeline is ready: the coordinator makes its splits, from data files or by cutting its input buffer's outputs, and gives each partition an owner" },
-  { kind: "assign", by: "scheduler", label: "splits assigned", bad: false, doc: "the coordinator sends a worker splits for its queue (AddSplits, at most 2 queued per pipeline), or moves a partition that has not started to an idle worker" },
+  { kind: "assign", by: "scheduler", label: "splits assigned", bad: false, doc: "the coordinator sends a worker splits for its queue (AddSplits, while it holds fewer than 2 × cores splits of every pipeline), or moves a partition that has not started to an idle worker" },
   { kind: "process", by: "node", label: "split processed", bad: false, doc: "a worker ran a split: the pieces it wrote, hash tables it built or reused, result rows, and SplitDone" },
   { kind: "split_done", by: "scheduler", label: "split reported", bad: false, doc: "the coordinator handles a SplitDone: it records the split's outputs, filter keys and result rows, and refills the worker's queue" },
   { kind: "split_failed", by: "scheduler", label: "split failed", bad: true, doc: "the coordinator handles a SplitFailed: a piece the split read was on a worker that is gone, so it runs again once that output is made again" },

@@ -83,7 +83,7 @@ export interface TracePlan {
   readonly workers: readonly TraceWorker[];
   readonly pipelines: readonly TracePipeline[];
   readonly buffers: readonly TraceBuffer[];
-  /** Splits queued per worker and pipeline at most. */
+  /** Splits a worker holds at most, of every pipeline together (2 × cores). */
   readonly queueDepth: number;
 }
 
