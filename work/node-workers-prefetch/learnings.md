@@ -68,8 +68,8 @@ Lessons from this project, for its later tasks and for fold-learnings at the end
 ### A limit's check is shown on a case that can't break it
 
 - **Kind:** review
-- **Seen:** 2026-12-04 (03)
-- **Evidence:** 03 round 1 finding 1: `QueueTooDeep` ran on `MCScan`, whose pipelines never run at the same time, so nothing showed `QueuesBounded` catches a per-pipeline count.
+- **Seen:** 2026-12-04 (03, 05)
+- **Evidence:** 05 round 1: the worker's limit counted only queued splits, and no test sent work while a split was running; swapping the coordinator's order of ready pipelines failed no test, since every test made them ready at once. 03 round 1 finding 1: `QueueTooDeep` ran on `MCScan`, whose pipelines never run at the same time, so nothing showed `QueuesBounded` catches a per-pipeline count.
 - **Do:** for each rule a property guards, have a mutation (or test) on an instance where the old, wrong behaviour can actually happen; say in the Log which instance reaches it.
 
 ### Measured times stated from one run

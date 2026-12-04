@@ -171,7 +171,10 @@ run TLC and the tests at once.
   reviewer will (`review-task`, which you may read): go through your whole diff
   (`git diff main...HEAD`) against this list, and fix what you find before you report.
   - **Each criterion has its evidence:** the test or run it names exists, and you saw
-    it fail with the rule it checks removed (one changed line, then restored).
+    it fail with the rule it checks removed (one changed line, then restored). Do
+    the same for every rule your diff adds (a limit, an order, a check): break it,
+    and see a test fail on a case where the wrong behaviour can happen (a limit
+    while work is running, an order when things arrive at different times).
   - **Every new behaviour is tested,** failures and limits included, not only the
     happy path.
   - **The principles hold** (`AGENTS.md`): no workaround, no `any`/`as`/`!` without a

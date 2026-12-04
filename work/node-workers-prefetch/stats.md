@@ -8,6 +8,7 @@
 | 03-model-cores-and-prefetch | planned | approved | 2 + fixes | 223k (first run's not reported) | 187k | 32 | 6 | ~89 (85 paused at the usage limit) | 124 | test (a limit's check shown on a case that can't break it); docs (overlong lines, twice) |
 | 04-one-worker-per-node | planned | approved | 1 + fixes | 357k | 140k | 63 | 9 | ~1 | 73 | docs (a claim true only under an unstated simplification; an unwrapped paragraph) |
 | 11-prose-line-width-check | adhoc | approved | 1 | 113k | 67k | 12 | 3 | ~2 | 14 | |
+| 05-queue-limit-per-worker | planned | approved | 2 | 261k | 162k | 37 | 6 | ~178 (about 170 paused at the usage limit) | 221 | test (a limit not tested while work runs; an order not tested with different ready times) |
 
 - **Project:** started 2026-12-03 22:53.
 - **Where the time went:**
@@ -17,3 +18,4 @@
   - 03: 124 min wall, of which about 85 paused at the usage limit; one extra round for a missing mutation, and two fixes for overlong lines the rewrap moved instead of removing. A prose line-width check on CI is the next step if it comes back.
   - 04: 73 min wall, 57 of them implementing (a large change: 32 files, plus a browser check slowed by a full /tmp); review 9 min; approved with fixes, fixed in 6 min. Unwrapped prose came back, so ad hoc task 11 adds a check on changed lines before the push and on CI.
   - 11: 14 min wall, approved in one round. From now on `npm run lint:prose` catches overlong changed prose before the push and on CI (`work/` and `LEARNINGS.md` are skipped).
+  - 05: 221 min wall, about 170 of them paused at the usage limit; 37 min implementing, 6 reviewing. One extra round: two new rules had no test that fails when they break (the second task with this finding), so `implement-task`'s self-review now asks to break every rule the diff adds.
