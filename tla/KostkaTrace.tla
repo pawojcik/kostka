@@ -67,6 +67,12 @@ TraceOwnerChoices(todo, up) ==
          THEN {[k \in todo |-> (CHOOSE o \in Step.owners : o[1] = k[1] /\ o[2] = k[2])[3]]}
          ELSE {}
 
+\* What the splits of other workers prefetched from a node before it
+\* stopped: nothing, since the code does not prefetch yet. It replaces
+\* Prefetchable (Trace_<query>.cfg), which would try every choice at each
+\* stop of a trace and follow the trace once per choice.
+TracePrefetchable(n) == {}
+
 \* A node stops, and the events it loses are the ones the code lost.
 StopStep(st) ==
     /\ StopNode(st.node)

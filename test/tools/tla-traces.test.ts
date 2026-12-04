@@ -167,7 +167,7 @@ describe("traceModule", () => {
     assert.match(text, /\\\* 1: count, node 1 stopped after 3 steps/);
     assert.match(text, /\[kind \|-> "stop", rec \|-> \d+, node \|-> 1, lost \|-> /);
     assert.match(text, /\n====\n$/);
-    for (const line of ["Outs <- TraceOuts", "OwnerChoices <- TraceOwnerChoices", "Traces <- TTraces", "MaxStops = 1", "Cores = 1", "QueueDepth = 2", "CoresBounded", "INIT TraceInit", "NEXT TraceNext", "CHECK_DEADLOCK FALSE"]) assert.ok(cfg.includes(line), line);
+    for (const line of ["Outs <- TraceOuts", "OwnerChoices <- TraceOwnerChoices", "Prefetchable <- TracePrefetchable", "Traces <- TTraces", "MaxStops = 1", "Cores = 1", "QueueDepth = 2", "CoresBounded", "INIT TraceInit", "NEXT TraceNext", "CHECK_DEADLOCK FALSE"]) assert.ok(cfg.includes(line), line);
     assert.throws(() => traceModule("Trace-x", trace, [], 1), /a module name is a word/);
     // the model has one worker per node, worker w on node w
     const placed = { ...trace, plan: { ...trace.plan, workers: [{ worker: 0, node: 0 }, { worker: 1, node: 0 }] } };

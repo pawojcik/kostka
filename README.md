@@ -1071,29 +1071,31 @@ stateDiagram-v2
   reports a **deadlock**: a running query in which no step can happen.
 
 **Instances.** Each `tla/MC<name>.tla` gives the constants (the plan's pipelines and
-buffers, the workers and the node each is on), and `tla/MC<name>.cfg` sets
-`QueueDepth`, `MaxStops` (how many nodes may stop) and `Errors` (whether a split may
-fail with an error), and names the properties to check. The states grow fast with
-splits and workers, so the instances come in two **tiers**, as the tests do:
+buffers, and the workers, one per node), and `tla/MC<name>.cfg` sets `Cores`,
+`QueueDepth` (2 × `Cores`, as the simulation will set it, unless a comment says why
+not), `MaxStops` (how many nodes may stop) and `Errors` (whether a split may fail
+with an error), and names the properties to check. The states grow fast with splits,
+workers and cores, so the instances come in two **tiers**, as the tests do:
 
 - **local**: small instances, each under 5 minutes on a Raspberry Pi, for a quick
-  check while working on the model. Every instance below is in the local tier.
+  check while working on the model.
 - **full**: larger instances, checked on CI (see Running it, below). A configuration
   is in the full tier when its `.cfg` has the line `\* Tier: full`; one with no Tier
-  line is in the local tier. There are none yet.
+  line is in the local tier.
 
-- `MCScan`: a scan of 3 files into a gather, then the result pipeline reading it, on
-  2 workers on 2 nodes, with `QueueDepth` 2 (as the code) and 1 stop.
+The local tier, each on 2 workers on 2 nodes with 1 stop:
+
+- `MCScan`: a scan of 3 files into a gather, then the result pipeline reading it,
+  with 1 core and `QueueDepth` 2.
 - `MCScanErrors`: the same plan with errors and no stop. An error can come at any
   step, so with stops too it would triple the states; the two are checked apart.
 - `MCShuffleJoin`: a shuffle join, as in `SELECT count(*) FROM a JOIN b ON a.k =
   b.k`. The build scan (one file) and the probe scan (two files, one per partition)
   shuffle into 2 partitions that share a partitioning; the join reads the probe side
   as a stream and the build side whole, per partition, and writes to a gather that
-  the result pipeline reads whole. 2 workers on 2 nodes, `QueueDepth` 2, 1 stop. It
-  is where a partition moves, a split fails with lost, a done pipeline runs again,
-  and a released output is needed again (the join runs again after its buffers were
-  released, so the scans run again too).
+  the result pipeline reads whole. 1 core. It is where a partition moves, a split
+  fails with lost, a done pipeline runs again, and a released output is needed again
+  (the join runs again after its buffers were released, so the scans run again too).
 - `MCShuffleJoinLive`: the same shuffle join with two build files and one probe file,
   all in partition 0. The join's split reads two outputs of the build side whole, so
   a split sent only part of it breaks `WholeInputsComplete`. Small enough to check
@@ -1102,27 +1104,33 @@ splits and workers, so the instances come in two **tiers**, as the tests do:
   side's broadcast buffer whole, so the probe scan waits for the build scan. The
   build side has two files, so the buffer read whole has two outputs. The probe scan
   has a runtime filter, which may rule out its one file: then it is done with no
-  split, and the result pipeline reads an empty buffer. 2 workers on 2 nodes, 1 stop.
+  split, and the result pipeline reads an empty buffer.
 - `MCLimit`: a Limit, as in `SELECT * FROM t LIMIT 2`: a scan of 3 files into the
   Limit's gather with `Enough` 2, then the result pipeline reading it whole. Once the
   gather holds 2 tokens the scan's pending splits never sent are skipped; a node may
   stop before the skip or after it, and then a split recovery put back still runs.
-  2 workers on 2 nodes, 1 stop, every property.
-- `MCTwoPerNode`: `MCShuffleJoin` with one probe file and 2 workers on each of 2
-  nodes, so that worker and node ids differ and one stop makes two `WorkerGone`.
+- `MCTwoCores`: `MCShuffleJoin` with one probe file, on workers of **2 cores** with
+  `QueueDepth` 4: a worker runs two splits at once (a build and a probe split, or
+  the join's and a scan's run again), and they end in either order.
 
 `Terminates` is a **liveness** property: TLC checks it on the graph of every state
-and step, which takes about four times as long as the safety properties. So
-`MCShuffleJoin` (two partitions in use) and `MCTwoPerNode` check the safety
-properties only, and `MCShuffleJoinLive` checks `Terminates` on a shuffle join with
-partition owners and `Move`, as `MCScan`, `MCScanErrors`, `MCBroadcast` and
-`MCLimit` do on their plans.
+and step, which takes several times as long as the safety properties. So
+`MCShuffleJoin` (two partitions in use) checks the safety properties only on the
+Pi; every other local instance checks every property, and `MCShuffleJoinCores` checks
+`Terminates` on the same plan on CI.
 
-`MCTwoPerNode`'s workers are TLC **model values**, not numbers, so that TLC can use
-their **symmetry**: nothing in the protocol tells two workers apart but their node,
-so a state and the same state with the workers swapped (keeping who shares a node)
-are checked once. That divides its states by up to 8. Symmetry is not sound for
-liveness, which is one more reason it checks safety only.
+The full tier, each checking every property, `Terminates` too:
+
+- `MCShuffleJoinCores`: `MCShuffleJoin` (both probe files) on workers of 2 cores,
+  `QueueDepth` 4, 1 stop: the scans' splits run side by side on one worker, and the
+  join's two partitions may run at once on one worker.
+- `MCTwoStops`: `MCBroadcast`'s plan on 3 workers on 3 nodes, and 2 of them may
+  stop: a second stop may come while the first one's recovery runs.
+- `MCJoinLimit`: a shuffle join and a Limit in one plan, as in
+  `SELECT * FROM (SELECT * FROM a LIMIT 1) x JOIN b ON x.k = b.k`: a scan of 2 files
+  into the Limit's gather with `Enough` 1, the Limit shuffling what it keeps into the
+  join's probe side, a build scan of 1 file shuffled into the build side, and the join
+  as the result pipeline. 2 workers, 1 stop.
 
 **Running it.** `npm run tla` checks every configuration of the local tier, then the
 traces (below); `npm run tla -- --full` checks those of both tiers, then the traces;
@@ -1187,6 +1195,11 @@ forever (`ReleasedNotNeeded` was violated, and the query was stuck). Now the gat
 skips only the pending splits never sent, and the mutation `SkipSentBefore` brings
 the old rule back.
 
+While the model is ahead of the code, trace validation rejects the runs where the
+code's coordinator, which still counts 2 splits per worker and per pipeline, gives a
+worker more than `QueueDepth` splits of all pipelines together. They are listed in
+`KNOWN_TRACES` and `tla/KNOWN.md` until the coordinator keeps the new limit.
+
 **Mutations.** A property that holds may also be one that can never fail: it checks
 the wrong thing, or no configuration reaches the case it is for. So each property
 has a **mutation** in `tla/mutations/`: a copy of the model with one rule broken,
@@ -1200,7 +1213,8 @@ the property it names, and no other; it names each one that does not. They are:
 | `DispatchBlocked` | a blocked split is dispatched | `ReadsAvailable` |
 | `ReleaseEarly` | a buffer is released while a reader still needs it | `ReleasedNotNeeded` |
 | `NoRecover` | `Recover` is skipped when a worker is gone | `Terminates` |
-| `QueueTooDeep` | a worker gets `QueueDepth + 1` splits of a pipeline | `QueuesBounded` |
+| `QueueTooDeep` | a worker gets `QueueDepth + 1` splits, of all pipelines together | `QueuesBounded` |
+| `StartTooMany` | a worker of 2 cores starts a third split while two run | `CoresBounded` |
 | `OwnersStay` | a gone worker's partitions never move | `OneOwner` |
 | `DoneTooSoon` | a pipeline is done while a split of it is still queued | `ExactlyOnce` |
 | `EnoughTooSoon` | a `Limit`'s gather skips splits one token too soon | `EnoughRows` |
@@ -1219,7 +1233,7 @@ violation; a known bug would hide it), and run it. When another property breaks
 first because it is a shorter path to the same bug, leave that property out of the
 `.cfg`, or change the instance, and say why in a comment. A
 mutation's step is a copy: when a step of `KostkaProtocol.tla` changes, change the
-mutations' copies of it (`Dispatch`, `HandleGone`, `AcceptDone`, `StopNode`,
+mutations' copies of it (`Dispatch`, `Start`, `HandleGone`, `AcceptDone`, `StopNode`,
 `Receive`, `SkipForEnough`) the same way, or a copy drifts from the model and still
 passes `--mutations`.
 

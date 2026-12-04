@@ -1,17 +1,19 @@
-// A bad trace: the shuffle join's run, with a node stopped, edited so that the
-// coordinator takes a SplitDone of an old attempt. A split that was done runs again
-// after the stop (its output was lost); right after the coordinator sends it again
-// (attempt 2), a copy of the record where it took the split's first SplitDone
-// (attempt 1) is put in, as if that event came again and was taken. The model must
-// reject that record: the coordinator takes only an event of the split's current
-// attempt, and that event is not on its way any more.
+// A bad trace: the count's run with node 0 stopped after 6 steps, edited so that the
+// coordinator takes a SplitDone of an old attempt. (A run of the count, not of the
+// shuffle join: until the coordinator keeps its new per-worker limit, the model
+// rejects the shuffle join's runs with a stop earlier: see tla/KNOWN.md.) A split
+// that was done runs again after the stop (its output was lost); right after the
+// coordinator sends it again (attempt 2), a copy of the record where it took the
+// split's first SplitDone (attempt 1) is put in, as if that event came again and was
+// taken. The model must reject that record: the coordinator takes only an event of
+// the split's current attempt, and that event is not on its way any more.
 import type { BadTrace } from "../../tools/tla-traces.ts";
 import type { Trace } from "../../src/engines/kostka/trace.ts";
 
 export const badTrace: BadTrace = {
   what: "a SplitDone of an old attempt taken",
-  query: "shuffle_join",
-  stop: { afterSteps: 36, node: 0 },
+  query: "count",
+  stop: { afterSteps: 6, node: 0 },
   edit(trace: Trace) {
     const records = trace.records;
     // the record that takes each split's SplitDone of attempt 1

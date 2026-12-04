@@ -104,7 +104,7 @@ function kostka(e: unknown): SimExecution {
 }
 
 /** Runs `q` to the end, with node `stop.node` stopped after `stop.afterSteps` steps. */
-async function runOnce(db: Database, q: TraceQuery, stop: TraceStop | null): Promise<TraceRun> {
+export async function runOnce(db: Database, q: TraceQuery, stop: TraceStop | null): Promise<TraceRun> {
   const e = kostka(db.compile(q.sql, q.options).start());
   let steps = 0;
   const step = async () => {
@@ -468,6 +468,7 @@ CONSTANTS
     Traces <- TTraces
     Outs <- TraceOuts
     OwnerChoices <- TraceOwnerChoices
+    Prefetchable <- TracePrefetchable
 
 INIT TraceInit
 NEXT TraceNext
@@ -560,7 +561,8 @@ export function describeStep(s: ModelStep): string {
 export interface BadTrace {
   /** What the edit does, in a sentence. */
   readonly what: string;
-  /** The run it edits: a query of TRACE_QUERIES, and its stop. */
+  /** The run it edits: a query of TRACE_QUERIES, and its stop (any stop: a run that
+   * runTraces does not make is made for it). */
   readonly query: string;
   readonly stop: TraceStop | null;
   /** The edited trace, and the index of the record the model must reject. Throws when

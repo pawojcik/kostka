@@ -1,13 +1,16 @@
-// A bad trace: the shuffle join's run, with a node stopped, edited so that the
-// coordinator sends a split while an output it reads is lost. After the stop, an
-// output is lost and made again by its split running again. Right before the record
-// that takes that SplitDone, a new record is put in: an AddSplits of a pending split
-// that reads the output, with each piece where the output was when it was lost (as a
-// coordinator that does not check would send it). The split is pending, its worker
-// owns its partition and has room, and the pieces are where the coordinator last
-// knew them: the only rule the step breaks is that Dispatch takes a split that is
-// not blocked (Blocked: an output it reads is not available). With that rule taken
-// out of the model, TLC takes the step.
+// A bad trace: the count's run with node 0 stopped after 32 steps, edited so that the
+// coordinator sends a split while an output it reads is lost. (A run of the count,
+// not of the shuffle join: until the coordinator keeps its new per-worker limit, the
+// model rejects the shuffle join's runs with a stop earlier, when they send splits
+// again: see tla/KNOWN.md.) After the stop, an output is lost and made again by its
+// split running again. Right before the record that takes that SplitDone, a new
+// record is put in: an AddSplits of a pending split that reads the output, with each
+// piece where the output was when it was lost (as a coordinator that does not check
+// would send it). The split is pending, its worker owns its partition and has room
+// (fewer than the queue depth queued on it, of every pipeline), and the pieces are
+// where the coordinator last knew them: the only rule the step breaks is that
+// Dispatch takes a split that is not blocked (Blocked: an output it reads is not
+// available). With that rule taken out of the model, TLC takes the step.
 import type { BadTrace } from "../../tools/tla-traces.ts";
 import type { Trace, TraceAssigned, TracePiece, TraceRecord } from "../../src/engines/kostka/trace.ts";
 
@@ -57,8 +60,8 @@ function sends(r: TraceRecord): { a: TraceAssigned; worker: number }[] {
 
 export const badTrace: BadTrace = {
   what: "a split sent while an output it reads is lost",
-  query: "shuffle_join",
-  stop: { afterSteps: 36, node: 0 },
+  query: "count",
+  stop: { afterSteps: 32, node: 0 },
   edit(trace: Trace) {
     const records = trace.records;
     const gone = records.findIndex((r) => r.kind === "worker_gone");
