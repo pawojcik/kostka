@@ -134,6 +134,12 @@ describe("runChecks", () => {
     assert.equal(e.db.fileRows, fileRows, "the Database's file rows are as they were");
   });
 
+  test("referenceRows gives SQLite's rows as arrays in column order, and refuses a blob", () => {
+    const reference = openNodeSqlite();
+    assert.deepEqual(referenceRows(reference, "select 2 as b, 'x' as a, null as c union all select 1, 'y', 1.5 order by b"), [[1, "y", 1.5], [2, "x", null]]);
+    assert.throws(() => referenceRows(reference, "select x'00' as b"), /internal error: the reference SQLite gave a blob/);
+  });
+
   test("a step that does not exist is a RangeError", async () => {
     for (const step of [0, 2, 1.5]) {
       await assert.rejects(runChecks(tutorial([[plusOne]]), step, PLUS_ONE, env()), (e) => e instanceof RangeError && e.message === `unit has steps 1 to 1, not ${step}`);

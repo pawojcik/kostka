@@ -1649,8 +1649,9 @@ In the onion, `extend/` is an outer ring, not a domain of its own. The extension
 points belong to the modules they extend (`register` and `unregister` are the
 function registry's, in `core/functions/`): the API and the scope only gather them
 into one object and record what an install added, and the loader is
-infrastructure, which real IO could replace. `extend/` may import `core/` and
-`api/`. The domain never imports it: only the UI and the tests do
+infrastructure, which real IO could replace. `extend/` may import `core/`,
+`api/` and the catalog's `SqlDb` interface (for the checks' reference SQLite).
+The domain never imports it: only the UI and the tests do
 (`test/architecture.test.ts` checks both). Nothing sandboxes an extension: it runs
 with the rights of the code that installed it, and one that reads the clock or
 `Math.random()` makes runs differ.

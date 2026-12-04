@@ -119,6 +119,21 @@ describe("each check fails on a solution broken the way it is about", () => {
   });
 });
 
+test("the checks' other ways to fail: a signature that differs, an error that lists too few units or is not an ExecutionError", async () => {
+  const UNKNOWN = "throw new kostka.errors.ExecutionError(`timestamp_diff(): unknown unit '${unit}'; expected one of ${UNITS.join(\", \")}`);";
+  const cases: [string, string, RegExp][] = [
+    [broken("signature: \"timestamp_diff(unit string,", "signature: \"timestamp_diff(u string,"), "timestamp_diff is registered", /^its signature is "timestamp_diff\(u string, .*", expected "timestamp_diff\(unit string, /],
+    [broken(UNKNOWN, "throw new kostka.errors.ExecutionError(`unknown unit ${unit}; try hour or day`);"), "an unknown unit fails", /failed with "unknown unit fortnight; try hour or day", which does not name microsecond, millisecond, second, minute, week, month, quarter, year$/],
+    [broken(UNKNOWN, "throw new Error(`unknown unit ${unit}`);"), "an unknown unit fails", /^timestamp_diff \(extension timestamp-diff, line \d+\) failed: unknown unit fortnight$/],
+  ];
+  for (const [source, about, message] of cases) {
+    const results = await runChecks(T, T.steps.length, source, env());
+    const r = results.find((x) => x.check.startsWith(about));
+    assert.ok(r?.status === "failed", about);
+    assert.match(r.message, message);
+  }
+});
+
 describe("the reference solution", () => {
   /** A Database and SQLite with the tutorial's tables, and the solution installed. */
   async function setup() {
