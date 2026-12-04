@@ -28,7 +28,8 @@ import type { PieceRef } from "./physical/buffer.ts";
 import type { Message } from "./protocol.ts";
 import type { SentMessage, SimExecution } from "./sim.ts";
 
-/** A worker, and the node it is on (the model's `NodeOf`). */
+/** A worker, and the node it is on (the model has one worker per node, worker w on
+ * node w: trace validation refuses a trace where they differ). */
 export interface TraceWorker {
   readonly worker: number;
   readonly node: number;
