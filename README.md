@@ -28,12 +28,12 @@ the browser; Node uses the built-in `node:sqlite`), Preact and CodeMirror 6 (the
 workbench). `npm test` runs the local tier of the tests (about 43 s on a Raspberry
 Pi), `npm run test:changed` only the test files a change reaches, `npm run test:full`
 every test (see [Tests](#tests-test)), `npm run typecheck` the type checker,
-`npm run build` builds the workbench into `docs/`. On every push to `main`,
-GitHub Actions (`.github/workflows/deploy.yml`) runs the type check and the full tiers
-of the tests and of the model checks, as parallel jobs, and if they pass, builds the
-workbench and deploys `docs/` to GitHub Pages. On a push to a task branch (`task/**`)
-it runs the same checks, without building or deploying. The built files are not
-committed.
+`npm run lint:prose` the width of the changed lines of prose, `npm run build` builds
+the workbench into `docs/`. On every push to `main`, GitHub Actions
+(`.github/workflows/deploy.yml`) runs the type check and the full tiers of the tests
+and of the model checks, as parallel jobs, and if they pass, builds the workbench and
+deploys `docs/` to GitHub Pages. On a push to a task branch (`task/**`) it runs the
+same checks, without building or deploying. The built files are not committed.
 
 ## Layout
 
@@ -95,6 +95,7 @@ tools/tla.mjs   npm run tla: model-checks tla/ with TLC (a pinned tla2tools.jar)
 tools/tla-traces.ts  runs queries and turns their traces into the model's steps
 tools/test.ts   npm test: the local test tier, in 2 groups side by side
 tools/affected-tests.ts  npm run test:changed: only the test files a change reaches
+tools/prose-width.ts  npm run lint:prose: changed lines of prose fit their width
 tools/ci.ts     CI's parallel jobs: groups of test files, one job per model check
 tla/            the TLA+ model of kostka's coordinator protocol (KostkaProtocol.tla),
                 its instances (MC*.tla, MC*.cfg), its known bugs (KNOWN.md),
@@ -1730,24 +1731,37 @@ them with the local tier's runner (`tools/test.ts`, given the files: up to 2 gro
 side by side; every file, as `npm test` does, when everything is selected), and exits
 1 when a test fails. Use it while you work; run `npm test` before you push.
 
-**CI on task branches:** `.github/workflows/deploy.yml` runs on pushes to `main` and to
-`task/**`, and on pull requests. Its checks run as parallel jobs: `typecheck`; the
-full tier of the tests as one `test` job per group of test files (`test (spark)`,
-`test (loaders)`, `test (kostka-and-the-rest)`); and the model checks, one `tla` job
-per configuration of both tiers, the traces and the mutations. A first job, `lists`,
-makes the two lists with `tools/ci.ts`: the groups are written out in `TEST_GROUPS`,
-by folder or file, and it fails when a test file is in no group or in two, so a new
-test file must be placed in a group (its folder may already be one) before CI runs
-it. `node tools/ci.ts test <group>` runs one group's full tier, as its job does.
-`build` and `deploy` need every check, and run only on `main`. A task of a project
-in `work/` pushes its branch to `task/<project>/<task-id>` at checkpoints and goes on
-working; a newer push to a task branch cancels the run before it, since only the last
-commit counts. The task merges into `main` only when the run on its last commit
-passed.
+**CI on task branches:** `.github/workflows/deploy.yml` runs on pushes to `main` and
+to `task/**`, and on pull requests. Its checks run as parallel jobs: `typecheck`;
+`prose` (below); the full tier of the tests as one `test` job per group of test files
+(`test (spark)`, `test (loaders)`, `test (kostka-and-the-rest)`); and the model
+checks, one `tla` job per configuration of both tiers, the traces and the mutations.
+A first job, `lists`, makes the two lists with `tools/ci.ts`: the groups are written
+out in `TEST_GROUPS`, by folder or file, and it fails when a test file is in no group
+or in two, so a new test file must be placed in a group (its folder may already be
+one) before CI runs it. `node tools/ci.ts test <group>` runs one group's full tier,
+as its job does. `build` and `deploy` need every check, and run only on `main`. A
+task of a project in `work/` pushes its branch to `task/<project>/<task-id>` at
+checkpoints and goes on working; a newer push to a task branch cancels the run before
+it, since only the last commit counts. The task merges into `main` only when the run
+on its last commit passed.
 
 Its limit: most test files import `src/node.ts`, which reaches both engines, so a
 change in `src/core/`, `src/sql/` or an engine still runs most of them, and then it
 takes about as long as `npm test`. That is correct: those tests do depend on it.
+
+**Prose line width** (`npm run lint:prose`, or `npm run lint:prose -- main` to
+compare with a commit other than `HEAD`): `tools/prose-width.ts` fails when a line of
+prose added or changed since that commit is longer than its file's width, and names
+each one with its file, line and length. Markdown is 85 columns wide (this README's
+width); a comment in code (`.ts`, `.tsx`, `.mjs`) is 90 columns, indentation
+included. Only the changed lines count (`git diff` against the merge base, and every
+line of an untracked file), so the long lines already in the repository don't fail
+it. Lines that can't be wrapped are skipped: code blocks and Mermaid, a file's front
+matter, table rows, headings, a line with a URL, and a line that is one word. So are
+the notes in `work/` and `LEARNINGS.md`, which are not wrapped by hand. Run it before
+you push; CI runs it as the `prose` job on every push: on a task branch it compares
+with `origin/main`, on `main` with the commit `main` was at before the push.
 
 What the full tier checks: query results against SQLite (`node:sqlite`) on the same
 rows: hand-written queries over small tables (on kostka,

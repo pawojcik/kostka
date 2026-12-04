@@ -6,6 +6,7 @@
   "scripts": {
     "test": "node tools/test.ts",
     "test:changed": "node tools/affected-tests.ts",
+    "lint:prose": "node tools/prose-width.ts",
     "test:full": "KOSTKA_TESTS=full NODE_COMPILE_CACHE=.cache/node node --test \"test/**/*.test.ts\"",
     "typecheck": "tsc --noEmit",
     "build": "node tools/build.mjs",

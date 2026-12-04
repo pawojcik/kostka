@@ -5,10 +5,11 @@
 # built or deployed: a task merges into main only when this run passed on its last
 # commit.
 # The checks run as parallel jobs, so a run takes about as long as its slowest
-# job: the type check; the full tier of the tests in a few groups of test files;
-# and the model checks, one configuration per job (of the local tier and of the
-# full tier), the traces and the mutations. tools/ci.ts makes the lists of jobs
-# (the `lists` job) and fails when a test file is in no group or in two.
+# job: the type check; the width of the lines of prose the push changed; the full
+# tier of the tests in a few groups of test files; and the model checks, one
+# configuration per job (of the local tier and of the full tier), the traces and
+# the mutations. tools/ci.ts makes the lists of jobs (the `lists` job) and fails
+# when a test file is in no group or in two.
 # The built files (app.js, worker.js, sqlite3.wasm, style.css, index.html) are
 # not committed: this workflow makes them.
 
@@ -60,6 +61,33 @@ jobs:
       - run: npm ci
       - name: Type check
         run: npx tsc --noEmit -p . --noUnusedLocals --noUnusedParameters
+
+  # The lines of prose (Markdown, comments in code) this push adds or changes fit
+  # their file's width (tools/prose-width.ts). It compares with where the push
+  # started: on a task branch or a pull request, the merge base with main; on main,
+  # the commit main was at before the push (the previous commit when that is not
+  # known). It needs the history to find that commit, and no npm ci.
+  prose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Prose line width
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "$GITHUB_REF" = refs/heads/main ]; then
+            base=HEAD~1
+            if [ -n "$BEFORE" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then base=$BEFORE; fi
+          else
+            base=origin/main
+          fi
+          node tools/prose-width.ts "$base"
 
   # Every case of every test (the full tier; npm test runs the local tier), one
   # group of test files per job.
@@ -126,7 +154,7 @@ jobs:
   build:
     # Only after every check passes, and only for main: a pull request or a task
     # branch skips build, and so deploy (which needs it).
-    needs: [typecheck, test, tla]
+    needs: [typecheck, prose, test, tla]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:

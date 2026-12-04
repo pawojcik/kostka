@@ -221,9 +221,11 @@ Every task is `approved`, `dropped` or `blocked`. Then:
 4. **Learnings:** finish `learnings.md`, then run the `fold-learnings` skill on this
    project.
 5. **Commit and push:** commit the rest of `work/<name>/`, the ADRs, `LEARNINGS.md`
-   and `AGENTS.md` (`<project>: done`), push `main`, and check that its CI run passes
-   (`gh run list --branch main --commit <full sha>`, then `gh run watch <run-id>
-   --exit-status`): it runs the full tier and deploys the workbench. If it fails, fix
-   it as an ad hoc task and push again. If CI can't be reached, tell the user.
+   and `AGENTS.md` (`<project>: done`), run `npm run lint:prose -- origin/main` (CI
+   fails on a new ADR or AGENTS.md line over 85 columns), push `main`, and check that
+   its CI run passes (`gh run list --branch main --commit <full sha>`, then
+   `gh run watch <run-id> --exit-status`): it runs the full tier and deploys the
+   workbench. If it fails, fix it as an ad hoc task and push again. If CI can't be
+   reached, tell the user.
 6. **Report to the user** in a few lines: the goals met and unreachable, the ADRs
    written, the stats' totals, and the principles promoted to `AGENTS.md`, if any.

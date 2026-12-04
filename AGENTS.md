@@ -78,11 +78,11 @@ read the ones that concern it.
 - Leave `data/` and `.venv/` alone. Delete only what you were asked to delete.
 - No new dependencies without asking.
 - What to run when: the local tiers here, the full tiers on CI, which is faster than
-  this machine. `npm run test:changed` while you work; the type check and
-  `npm run test:changed -- main` before you push; `npm run tla` (the model's local
-  tier) when the model or the protocol changes. CI runs the full tiers of the tests and
-  of the model checks, as parallel jobs. A
-  task pushes its branch to `task/<project>/<task-id>` at checkpoints
+  this machine. `npm run test:changed` while you work; the type check,
+  `npm run test:changed -- main` and `npm run lint:prose -- main` before you push;
+  `npm run tla` (the model's local tier) when the model or the protocol changes. CI
+  runs the full tiers of the tests and of the model checks, as parallel jobs. A task
+  pushes its branch to `task/<project>/<task-id>` at checkpoints
   (`git push -f origin HEAD:refs/heads/task/<project>/<task-id>`), goes on working,
   and checks the run of its last commit (`gh run list --branch … --commit <full sha>`,
   `gh run watch <run-id> --exit-status`); it reads a failure with
@@ -104,6 +104,10 @@ read the ones that concern it.
   the test files whose imports reach a changed file, in the local tier. Run it while
   you work; run `npm test` before you push.
 - `npx tsc --noEmit -p . --noUnusedLocals --noUnusedParameters`: the type check to pass.
+- `npm run lint:prose` (`-- <commit>` to compare with one other than `HEAD`): fails
+  when a line of prose added or changed since that commit is too long: Markdown over
+  85 columns, a comment in code over 90. Rewrap the paragraph and run it again. CI
+  runs it on every push.
 - `npm run build`: builds the workbench into `docs/` (minified). The built files are
   not committed: on every push to `main`, `.github/workflows/deploy.yml` tests, builds
   and deploys `docs/` to GitHub Pages. On a push to `task/**` it only checks (the

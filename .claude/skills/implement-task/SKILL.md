@@ -148,7 +148,8 @@ your change reaches (`npm run test:changed -- main` for everything since `main`)
 a test file you are writing directly with `node --test <file>`.
 
 **Push at checkpoints, and don't wait.** When a part of the task works, commit it,
-run the type check and `npm run test:changed -- main`, and push:
+run the type check, `npm run test:changed -- main` and `npm run lint:prose -- main`,
+and push:
 
 ```
 git push -f origin HEAD:refs/heads/task/<project>/<task-id>
@@ -163,8 +164,9 @@ run TLC and the tests at once.
 
 - Check each acceptance criterion as it is written, by the check it names.
 - Run the type check (`npx tsc --noEmit -p . --noUnusedLocals --noUnusedParameters`),
-  `npm run test:changed -- main` and `npm run build`. Don't run `npm test` or
-  `npm run test:full` here: CI runs them on your push.
+  `npm run test:changed -- main`, `npm run lint:prose -- main` (the lines of prose
+  you added or changed fit their file's width) and `npm run build`. Don't run
+  `npm test` or `npm run test:full` here: CI runs them on your push.
 - Push your last commit (as above). **While its CI runs, review yourself** as the
   reviewer will (`review-task`, which you may read): go through your whole diff
   (`git diff main...HEAD`) against this list, and fix what you find before you report.
