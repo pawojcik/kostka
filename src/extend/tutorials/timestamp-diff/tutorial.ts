@@ -26,6 +26,11 @@ Build resolve with kostka.functions.overloads: one overload, args ["string", "ti
       starter: null,
       solution: "solution-1.ts",
       checks: STEP_1_CHECKS,
+      example: `select timestamp_diff('minute', pickup_time, dropoff_time) minutes, count(*) trips
+from trips
+group by timestamp_diff('minute', pickup_time, dropoff_time)
+order by minutes
+limit 20`,
     },
     {
       title: "Calendar units",
@@ -46,6 +51,10 @@ function monthsBetween(start: number, end: number): number {
 }`,
       solution: "solution-2.ts",
       checks: STEP_2_CHECKS,
+      example: `select timestamp_diff('month', pickup_time, timestamp '2024-12-25 00:00:00') months_to_christmas, count(*) trips
+from trips
+group by timestamp_diff('month', pickup_time, timestamp '2024-12-25 00:00:00')
+order by months_to_christmas`,
     },
     {
       title: "Nulls, dates, errors, and a query",
@@ -61,6 +70,10 @@ The last check runs a query over a table of trips, grouped by the hours each one
       starter: null,
       solution: "solution.ts",
       checks: STEP_3_CHECKS,
+      example: `select timestamp_diff('Hour', pickup_time, dropoff_time) hours, count(*) trips, round(avg(distance), 2) avg_miles
+from trips
+group by timestamp_diff('Hour', pickup_time, dropoff_time)
+order by hours`,
     },
   ],
 };

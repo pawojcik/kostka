@@ -46,8 +46,9 @@ export interface Kostka {
 
 const SECOND_US = 1_000_000;
 
-/** Every member of the API, in the order the reference lists them. */
-const DOCS: readonly ApiDoc[] = [
+/** Every member of the API, in the order the reference lists them: what
+ * `kostka.docs` holds, and what the Learn tab's Reference panel shows. */
+export const API_DOCS: readonly ApiDoc[] = [
   {
     name: "functions.register",
     signature: "register(fn: ScalarFunction): void",
@@ -95,7 +96,7 @@ export function createApi(scope: ExtensionScope): Kostka {
     },
     errors: { ExecutionError },
     time: { SECOND_US, MINUTE_US: 60 * SECOND_US, HOUR_US: 3600 * SECOND_US, DAY_US },
-    docs: DOCS.map((d) => ({ ...d })),
+    docs: API_DOCS.map((d) => ({ ...d })),
   });
 }
 

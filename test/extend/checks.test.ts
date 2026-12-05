@@ -37,7 +37,7 @@ function tutorial(steps: readonly (readonly Check[])[], starters: readonly (stri
     id: "unit", title: "Unit", summary: "a tutorial for the tests", starter: "starter.ts",
     tables: [{ name: "t", columns: [["x", "int"], ["b", "bool"], ["at", "timestamp"]], rows: [[1, true, 0], [2, false, 86_400_000_000]], fileRows: 1 }],
     steps: steps.map((checks, i): Step => ({
-      title: `step ${i + 1}`, instructions: "", api: [], starter: starters[i] ?? null, solution: `solution-${i + 1}.ts`, checks,
+      title: `step ${i + 1}`, instructions: "", api: [], starter: starters[i] ?? null, solution: `solution-${i + 1}.ts`, checks, example: "select 1",
     })),
   };
 }

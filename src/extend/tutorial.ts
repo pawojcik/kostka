@@ -28,6 +28,10 @@ export interface Step {
   readonly solution: string;
   /** This step's own checks. Running a step's checks runs every earlier step's too. */
   readonly checks: readonly Check[];
+  /** A query that uses what the step built, which "Try it in a query" opens. It runs
+   * over the NYC taxi tables (`loaders/taxi/`), which the Learn tab loads first when
+   * they are missing. */
+  readonly example: string;
 }
 
 export interface Tutorial {

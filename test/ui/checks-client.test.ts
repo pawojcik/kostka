@@ -18,7 +18,7 @@ const check = (name: string): Check => ({ name, run: async () => {} });
 const TUTORIAL: Tutorial = {
   id: "unit", title: "Unit", summary: "", starter: "starter.ts", tables: [],
   steps: [[check("a"), check("b")], [check("c")]].map((checks, i) => ({
-    title: `step ${i + 1}`, instructions: "", api: [], starter: null, solution: `solution-${i + 1}.ts`, checks,
+    title: `step ${i + 1}`, instructions: "", api: [], starter: null, solution: `solution-${i + 1}.ts`, checks, example: "select 1",
   })),
 };
 

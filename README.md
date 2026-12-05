@@ -1664,8 +1664,10 @@ data in the repository: a folder under `extend/tutorials/` (listed in
 `tutorials/index.ts`) with
 
 - `tutorial.ts`: the `Tutorial` (`extend/tutorial.ts`): its steps, each with a
-  title, instructions, the API members it uses, its checks, and the file of its
-  reference solution; and the tables the checks query;
+  title, instructions, the API members it uses, its checks, the file of its
+  reference solution, and an example query over the NYC taxi tables that uses what
+  the step built (the Learn tab's "Try it in a query" opens it); and the tables the
+  checks query;
 - `starter.ts`: the code the reader starts from;
 - `solution-1.ts`, `solution-2.ts`, …, `solution.ts`: the reference solution as it
   is after each step (`solution.ts` after the last one). A later step may change
@@ -1759,10 +1761,41 @@ not available (another tab holds it, a private window) everything is in memory.
   reports, in order by construction). The worker and the timer are parameters
   (`CheckRunner`; the page gives `browserRunner()`), so the tests drive a run
   with a fake worker and a fake clock.
-- **SQL editor** (`editor.ts`): CodeMirror 6 with completion of tables, columns
-  (with their types, through aliases) and functions (with signatures) from the
-  catalog, and squiggles under parse and analysis errors as you type.
-- **Tutorials** (`app/tutorial.tsx`): a Tutorial button opens six guided scenarios:
+- **Editors** (`editor.ts`): CodeMirror 6. The SQL editor has completion of
+  tables, columns (with their types, through aliases) and functions (with
+  signatures) from the catalog, and squiggles under parse and analysis errors as
+  you type. The code editor (the Learn tab's) holds TypeScript
+  (`@codemirror/lang-javascript`; highlighting only, types are not checked) and
+  marks the lines an error is at.
+- **Learn tab** (`app/learn.tsx`, `app/learn-state.ts`): tutorials in which the
+  reader writes an extension (see [Extending kostka](#extending-kostka-extend)). It
+  opens on the list of tutorials. A tutorial's page has its steps down the left,
+  each locked, open or passed: a step is locked until every step before it has
+  passed. Then the current step's instructions and the API members it uses, the
+  editor with the reader's code (one file, carried over from step to step; a
+  step's starter code is merged at its marker the first time the step opens), and
+  Run checks, which runs the step's checks and every earlier step's in the check
+  worker. The results show one line per check (passed, failed with its message,
+  or stopped), and the line of an error (a syntax error, or an `ExtensionError`)
+  is marked in the editor. Once a step's checks pass: Next step, and Try it in a
+  query, which installs the code into the engine's worker (`installExtension`),
+  asks for `info` again (so completion offers the new functions with their
+  signatures), loads the NYC taxi tables if they are missing, and opens the
+  step's example in a new query tab. Reset step puts back the code the step
+  started with, after a confirmation; Show solution shows the step's reference
+  solution, read only, beside the reader's code; Reference lists the members of
+  the `kostka` object (`kostka.docs`). Each tutorial is kept in `localStorage`
+  under `kostka.learn.<id>`: the code, the steps passed, whether the code as it
+  is passed its last run of checks (editing it makes that false), and the code
+  each step started with. A missing or corrupt value starts the tutorial over.
+  When the page loads, it installs the code of the first tutorial whose code
+  passed its last run, and no other: code that hung the page, or failed, is not
+  installed again. Nothing can stop code in the engine's worker, so a function
+  that loops forever in a query hangs the engine until the page is reloaded; the
+  tab says so.
+- **Tutorials** (`app/tutorial.tsx`): a Tutorial button opens six guided scenarios
+  and, under "Extend kostka", the Learn tab's tutorials (which open on that tab).
+  The scenarios:
   your first query (NYC taxi), how the work is split (SSB Q2.1: broadcast and shuffle
   joins, splits, partitions), a worker fails (NYC taxi on 3 nodes: node 1 stopped on
   the Nodes tab, and its worker W1 with it; lost outputs, recovery, then every node
@@ -1788,8 +1821,9 @@ not available (another tab holds it, a private window) everything is in memory.
   of the controls used; the reader always uses the real controls.
 - **App** (`app/`, Preact): a Tables tab (load CSV, NYC taxi, SSB, TPC-DS or a
   sample, create empty tables; a table's rows at any version, history and revert,
-  data files with their statistics, a generator) and a tab per query: the SQL, the
-  options to compile with: the **engine** ("kostka (pipelines)" or "Spark-style
+  data files with their statistics, a generator), the Learn tab (above) and a tab
+  per query: the SQL, the options to compile with: the **engine** ("kostka
+  (pipelines)" or "Spark-style
   (stages and tasks)"), then five groups (optimizer rules; the engine's own settings:
   for kostka, join distribution, shuffle partitions, runtime filters; for Spark,
   executors per node, slots per executor, the broadcast threshold, shuffle partitions

@@ -1,5 +1,7 @@
-// The workbench page: a header with the engine's status and the Tutorial button, tabs (Tables, one per open
-// query, and "+ New query"), and a toast. The engine runs in a worker (see rpc.ts).
+// The workbench page: a header with the engine's status and the Tutorial button, tabs
+// (Tables, Learn, one per open query, and "+ New query"), and a toast. The engine runs
+// in a worker (see rpc.ts). At load, the code of a Learn tutorial that passed its
+// last run of checks is installed into the engine (app/learn.tsx).
 
 import { render } from "preact";
 import { call, onActivity, ready } from "./rpc.ts";
@@ -8,6 +10,7 @@ import { TablesTab, refreshTables } from "./app/tables.tsx";
 import { Logo, Spinner } from "./app/logo.tsx";
 import { NewQueryTab, QueryTab, closeQuery } from "./app/query.tsx";
 import { Tutorial, TutorialButton } from "./app/tutorial.tsx";
+import { LearnTab, installSavedCode } from "./app/learn.tsx";
 
 function App() {
   const q = S.queries.find((x) => x.key === S.tab);
@@ -22,6 +25,7 @@ function App() {
       </header>
       <nav class="tabs" aria-label="Workbench tabs">
         <button class={`tab ${S.tab === "tables" ? "on" : ""}`} onClick={() => { S.tab = "tables"; update(); }}>Tables</button>
+        <button class={`tab ${S.tab === "learn" ? "on" : ""}`} onClick={() => { S.tab = "learn"; update(); }}>Learn</button>
         {S.queries.map((x) => (
           <button class={`tab ${S.tab === x.key ? "on" : ""}`} onClick={() => { S.tab = x.key; update(); }}>
             {x.name}
@@ -31,7 +35,7 @@ function App() {
         <button class={`tab ${S.tab === "new" ? "on" : ""}`} disabled={!S.ready} onClick={() => { S.tab = "new"; update(); }}>+ New query</button>
       </nav>
       <main class="main">
-        {booting ? <div class="boot"><Spinner size={72}>{S.status}</Spinner></div> : !S.ready ? <div class="error">{S.status}</div> : S.tab === "tables" ? <TablesTab /> : S.tab === "new" ? <NewQueryTab /> : q ? <QueryTab q={q} /> : <TablesTab />}
+        {booting ? <div class="boot"><Spinner size={72}>{S.status}</Spinner></div> : !S.ready ? <div class="error">{S.status}</div> : S.tab === "tables" ? <TablesTab /> : S.tab === "learn" ? <LearnTab /> : S.tab === "new" ? <NewQueryTab /> : q ? <QueryTab q={q} /> : <TablesTab />}
       </main>
       <Tutorial />
       {S.toast && <div class="toast" role="alert" onClick={() => { S.toast = null; update(); }}>{S.toast}</div>}
@@ -75,6 +79,7 @@ async function boot(): Promise<void> {
   S.storage = r.storage ?? "";
   S.info = await call("info");
   S.settings = await call("settings");
+  await installSavedCode();
   await refreshTables();
   S.ready = true;
   S.status = S.storage === "opfs" ? "Ready · tables are kept in this browser" : "Ready · in memory (tables are lost on reload)";

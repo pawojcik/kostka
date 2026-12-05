@@ -673,3 +673,16 @@ td.small { font-size: 11px; }
 .nchart .u-legend .u-series > * { padding: 0 2px; }
 .nchart .u-legend .u-label { font-weight: 400; }
 .nchart .u-legend .u-value { color: var(--ink); font-family: var(--mono); font-size: 11px; }
+
+/* The Learn tab */
+.learn { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 14px; align-items: start; }
+@media (max-width: 800px) { .learn { grid-template-columns: minmax(0, 1fr); } }
+.learn-steps ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.learn-step { display: block; width: 100%; text-align: left; padding: 6px 8px; border: 1px solid transparent; border-radius: 6px; background: none; color: var(--ink); font: inherit; cursor: pointer; }
+.learn-step.on { border-color: var(--accent); background: var(--surface-2); }
+.learn-step:disabled { color: var(--faint); cursor: not-allowed; }
+.learn-results { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.learn-results pre { margin: 4px 0 0; }
+.learn-reference dt { margin-top: 8px; }
+.learn-reference dd { margin: 2px 0 0 16px; font-size: 13px; }
+.codeed .cm-content { min-height: 240px; }

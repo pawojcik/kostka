@@ -1,13 +1,16 @@
-// The SQL editor: CodeMirror 6 with kostka's keywords, completion of tables and
-// columns from the catalog (and functions), and squiggles under parse and analysis
-// errors, which the worker finds by analyzing the text as it is typed.
+// The editors: CodeMirror 6, in kostka's look. The SQL editor has kostka's keywords,
+// completion of tables and columns from the catalog (and functions), and squiggles
+// under parse and analysis errors, which the worker finds by analyzing the text as
+// it is typed. The code editor (the Learn tab's) holds TypeScript, and marks the
+// lines the page is told an error is at (a failed install or check).
 
 import { autocompletion, closeBrackets, completionKeymap, type Completion, type CompletionContext } from "@codemirror/autocomplete";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { javascript } from "@codemirror/lang-javascript";
 import { sql, StandardSQL, type SQLNamespace } from "@codemirror/lang-sql";
 import { bracketMatching, syntaxHighlighting } from "@codemirror/language";
 import { classHighlighter } from "@lezer/highlight";
-import { linter, lintGutter, type Diagnostic } from "@codemirror/lint";
+import { linter, lintGutter, setDiagnostics, type Diagnostic } from "@codemirror/lint";
 import { Compartment, EditorState } from "@codemirror/state";
 import { EditorView, keymap, lineNumbers, placeholder as ph } from "@codemirror/view";
 
@@ -99,6 +102,63 @@ export class SqlEditor {
 
   set text(t: string) {
     if (t !== this.text) this.view.dispatch({ changes: { from: 0, to: this.view.state.doc.length, insert: t } });
+  }
+
+  destroy(): void {
+    this.view.destroy();
+  }
+}
+
+/** An error to mark in the code editor: its line (from 1) and what it says. */
+export interface LineError {
+  readonly line: number;
+  readonly message: string;
+}
+
+export interface CodeEditorOptions {
+  doc: string;
+  onChange?: (text: string) => void;
+  readOnly?: boolean;
+}
+
+/** The Learn tab's editor: TypeScript (highlighting only: types are not checked),
+ * with the lines of errors marked by `markErrors`. */
+export class CodeEditor {
+  readonly view: EditorView;
+
+  constructor(parent: HTMLElement, o: CodeEditorOptions) {
+    this.view = new EditorView({
+      parent,
+      state: EditorState.create({
+        doc: o.doc,
+        extensions: [
+          lineNumbers(), history(), bracketMatching(), closeBrackets(), syntaxHighlighting(classHighlighter),
+          javascript({ typescript: true }), lintGutter(),
+          keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
+          EditorView.updateListener.of((u) => u.docChanged && o.onChange?.(u.state.doc.toString())),
+          theme, EditorState.readOnly.of(!!o.readOnly), EditorView.editable.of(!o.readOnly),
+        ],
+      }),
+    });
+  }
+
+  get text(): string {
+    return this.view.state.doc.toString();
+  }
+
+  set text(t: string) {
+    if (t !== this.text) this.view.dispatch({ changes: { from: 0, to: this.view.state.doc.length, insert: t } });
+  }
+
+  /** Marks each error's whole line (a line past the end marks the last one), and
+   * clears the marks there were before. */
+  markErrors(errors: readonly LineError[]): void {
+    const doc = this.view.state.doc;
+    const marks = errors.map((e): Diagnostic => {
+      const line = doc.line(Math.min(Math.max(1, e.line), doc.lines));
+      return { from: line.from, to: line.to, severity: "error", message: e.message };
+    });
+    this.view.dispatch(setDiagnostics(this.view.state, marks));
   }
 
   destroy(): void {

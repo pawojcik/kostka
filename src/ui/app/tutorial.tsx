@@ -1,9 +1,10 @@
-// Tutorials: a few guided scenarios over an example query. A scenario loads the data it
-// needs, opens its query, and then shows one step at a time in a callout: what to look
-// at, and what to do next. A ring marks the element the step is about (by its
-// data-tour attribute). A step with a `done` check moves on by itself once the reader
-// has done it; the others have a Next button. Nothing here changes how the workbench
-// works: the reader clicks the real controls.
+// Tutorials: a few guided scenarios over an example query, and, under "Extend
+// kostka", the Learn tab's tutorials (which open on that tab, app/learn.tsx). A
+// scenario loads the data it needs, opens its query, and then shows one step at a
+// time in a callout: what to look at, and what to do next. A ring marks the element
+// the step is about (by its data-tour attribute). A step with a `done` check moves
+// on by itself once the reader has done it; the others have a Next button. Nothing
+// here changes how the workbench works: the reader clicks the real controls.
 
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef } from "preact/hooks";
@@ -12,6 +13,8 @@ import { S, update, type Json, type Query } from "./store.ts";
 import { newQuery } from "./query.tsx";
 import { refreshTables } from "./tables.tsx";
 import { ms } from "./format.ts";
+import { openLearn } from "./learn.tsx";
+import { TUTORIALS } from "../../extend/tutorials/index.ts";
 
 interface Step {
   title: string;
@@ -435,6 +438,17 @@ function Picker() {
               <span class="faint">{i + 1} · {sc.dataset === "taxi" ? "NYC taxi" : sc.dataset === "sample" ? "Sample" : "SSB"} · {sc.nodes} nodes{sc.engine === "spark" ? ", Spark-style" : ""} · {sc.steps.length} steps</span>
               <b>{sc.title}</b>
               <span class="note">{sc.summary}</span>
+            </button>
+          ))}
+        </div>
+        <h3>Extend kostka</h3>
+        <p class="note">On the Learn tab, you write code that adds to the engine, step by step; each step's checks must pass before the next one opens.</p>
+        <div class="tour-cards">
+          {TUTORIALS.map((t) => (
+            <button class="tour-card" data-tutorial={t.id} onClick={() => { picking = false; void openLearn(t.id); }}>
+              <span class="faint">Learn tab · {t.steps.length} steps</span>
+              <b>{t.title}</b>
+              <span class="note">{t.summary}</span>
             </button>
           ))}
         </div>
