@@ -1936,10 +1936,10 @@ What the local tier cuts:
   with 1 and 2 cores.
 - Recovery: a worker or a node is stopped at one step of each query, not at every
   third (or fourth) step; the Spark-style recovery runs revenue per city only. Every
-  node's metrics: each kind of check with one engine (the series of the sort that
-  spills and two runs alike with kostka, one stop with the Spark-style engine), not
-  with both. What a stop finds prefetched (the kostka trace): the two stops that find
-  what it looks for, not every third step until both are found.
+  node's metrics: the series of the sort that spills and two runs alike with kostka
+  only, one stop with the Spark-style engine only, and the empty table with both.
+  What a stop finds prefetched (the kostka trace): the two stops that find what it
+  looks for, not every third step until both are found.
 - The Spark-style planner: no SSB Q4.1 at scale 0.1 (generating it takes about a
   minute there), and the stages of SSB Q2.1 only, not of TPC-DS q65, at scale 0.002
   rather than 0.01 (1 s to generate, not 5); its plan still has shuffles, broadcasts
