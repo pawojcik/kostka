@@ -187,7 +187,10 @@ run TLC and the tests at once.
     When you change a rule, grep the whole repo (README, `tla/`, `tools/`, `src/`,
     comments, step texts, error messages) for the words that described the old rule,
     and fix every hit: a stale sentence elsewhere is the most common review finding.
-    Paragraphs you edited are rewrapped to the file's width.
+    Paragraphs you edited are rewrapped to the file's width. Reread each sentence and
+    comment you added or changed against the code: it says no more and no less than
+    the code does (a case it leaves out, a check it claims for a side that doesn't
+    make it, a "both" where one does). Code you moved keeps its comments.
   - **The review learnings:** each **review** entry of `LEARNINGS.md` and of your
     project's `learnings.md` was checked against your diff.
   - **The Log is complete** (step 7): a reviewer must not have to dig for evidence.

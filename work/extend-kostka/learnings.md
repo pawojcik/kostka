@@ -133,3 +133,30 @@
 - **Do:** a task that adds a test file over 2 s also chooses which of its cases the
   local tier keeps (`pick`), and the plan of a project that adds tests sets a budget
   of seconds for them in the local tier.
+
+### Generated data in a local test: the smallest scale that still reaches the rules
+
+- **Kind:** gotcha
+- **Seen:** 2026-12-05 (05)
+- **Evidence:** task 05: `loadSsb(0.01)` took 5 of a planner test's 11 s; at 0.002
+  the plan still has shuffles, broadcasts and multi-file scans, at 0.001 it doesn't.
+- **Do:** a local-tier test that loads generated data uses the smallest scale whose
+  plan still reaches its rules, and asserts the shape it needs (so a smaller scale
+  fails the test instead of passing it vacuously).
+
+### The machine's locale writes decimal commas
+
+- **Kind:** gotcha
+- **Seen:** 2026-12-05 (05)
+- **Evidence:** task 05: `sort -rn` and `awk` printf gave `7,0` in a table of seconds.
+- **Do:** run `sort`, `awk` and `printf` with `LC_ALL=C` when they handle numbers.
+
+### A sentence about the code says no more and no less than the code
+
+- **Kind:** review
+- **Seen:** 2026-12-05 (01, 03, 04, 05)
+- **Evidence:** extra rounds for docs in 4 of 5 tasks: an "it" that named the wrong
+  thing (01), "both sides check" where one did (03), a comment lost when code moved
+  (04), "each kind with one engine" where one kind ran with both (05).
+- **Do:** reread each sentence and comment you changed against the code before you
+  report; code you move keeps its comments. (Added to `implement-task`'s self-review.)

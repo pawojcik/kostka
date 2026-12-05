@@ -140,10 +140,14 @@ read the ones that concern it.
   work is running, an order when things become ready at different times); use setups
   where two kinds of id differ (2 cores per node, so a kostka split's thread differs
   from its worker; 2 executors per node for Spark), and assert that a loop over cases
-  reaches every case it is meant for. Each new public function, method and state
-  field has a unit test of its branches, not only a run of the simulation. The same
-  goes for a model's property, its instances and a trace that must be rejected: break
-  the rule in a scratch copy and see the check fail for that reason, not another.
+  reaches every case it is meant for. A test can't pass vacuously: it asserts that
+  its setup reached the case (a lookup found something, the plan has the shape the
+  rule needs, a broken copy loads and passes every other check), matches words as
+  whole words, and moves a fake clock past every limit, so a broken rule fails it
+  rather than hangs it. Each new public function, method and state field has a unit
+  test of its branches, not only a run of the simulation. The same goes for a model's
+  property, its instances and a trace that must be rejected: break the rule in a
+  scratch copy and see the check fail for that reason, not another.
 - A change to the protocol (`engines/kostka/protocol.ts`, the coordinator or the
   workers) changes the model in `tla/` in the same change, and `npm run tla` passes.
 

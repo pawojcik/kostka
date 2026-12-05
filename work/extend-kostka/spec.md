@@ -1,6 +1,6 @@
 # Extend kostka: an extension API and the Learn tab
 
-- **Status:** In progress
+- **Status:** Done (2026-12-05)
 - **Affects:** `src/extend/` (new), `src/core/functions/registry.ts`, `src/ui/`
   (`session.ts`, `worker.ts`, a new check worker, `app/learn.tsx`,
   `app/tutorial.tsx`, `main.tsx`), `tools/build.mjs`, `tools/ci.ts`,
