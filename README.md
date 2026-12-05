@@ -1754,10 +1754,11 @@ not available (another tab holds it, a private window) everything is in memory.
   `{kind: "error"}` when the checks could not run. The page terminates the worker
   when it is done, or after 20 s: then every check without a result is
   "stopped: the checks took longer than 20 s; look for a loop that never ends",
-  and the ones answered before keep their results. Both sides check that the
-  results come in the order the checks run. The worker and the timer are
-  parameters (`CheckRunner`; the page gives `browserRunner()`), so the tests drive
-  a run with a fake worker and a fake clock.
+  and the ones answered before keep their results. The page checks that the
+  results come in the order the checks run (the worker sends what `runChecks`
+  reports, in order by construction). The worker and the timer are parameters
+  (`CheckRunner`; the page gives `browserRunner()`), so the tests drive a run
+  with a fake worker and a fake clock.
 - **SQL editor** (`editor.ts`): CodeMirror 6 with completion of tables, columns
   (with their types, through aliases) and functions (with signatures) from the
   catalog, and squiggles under parse and analysis errors as you type.

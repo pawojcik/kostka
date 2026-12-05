@@ -8,7 +8,8 @@
 //
 // The worker answers each check as soon as it has run, in the order runChecks
 // runs them (the step's checks after every earlier step's), so the page keeps the
-// results that came before a check that never ends. Both sides check that order.
+// results that came before a check that never ends. The page checks that order (the
+// worker sends what runChecks reports, which is in order by construction).
 //
 // The Worker constructor and the timer are parameters, so a test drives a run with a
 // fake worker and a fake clock; the page gives the real ones. Only types come from
@@ -61,7 +62,8 @@ export interface CheckListener {
 
 /** What a run needs from outside: a fresh check worker that tells `listener` what
  * happens, and a timer that calls `fn` after `ms` unless the function it returns
- * cancels it. */
+ * cancels it. `startWorker` must not call the listener before it returns (a real
+ * Worker never does): the run sets its timer only after. */
 export interface CheckRunner {
   startWorker(listener: CheckListener): CheckWorker;
   setTimer(fn: () => void, ms: number): () => void;
