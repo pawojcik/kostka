@@ -1773,30 +1773,30 @@ not available (another tab holds it, a private window) everything is in memory.
   marks the lines an error is at.
 - **Learn tab** (`app/learn.tsx`, `app/learn-state.ts`): tutorials in which the
   reader writes an extension (see [Extending kostka](#extending-kostka-extend)). It
-  opens on the list of tutorials. A tutorial's page has its steps down the left,
-  each locked, open or passed: a step is locked until every step before it has
-  passed. Then the current step's instructions and the API members it uses, the
-  editor with the reader's code (one file, carried over from step to step; a
-  step's starter code is merged at its marker the first time the step opens), and
-  Run checks, which runs the step's checks and every earlier step's in the check
-  worker. The results show one line per check (passed, failed with its message,
-  or stopped), and the line of an error (a syntax error, or an `ExtensionError`)
-  is marked in the editor. Once a step's checks pass: Next step, and Try it in a
-  query, which installs the code into the engine's worker (`installExtension`),
-  asks for `info` again (so completion offers the new functions with their
-  signatures), loads the NYC taxi tables if they are missing, and opens the
-  step's example in a new query tab. Reset step puts back the code the step
-  started with, after a confirmation; Show solution shows the step's reference
-  solution, read only, beside the reader's code; Reference lists the members of
-  the `kostka` object (`kostka.docs`). Each tutorial is kept in `localStorage`
-  under `kostka.learn.<id>`: the code, the steps passed, whether the code as it
-  is passed its last run of checks (editing it makes that false), and the code
-  each step started with. A missing or corrupt value starts the tutorial over.
-  When the page loads, it installs the code of the first tutorial whose code
-  passed its last run, and no other: code that hung the page, or failed, is not
-  installed again. Nothing can stop code in the engine's worker, so a function
-  that loops forever in a query hangs the engine until the page is reloaded; the
-  tab says so.
+  opens on the list of tutorials. A tutorial's page has its steps down the left, each
+  locked, open or passed: a step is locked until every step before it has passed.
+  Then the current step's instructions (headings, paragraphs, lists and code, in the
+  small format `app/instructions.ts` reads) and the API members it uses, the editor
+  with the reader's code (one file, carried over from step to step; a step's starter
+  code is merged at its marker the first time the step opens), and Run checks, which
+  runs the step's checks and every earlier step's in the check worker. The results
+  show one line per check (passed, failed with its message, or stopped), and the line
+  of an error (a syntax error, or an `ExtensionError`) is marked in the editor. Once
+  a step's checks pass: Next step, and Try it in a query, which installs the code
+  into the engine's worker (`installExtension`), asks for `info` again (so completion
+  offers the new functions with their signatures), loads the NYC taxi tables if they
+  are missing, and opens the step's example in a new query tab. Reset step puts back
+  the code the step started with, after a confirmation; Show solution shows the
+  step's reference solution, read only, beside the reader's code; Reference lists the
+  members of the `kostka` object (`kostka.docs`) and the types they take
+  (`API_TYPES`: a function, an overload, the SQL types and their values). Each
+  tutorial is kept in `localStorage` under `kostka.learn.<id>`: the code, the steps
+  passed, whether the code as it is passed its last run of checks (editing it makes
+  that false), and the code each step started with. A missing or corrupt value starts
+  the tutorial over. When the page loads, it installs the code of the first tutorial
+  whose code passed its last run, and no other: code that hung the page, or failed,
+  is not installed again. Nothing can stop code in the engine's worker, so a function
+  that loops forever in a query hangs the engine until the page is reloaded.
 - **Tutorials** (`app/tutorial.tsx`): a Tutorial button opens six guided scenarios
   and, under "Extend kostka", the Learn tab's tutorials (which open on that tab).
   The scenarios:

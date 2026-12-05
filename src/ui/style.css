@@ -685,4 +685,10 @@ td.small { font-size: 11px; }
 .learn-results pre { margin: 4px 0 0; }
 .learn-reference dt { margin-top: 8px; }
 .learn-reference dd { margin: 2px 0 0 16px; font-size: 13px; }
+.learn-instructions h4 { margin: 14px 0 4px; font-size: 13.5px; }
+.learn-instructions h4:first-child { margin-top: 0; }
+.learn-instructions p { margin: 6px 0; }
+.learn-instructions li { margin: 2px 0; }
+.learn-instructions code, .learn-reference code { background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; font-size: 12px; }
+.learn-code { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; margin: 6px 0; overflow-x: auto; font-size: 12px; line-height: 1.5; }
 .codeed .cm-content { min-height: 240px; }

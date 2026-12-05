@@ -18,7 +18,9 @@ import type { Check, CheckTable } from "./checks.ts";
 /** One step of a tutorial. */
 export interface Step {
   readonly title: string;
-  /** What to do, as paragraphs of plain text (blank lines between them). */
+  /** What to do: paragraphs (blank lines between them), "- " lists, "## " headings,
+   * blocks of code between "```" lines, and `inline code` (ui/app/instructions.ts
+   * says the format). */
   readonly instructions: string;
   /** The members of the extension API the step uses, by their `kostka.docs` name. */
   readonly api: readonly string[];

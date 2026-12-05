@@ -14,10 +14,11 @@
 
 import { useEffect, useRef } from "preact/hooks";
 import { CodeEditor, type LineError } from "../editor.ts";
-import { browserRunner, CHECK_LIMIT_MS, runStepChecks, type StepCheckResult } from "../checks-client.ts";
+import { browserRunner, runStepChecks, type StepCheckResult } from "../checks-client.ts";
 import { call } from "../rpc.ts";
 import { messageOf } from "../../core/errors.ts";
-import { API_DOCS } from "../../extend/api.ts";
+import { API_DOCS, API_TYPES } from "../../extend/api.ts";
+import { inlineSpans, parseInstructions } from "./instructions.ts";
 import { stepOf, type Tutorial } from "../../extend/tutorial.ts";
 import { TUTORIALS } from "../../extend/tutorials/index.ts";
 import {
@@ -260,7 +261,6 @@ function TutorialPage({ p }: { p: Page }) {
             );
           })}
         </ol>
-        <p class="note">Your code runs in this page, as code typed in the browser's console would. A run of checks is stopped after {CHECK_LIMIT_MS / 1000} s. Once your code is installed for queries, nothing can stop it there: a function that loops forever in a query hangs the engine until you reload the page (code whose last checks failed is not installed again).</p>
         {installed === t.id && <p class="note"><b>Installed for queries:</b> your code as it last passed its checks.</p>}
       </nav>
       <div class="stack">
@@ -304,19 +304,29 @@ function TutorialPage({ p }: { p: Page }) {
   );
 }
 
-/** Paragraphs split by blank lines; one whose lines all start with "- " is a list. */
+/** A step's instructions, in the format instructions.ts reads. */
 function Instructions({ text }: { text: string }) {
-  const paras = text.split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean);
   return (
-    <div class="explain">
-      {paras.map((para) => {
-        const lines = para.split("\n");
-        return lines.every((l) => l.startsWith("- "))
-          ? <ul>{lines.map((l) => <li>{l.slice(2)}</li>)}</ul>
-          : <p>{para}</p>;
+    <div class="explain learn-instructions">
+      {parseInstructions(text).map((b) => {
+        switch (b.kind) {
+          case "heading": return <h4><Inline text={b.text} /></h4>;
+          case "paragraph": return <p><Inline text={b.text} /></p>;
+          case "list": return <ul>{b.items.map((i) => <li><Inline text={i} /></li>)}</ul>;
+          case "code": return <pre class="learn-code">{b.text}</pre>;
+          default: {
+            const never: never = b;
+            return never;
+          }
+        }
       })}
     </div>
   );
+}
+
+/** Text with its inline code (between backticks) set as code. */
+function Inline({ text }: { text: string }) {
+  return <>{inlineSpans(text).map((s) => (s.code ? <code>{s.text}</code> : s.text))}</>;
 }
 
 function Results({ results, step }: { results: readonly StepCheckResult[]; step: number }) {
@@ -343,7 +353,11 @@ function Reference() {
       <h3>Reference: the <code>kostka</code> object</h3>
       <p class="note">Your <code>install(kostka)</code> is given this object. It is frozen: you add to kostka only through it.</p>
       <dl class="learn-reference">
-        {API_DOCS.map((d) => <><dt><code>kostka.{d.name}</code> <span class="faint">{d.signature}</span></dt><dd>{d.doc}</dd></>)}
+        {API_DOCS.map((d) => <><dt><code>kostka.{d.name}</code> <span class="faint">{d.signature}</span></dt><dd><Inline text={d.doc} /></dd></>)}
+      </dl>
+      <h3>The types it takes</h3>
+      <dl class="learn-reference">
+        {API_TYPES.map((d) => <><dt><code>{d.name}</code></dt><dd><pre class="learn-code">{d.signature}</pre>{d.doc}</dd></>)}
       </dl>
     </section>
   );

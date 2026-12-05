@@ -75,7 +75,7 @@ sequenceDiagram
 - A reader can write, check and use a function without leaving the browser, and a
   new tutorial is a folder of data and checks that CI tests.
 - A loop that never ends in the checks is stopped; one in a query on the engine's
-  worker is not (ADR 0013), which the tab says.
+  worker is not (ADR 0013).
 - Checks run every earlier step's checks too, so a run takes longer as a tutorial
   grows. The local test tier runs a subset of the broken copies (`pick`), and the
   full tier runs them all.

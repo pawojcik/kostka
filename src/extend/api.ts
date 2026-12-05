@@ -80,6 +80,44 @@ export const API_DOCS: readonly ApiDoc[] = [
   { name: "time.DAY_US", signature: "DAY_US: number", doc: "Microseconds in a day. A date is whole days since 1970-01-01." },
 ];
 
+/** The types the API's members take, as the reference shows them: `signature` holds
+ * the type's shape. Only the fields an extension sets are listed (a ScalarFunction's
+ * `operator` and `format` are for the built-ins). */
+export const API_TYPES: readonly ApiDoc[] = [
+  {
+    name: "ScalarFunction",
+    signature: `{
+  name: string;          // lower case letters, digits and _
+  category: "arithmetic" | "comparison" | "logic" | "string" | "date" | "math" | "conditional";
+  doc: string;           // one line, for completion and the reference
+  signature?: string;    // "twice(x int) → int"
+  resolve: Resolve;      // build it with kostka.functions.overloads
+}`,
+    doc: "What register takes. The name must not be a function already.",
+  },
+  {
+    name: "Overload",
+    signature: `{
+  args: DataType[];      // the arguments' types
+  rest?: DataType;       // the type of any further arguments
+  returns: DataType;     // the result's type
+  impl?: (...args: Value[]) => Value;  // sees no null: a null argument gives null
+}`,
+    doc: "One signature of a function, for overloads. A call takes the first overload its argument types match exactly, else the first they widen to (an int to a float, a date to a timestamp).",
+  },
+  {
+    name: "DataType and Value",
+    signature: `"int"        number, whole
+"float"      number
+"string"     string
+"bool"       boolean
+"date"       number: whole days since 1970-01-01
+"timestamp"  number: whole microseconds since 1970-01-01
+null         any type's null`,
+    doc: "Each SQL type, and the JavaScript value impl gets and returns for it.",
+  },
+];
+
 /** The `kostka` object for one install: what it registers goes into `scope`. */
 export function createApi(scope: ExtensionScope): Kostka {
   return deepFreeze({
