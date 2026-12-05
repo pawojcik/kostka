@@ -186,10 +186,16 @@ async function tryIt(p: Page): Promise<void> {
     }
     installed = p.tutorial.id;
     S.info = await call("info");
-    if (!taxiLoaded()) await call("loadTaxi", null);
+    if (!taxiLoaded()) {
+      try {
+        await call("loadTaxi", null);
+      } catch (e) {
+        return toast(`The NYC taxi tables, which the example queries, could not be loaded: ${messageOf(e)}`);
+      }
+    }
     await refreshTables(); // and the functions completion offers, from S.info
   } catch (e) {
-    return toast(`The NYC taxi tables, which the example queries, could not be loaded: ${messageOf(e)}`);
+    return toast(`Try it in a query failed: ${messageOf(e)}`);
   } finally {
     S.busy = false;
     update();

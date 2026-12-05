@@ -76,6 +76,8 @@ export interface CheckEnv {
   readonly db: Database;
   readonly reference: SqlDb;
 }
+
+/** `message`, cut to at most MAX_MESSAGE_BYTES of UTF-8, saying so when it is. */
 export function cutMessage(message: string): string {
   const encoder = new TextEncoder();
   if (encoder.encode(message).length <= MAX_MESSAGE_BYTES) return message;

@@ -12,7 +12,6 @@ import { cutMessage, loadTables, type Check, type CheckContext, type CheckEnv, t
 import { installExtension, type Extension } from "./extension.ts";
 import { stepOf, type Tutorial } from "./tutorial.ts";
 
-
 /** Installs `source` and runs the checks of step `step` (from 1) of `tutorial`, and
  * of every step before it, in order. One check failing doesn't stop the others; a
  * failed install fails every check with its error. When it returns, nothing of the
@@ -66,4 +65,3 @@ function failed(check: Check, step: number, e: unknown): CheckResult {
   const line = e instanceof ExtensionError ? e.line : null;
   return { check: check.name, step, status: "failed", message: cutMessage(messageOf(e)), line };
 }
-
