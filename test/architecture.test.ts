@@ -7,7 +7,8 @@
 // two engines never import each other, and the Spark-style engine's domain (physical/,
 // driver/, executor/) does not import the cluster either: only its sim.ts does (ADR
 // 0002, criterion 10). Only the workbench (src/ui) imports src/extend, and extend/
-// does not import ui/ (extend-kostka, task 01).
+// does not import ui/ (extend-kostka, task 01). The workbench's page does not reach
+// the extension loader: only its workers load code (extend-kostka, task 04).
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readdirSync, readFileSync } from "node:fs";
@@ -64,6 +65,34 @@ test("only the workbench imports extend/: it sits between api/ and ui/", () => {
   assert.deepEqual(extendImporters(["extend", "ui"]), []);
   assert.deepEqual(crossings(["extend"], "ui"), [], "extend/ does not import the layer below it");
   assert.ok(crossings(["extend"], "core").length > 0, "the check sees extend/'s imports");
+});
+
+/** Every module `entry` reaches through imports that stay in a bundle: `import type`
+ * and `export type` are left out, since they are erased. */
+function reached(entry: string): Set<string> {
+  const seen = new Set<string>();
+  const todo = [entry];
+  for (let f = todo.pop(); f !== undefined; f = todo.pop()) {
+    if (seen.has(f)) continue;
+    seen.add(f);
+    const text = readFileSync(f, "utf8");
+    for (const m of text.matchAll(/^(?:import|export)\s+(type\s)?[^'"]*?from\s*["']([^"']+)["']|^import\s+["']([^"']+)["']/gm)) {
+      const spec = m[2] ?? m[3] ?? "";
+      if (m[1] === undefined && spec.startsWith(".")) todo.push(resolve(dirname(f), spec));
+    }
+  }
+  return seen;
+}
+
+test("the workbench's page does not bundle the loader: only the workers load code", () => {
+  // extend-kostka, task 04: the page imports the tutorials (their steps and the
+  // names of their checks) and the API's docs, but not the loader, which would
+  // bring in sucrase.
+  const loader = [join(src, "extend/load.ts"), join(src, "extend/extension.ts")];
+  const page = reached(join(src, "ui/main.tsx"));
+  assert.deepEqual(loader.filter((f) => page.has(f)).map((f) => relative(root, f)), []);
+  assert.ok(page.has(join(src, "extend/tutorials/index.ts")), "the check sees the page's imports of extend/");
+  assert.ok(reached(join(src, "ui/check-worker.ts")).has(join(src, "extend/load.ts")), "the check sees the check worker reach the loader");
 });
 
 test("kostka's domain does not import the cluster", () => {

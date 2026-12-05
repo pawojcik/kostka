@@ -1,11 +1,12 @@
 // What the Learn tab keeps of a tutorial (src/ui/app/learn-state.ts): reading and
 // writing it, a missing or corrupt value, which steps are locked, a step's starter
-// code merged at its marker, Reset step, and the state after a run of checks.
+// code merged at its marker, Reset step, the state after a run of checks, and the
+// lines the editor marks.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import type { StepCheckResult } from "../../src/ui/checks-client.ts";
 import {
-  afterRun, currentStep, edited, freshState, learnKey, openStep, readState, resetStep, stepStatus, writeState,
+  afterRun, currentStep, edited, errorLines, freshState, learnKey, openStep, readState, resetStep, stepStatus, writeState,
   type KeyValueStore, type LearnState,
 } from "../../src/ui/app/learn-state.ts";
 import { stepMarker } from "../../src/extend/tutorial.ts";
@@ -222,5 +223,19 @@ describe("afterRun", () => {
   test("a run with no result for a step it ran, or one for a later step, is a bug", () => {
     assert.throws(() => afterRun(T, state(), 2, STARTER, [pass(2)]), /no result for step 1/);
     assert.throws(() => afterRun(T, state(), 1, STARTER, [pass(1), pass(2)]), /later step/);
+  });
+});
+
+describe("errorLines", () => {
+  test("marks each line a failed result names once, with the first message, in order", () => {
+    const at = (line: number | null, message: string): StepCheckResult => ({ check: "c", step: 1, status: "failed", message, line });
+    assert.deepEqual(errorLines([at(4, "first"), pass(1), at(2, "two"), at(4, "again"), at(null, "no line"), stopped(1)]), [
+      { line: 4, message: "first" },
+      { line: 2, message: "two" },
+    ]);
+  });
+
+  test("no failed result with a line marks nothing", () => {
+    assert.deepEqual(errorLines([pass(1), stopped(1), { check: "c", step: 1, status: "failed", message: "m", line: null }]), []);
   });
 });

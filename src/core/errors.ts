@@ -87,6 +87,11 @@ export class OutOfDiskError extends ExecutionError {
   override name = "OutOfDiskError";
 }
 
+/** An error's message, or what was thrown (which need not be an Error), as text. */
+export function messageOf(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
 /** An internal error: a broken invariant, never the user's fault. */
 export function internal(message: string): ExecutionError {
   return new ExecutionError(`internal error: ${message}`);

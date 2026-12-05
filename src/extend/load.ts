@@ -10,7 +10,7 @@
 // two modules, not one the runtime has cached.
 
 import { transform } from "sucrase";
-import { ExtensionError } from "../core/errors.ts";
+import { ExtensionError, messageOf } from "../core/errors.ts";
 
 /** The longest source an extension may have, in bytes of UTF-8. */
 export const MAX_SOURCE_BYTES = 64 * 1024;
@@ -78,9 +78,4 @@ function lineIn(error: unknown, file: string): number | null {
   if (at < 0) return null;
   const m = /^:(\d+)/.exec(error.stack.slice(at + file.length));
   return m ? Number(m[1]) : null;
-}
-
-/** An error's message, or what was thrown, as text. */
-export function messageOf(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
 }

@@ -16,12 +16,12 @@ import { useEffect, useRef } from "preact/hooks";
 import { CodeEditor, type LineError } from "../editor.ts";
 import { browserRunner, CHECK_LIMIT_MS, runStepChecks, type StepCheckResult } from "../checks-client.ts";
 import { call } from "../rpc.ts";
+import { messageOf } from "../../core/errors.ts";
 import { API_DOCS } from "../../extend/api.ts";
-import { messageOf } from "../../extend/load.ts";
 import { stepOf, type Tutorial } from "../../extend/tutorial.ts";
 import { TUTORIALS } from "../../extend/tutorials/index.ts";
 import {
-  afterRun, currentStep, edited, freshState, openStep, readState, resetStep, stepStatus, writeState, type LearnState,
+  afterRun, currentStep, edited, errorLines, freshState, openStep, readState, resetStep, stepStatus, writeState, type LearnState,
 } from "./learn-state.ts";
 import { S, toast, update } from "./store.ts";
 import { newQuery } from "./query.tsx";
@@ -140,15 +140,6 @@ async function runChecks(p: Page): Promise<void> {
   }
 }
 
-/** The lines the failed results name, each once, with the first message about it. */
-function errorLines(results: readonly StepCheckResult[]): LineError[] {
-  const lines = new Map<number, string>();
-  for (const r of results) {
-    if (r.status === "failed" && r.line !== null && !lines.has(r.line)) lines.set(r.line, r.message);
-  }
-  return [...lines].map(([line, message]) => ({ line, message }));
-}
-
 function onEdit(p: Page, code: string): void {
   const before = p.state.lastRunPassed;
   p.state = edited(p.state, code);
@@ -184,21 +175,24 @@ const taxiLoaded = () => !!S.catalog.tables["trips"]?.some((c) => c.name === "pi
 async function tryIt(p: Page): Promise<void> {
   if (S.busy) return toast("Another operation is still running; try again when it's done.");
   const step = p.step;
+  // busy for the whole of it, so a second click can't start a second install
+  S.busy = true;
+  update();
   try {
-    await call("installExtension", p.state.code, p.tutorial.id);
+    try {
+      await call("installExtension", p.state.code, p.tutorial.id);
+    } catch (e) {
+      return toast(`Your code could not be installed for queries: ${messageOf(e)}`);
+    }
     installed = p.tutorial.id;
     S.info = await call("info");
-    if (!taxiLoaded()) {
-      S.busy = true;
-      try {
-        await call("loadTaxi", null);
-      } finally {
-        S.busy = false;
-      }
-    }
+    if (!taxiLoaded()) await call("loadTaxi", null);
     await refreshTables(); // and the functions completion offers, from S.info
   } catch (e) {
-    return toast(`Your code could not be installed for queries: ${messageOf(e)}`);
+    return toast(`The NYC taxi tables, which the example queries, could not be loaded: ${messageOf(e)}`);
+  } finally {
+    S.busy = false;
+    update();
   }
   newQuery(stepOf(p.tutorial, step).example, `Try step ${step}`);
 }

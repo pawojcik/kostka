@@ -10,11 +10,12 @@
 // and another in-memory sqlite-wasm for the reference.
 
 import { openWasmSqlite } from "../catalog/wasm-sqlite.ts";
+import { messageOf } from "../core/errors.ts";
 import { Database } from "../api/database.ts";
 import { MemoryFileStore } from "../storage/file-store.ts";
 import { ENGINES } from "../engines/index.ts";
-import { runChecks, type CheckEnv } from "../extend/checks.ts";
-import { messageOf } from "../extend/load.ts";
+import type { CheckEnv } from "../extend/checks.ts";
+import { runChecks } from "../extend/run-checks.ts";
 import { TUTORIALS } from "../extend/tutorials/index.ts";
 import { isCheckRequest, type CheckMessage } from "./checks-client.ts";
 

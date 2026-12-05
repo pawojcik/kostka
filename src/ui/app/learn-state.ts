@@ -4,10 +4,12 @@
 // under `kostka.learn.<tutorial id>` as JSON. A value that is missing or not one this
 // module wrote (another version's, or edited by hand) starts the tutorial over.
 //
-// Every function here is pure: it takes a state and gives a new one. The page (
-// learn.tsx) holds the state, saves it after each change, and shows it.
+// Every function here is pure: it takes a state and gives a new one (and errorLines
+// gives the lines of a run's errors, for the editor to mark). The page (learn.tsx)
+// holds the state, saves it after each change, and shows it.
 
 import type { StepCheckResult } from "../checks-client.ts";
+import type { LineError } from "../editor.ts";
 import { internal } from "../../core/errors.ts";
 import { addStepStarter, stepOf, type Tutorial } from "../../extend/tutorial.ts";
 
@@ -153,4 +155,14 @@ export function afterRun(tutorial: Tutorial, state: LearnState, step: number, ra
     passed: [...now, ...later],
     lastRunPassed: failed.size === 0 && ranCode === state.code,
   };
+}
+
+/** The lines of the reader's code that failed results name, each once, with the
+ * first message about it, in the order they first come: what the editor marks. */
+export function errorLines(results: readonly StepCheckResult[]): LineError[] {
+  const lines = new Map<number, string>();
+  for (const r of results) {
+    if (r.status === "failed" && r.line !== null && !lines.has(r.line)) lines.set(r.line, r.message);
+  }
+  return [...lines].map(([line, message]) => ({ line, message }));
 }

@@ -18,7 +18,7 @@
 // If `install` throws, the scope is closed before the error is reported, so a failed
 // install leaves nothing registered.
 
-import { ExtensionError, KostkaError, internal } from "../core/errors.ts";
+import { ExtensionError, KostkaError, internal, messageOf } from "../core/errors.ts";
 // from index.ts, which registers the built-ins first: a scope must see them to refuse
 // their names, even before anything else has loaded them
 import {
@@ -26,7 +26,7 @@ import {
 } from "../core/functions/index.ts";
 import { COLUMN_TYPES, type DataType, type Value } from "../core/types.ts";
 import { createApi } from "./api.ts";
-import { loadModule, messageOf } from "./load.ts";
+import { loadModule } from "./load.ts";
 
 /** A function name an extension may register: as the parser reads one, lower case. */
 const FUNCTION_NAME = /^[a-z_][a-z0-9_]*$/;

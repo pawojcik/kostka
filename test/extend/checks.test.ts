@@ -10,8 +10,9 @@ import { describe, test } from "node:test";
 import { openNodeSqlite } from "../../src/catalog/node-sqlite.ts";
 import { lookupFunction } from "../../src/core/functions/index.ts";
 import {
-  CheckFailure, MAX_MESSAGE_BYTES, MAX_SHOWN_ROWS, cutMessage, expectRows, referenceRows, runChecks, type Check, type CheckEnv,
+  CheckFailure, MAX_MESSAGE_BYTES, MAX_SHOWN_ROWS, cutMessage, expectRows, referenceRows, type Check, type CheckEnv,
 } from "../../src/extend/checks.ts";
+import { runChecks } from "../../src/extend/run-checks.ts";
 import { addStepStarter, stepMarker, stepOf, type Step, type Tutorial } from "../../src/extend/tutorial.ts";
 import { openDatabase } from "../../src/node.ts";
 

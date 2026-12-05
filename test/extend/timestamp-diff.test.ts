@@ -3,18 +3,21 @@
 // each check fails on a copy of the solution broken the way it is about; and the
 // reference solution gives the tutorial's table of calendar values, and the same rows
 // as SQLite for fixed units over the trips table, on both engines, with a node
-// stopped while the query runs too.
+// stopped while the query runs too. And each step's example query (the Learn tab's
+// "Try it in a query") runs with that step's solution over a few NYC taxi trips.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 import { openNodeSqlite } from "../../src/catalog/node-sqlite.ts";
 import { lookupFunction } from "../../src/core/functions/index.ts";
-import { loadTables, referenceRows, runChecks, type CheckEnv, type CheckResult } from "../../src/extend/checks.ts";
+import { loadTables, referenceRows, type CheckEnv, type CheckResult } from "../../src/extend/checks.ts";
+import { runChecks } from "../../src/extend/run-checks.ts";
 import { installExtension } from "../../src/extend/extension.ts";
 import { addStepStarter } from "../../src/extend/tutorial.ts";
 import { TUTORIALS } from "../../src/extend/tutorials/index.ts";
 import { CALENDAR_CASES, TABLES, TRIPS_SQL } from "../../src/extend/tutorials/timestamp-diff/checks.ts";
 import { TIMESTAMP_DIFF as T } from "../../src/extend/tutorials/timestamp-diff/tutorial.ts";
+import { SCHEMA as TAXI_SCHEMA } from "../../src/loaders/taxi/load.ts";
 import { openDatabase } from "../../src/node.ts";
 import { stepsToDone } from "../helpers/steps.ts";
 import { full, pick } from "../helpers/tier.ts";
@@ -198,4 +201,32 @@ describe("the reference solution", () => {
       extension.uninstall();
     }
   });
+});
+
+test("each step's example query runs over the NYC taxi trips with that step's solution, on both engines", async () => {
+  const db = openDatabase();
+  const columns = TAXI_SCHEMA.trips;
+  assert.ok(columns, "the taxi schema has trips");
+  await db.createTable("trips", columns);
+  const us = (t: string) => Date.parse(`${t}Z`) * 1000;
+  const trip = (pickup: string, dropoff: string, miles: number) => [us(pickup), us(dropoff), 1, miles, 1, 2, "card", 10, 2, 0, 12];
+  await db.append("trips", [
+    trip("2024-01-01T08:00:00", "2024-01-01T08:25:00", 3.1),
+    trip("2024-01-01T09:10:00", "2024-01-01T11:05:00", 20.4),
+    trip("2024-01-31T23:50:00", "2024-02-01T00:10:00", 4),
+  ]);
+  const ran: number[] = [];
+  for (const [i, step] of T.steps.entries()) {
+    const extension = await installExtension(file(step.solution), `step ${i + 1}`);
+    try {
+      for (const engine of ["kostka", "spark"]) {
+        const rows = (await db.query(step.example, { engine })).rows;
+        assert.ok(rows.length >= 1, `step ${i + 1}'s example on ${engine} gave no rows`);
+      }
+      ran.push(i + 1);
+    } finally {
+      extension.uninstall();
+    }
+  }
+  assert.deepEqual(ran, [1, 2, 3], "every step's example ran");
 });

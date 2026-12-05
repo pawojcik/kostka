@@ -1704,7 +1704,11 @@ check with the install's error. `onResult` is told each result as soon as it is
 known, so the check worker can send it to the page before the next check runs.
 The caller gives the Database and the SQLite (`env`): the tests give
 `openNodeSqlite()`, the workbench's check worker sqlite-wasm, so `extend/` imports
-neither.
+neither. `runChecks` is in `run-checks.ts`, apart from `checks.ts`, because it
+imports the loader: the workbench's page imports the tutorials (their steps and
+the names of their checks) and `API_DOCS`, but not the loader, so its bundle
+does not take in sucrase; only the workers load code (`test/architecture.test.ts`
+checks it).
 
 The tutorial **"Add a function: `timestamp_diff`"** (`tutorials/timestamp-diff/`)
 has the reader write `timestamp_diff(unit string, start timestamp, end timestamp)
@@ -1823,13 +1827,13 @@ not available (another tab holds it, a private window) everything is in memory.
   sample, create empty tables; a table's rows at any version, history and revert,
   data files with their statistics, a generator), the Learn tab (above) and a tab
   per query: the SQL, the options to compile with: the **engine** ("kostka
-  (pipelines)" or "Spark-style
-  (stages and tasks)"), then five groups (optimizer rules; the engine's own settings:
-  for kostka, join distribution, shuffle partitions, runtime filters; for Spark,
-  executors per node, slots per executor, the broadcast threshold, shuffle partitions
-  and max task failures; cluster: nodes, cores per node, memory, disk, IO speeds;
-  data flow: batch and split size; simulation: CPU time), Compile / Step / Next split
-  (Next task) / Wave / Finish / Run, a history slider over every step, a banner
+  (pipelines)" or "Spark-style (stages and tasks)"), then five groups (optimizer
+  rules; the engine's own settings: for kostka, join distribution, shuffle
+  partitions, runtime filters; for Spark, executors per node, slots per executor,
+  the broadcast threshold, shuffle partitions and max task failures; cluster:
+  nodes, cores per node, memory, disk, IO speeds; data flow: batch and split size;
+  simulation: CPU time), Compile / Step / Next split (Next task) / Wave / Finish /
+  Run, a history slider over every step, a banner
   saying what the step shown did, and views: plan (as a tree joined by lines, by
   stage: the analyzed plan, then the plan after each rule; a rule that changed
   nothing is marked), program (a graph of pipelines and output buffers joined by
