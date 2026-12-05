@@ -91,8 +91,9 @@ src/
   extend/       extensions: the extension API (the `kostka` object), the scope of
                 an install, the loader (TypeScript source to a module), the
                 tutorials (tutorials/) and their checks
-  ui/           the workbench: Session (in a Web Worker), RPC, the SQL editor, the
-                Preact app (app/; each engine's own views in app/engines/)
+  ui/           the workbench: Session (in a Web Worker), RPC, the check worker
+                (a tutorial step's checks), the SQL editor, the Preact app (app/;
+                each engine's own views in app/engines/)
 test/           mirrors src/; results are checked against SQLite (node:sqlite)
 tools/build.mjs builds the workbench (esbuild) into docs/
 tools/tla.mjs   npm run tla: model-checks tla/ with TLC (a pinned tla2tools.jar)
