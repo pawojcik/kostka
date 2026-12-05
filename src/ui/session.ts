@@ -6,6 +6,9 @@
 // them, and Step moves one step on (running the simulation only when it has seen all
 // steps so far). The Session knows engines only through execution/engine.ts: an
 // engine's own objects pass through in its state, for the engine's own views.
+// The Session also holds the reader's extension (extend/): at most one at a time,
+// installed into the process's function registry, so its functions work in every
+// query and show in `info().functions`.
 
 import { KostkaError, SqlError } from "../core/errors.ts";
 import { COLUMN_TYPES, type ColumnType, type Value } from "../core/types.ts";
@@ -28,6 +31,7 @@ import { QUERIES as SAMPLE_QUERIES } from "../loaders/sample/queries.ts";
 import { FILES as TAXI_FILES } from "../loaders/taxi/load.ts";
 import { SCALES } from "../loaders/tpcds/generate.ts";
 import type { WriteMode } from "../storage/writer.ts";
+import { installExtension, type Extension } from "../extend/extension.ts";
 
 export const MAX_ROWS_SHOWN = 50;
 export const MAX_RESULT_ROWS = 500;
@@ -76,6 +80,8 @@ export class Session {
   readonly db: Database;
   readonly storage: string;
   private readonly queries = new Map<string, OpenQuery>();
+  /** The reader's extension, if one is installed: at most one at a time. */
+  private extension: Extension | null = null;
 
   constructor(db: Database, storage = "memory") {
     this.db = db;
@@ -237,6 +243,25 @@ export class Session {
     const total = Object.values(counts).reduce((a, b) => a + b, 0);
     progress?.({ phase: "Done", done: 1, total: 1, log: `${name}${scale === null ? "" : ` scale ${scale}`}: ${total.toLocaleString("en-US")} rows in ${((performance.now() - t0) / 1000).toFixed(1)} s` });
     return this.tables();
+  }
+
+  // --- the reader's extension -----------------------------------------------------
+
+  /** Installs `code` as the extension `name`, after uninstalling the one installed
+   * before, if any; answers with the names of the functions it added. A failed
+   * install rejects with its ExtensionError and leaves no extension installed. */
+  async installExtension(code: string, name: string): Promise<{ name: string; functions: readonly string[] }> {
+    this.uninstallExtension();
+    const extension = await installExtension(code, name);
+    this.extension = extension;
+    return { name: extension.name, functions: extension.functions };
+  }
+
+  /** Uninstalls the extension, if one is installed. */
+  uninstallExtension(): void {
+    const extension = this.extension;
+    this.extension = null;
+    extension?.uninstall();
   }
 
   // --- queries -------------------------------------------------------------------

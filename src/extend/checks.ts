@@ -4,7 +4,8 @@
 // `runChecks(tutorial, step, source, env)` loads the tutorial's tables, installs the
 // source, runs the step's checks and every earlier step's, one after another, and
 // uninstalls the source at the end, whatever happened. It reports each check as passed
-// or failed with a message.
+// or failed with a message, and tells its caller each result as soon as it is known
+// (`onResult`).
 //
 // The caller gives the Database (fresh, in memory, with no tables) and the reference
 // SQLite, through the catalog's SqlDb interface, so the same code runs in Node (the
@@ -84,8 +85,12 @@ export interface CheckEnv {
 /** Installs `source` and runs the checks of step `step` (from 1) of `tutorial`, and
  * of every step before it, in order. One check failing doesn't stop the others; a
  * failed install fails every check with its error. When it returns, nothing of the
- * source is installed. */
-export async function runChecks(tutorial: Tutorial, step: number, source: string, env: CheckEnv): Promise<CheckResult[]> {
+ * source is installed. `onResult` is told each result as soon as it is known, in
+ * the same order (the check worker sends each one to the page at once, so the
+ * results that came before a check that never ends are not lost). */
+export async function runChecks(
+  tutorial: Tutorial, step: number, source: string, env: CheckEnv, onResult: (result: CheckResult) => void = () => {},
+): Promise<CheckResult[]> {
   stepOf(tutorial, step);
   const checks = tutorial.steps.slice(0, step).flatMap((s, i) => s.checks.map((check) => ({ check, step: i + 1 })));
   await loadTables(tutorial.tables, env);
@@ -93,7 +98,9 @@ export async function runChecks(tutorial: Tutorial, step: number, source: string
   try {
     extension = await installExtension(source, tutorial.id);
   } catch (e) {
-    return checks.map(({ check, step }) => failed(check, step, e));
+    const results = checks.map(({ check, step }) => failed(check, step, e));
+    results.forEach((r) => onResult(r));
+    return results;
   }
   const ctx: CheckContext = {
     db: env.db,
@@ -103,12 +110,15 @@ export async function runChecks(tutorial: Tutorial, step: number, source: string
   const results: CheckResult[] = [];
   try {
     for (const { check, step } of checks) {
+      let result: CheckResult;
       try {
         await check.run(ctx);
-        results.push({ check: check.name, step, status: "passed" });
+        result = { check: check.name, step, status: "passed" };
       } catch (e) {
-        results.push(failed(check, step, e));
+        result = failed(check, step, e);
       }
+      results.push(result);
+      onResult(result);
     }
   } finally {
     extension.uninstall();

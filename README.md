@@ -1692,14 +1692,16 @@ toward zero as kostka's does). A failure says what was run, what was expected an
 what came back; `expectRows` shows at most 10 of the rows that differ, and every
 message is cut at 2 KB.
 
-`runChecks(tutorial, step, source, env)` loads the tables, installs the source,
-runs the checks of the step and of every step before it, in order, and uninstalls
-the source at the end, whatever happened. A check that throws anything fails with
-that error's message (and the line of the reader's code, for an
+`runChecks(tutorial, step, source, env, onResult?)` loads the tables, installs the
+source, runs the checks of the step and of every step before it, in order, and
+uninstalls the source at the end, whatever happened. A check that throws anything
+fails with that error's message (and the line of the reader's code, for an
 `ExtensionError`), and the next one still runs; a failed install fails every
-check with the install's error. The caller gives the Database and the SQLite
-(`env`): the tests give `openNodeSqlite()`, the workbench's check worker
-sqlite-wasm, so `extend/` imports neither.
+check with the install's error. `onResult` is told each result as soon as it is
+known, so the check worker can send it to the page before the next check runs.
+The caller gives the Database and the SQLite (`env`): the tests give
+`openNodeSqlite()`, the workbench's check worker sqlite-wasm, so `extend/` imports
+neither.
 
 The tutorial **"Add a function: `timestamp_diff`"** (`tutorials/timestamp-diff/`)
 has the reader write `timestamp_diff(unit string, start timestamp, end timestamp)
@@ -1731,9 +1733,30 @@ not available (another tab holds it, a private window) everything is in memory.
   `stopNode(n)` (a failure at the latest step), `state(at)` (the engine's state after
   any step, with the error and the first result rows),
   `close`. Answers carry the state, its step and the steps the
-  page does not have yet.
+  page does not have yet. It also holds the reader's extension, at most one at a
+  time: `installExtension(code, name)` uninstalls the one installed before, if
+  any, installs this one and answers with the functions it added (from then on
+  they work in every query, and `info().functions` lists them with their
+  signatures); `uninstallExtension()` removes it. A failed install rejects with
+  its `ExtensionError` and leaves no extension installed, not even the one before.
+  Nothing can stop synchronous code in this worker, so the page installs only code
+  whose checks passed in the check worker.
 - **RPC** (`rpc.ts`, `worker.ts`): `{id, name, args}` → `{id, ok, value | error}`, with
   progress `{id, event}`; calls run one at a time.
+- **Check worker** (`check-worker.ts`, `checks-client.ts`): a tutorial step's
+  checks run in a worker of their own, so code that never ends can't hang the
+  page. `runStepChecks(tutorial, step, code, runner)` starts a fresh check worker
+  for every run and sends it `{tutorial, step, code}`. The worker opens a fresh
+  in-memory Database (sqlite-wasm `:memory:`, a `MemoryFileStore`, every engine)
+  and a reference SQLite, runs `runChecks`, and answers each check's result as
+  soon as it has run (`{kind: "result"}`), then `{kind: "done"}`, or
+  `{kind: "error"}` when the checks could not run. The page terminates the worker
+  when it is done, or after 20 s: then every check without a result is
+  "stopped: the checks took longer than 20 s; look for a loop that never ends",
+  and the ones answered before keep their results. Both sides check that the
+  results come in the order the checks run. The worker and the timer are
+  parameters (`CheckRunner`; the page gives `browserRunner()`), so the tests drive
+  a run with a fake worker and a fake clock.
 - **SQL editor** (`editor.ts`): CodeMirror 6 with completion of tables, columns
   (with their types, through aliases) and functions (with signatures) from the
   catalog, and squiggles under parse and analysis errors as you type.
@@ -1835,9 +1858,10 @@ not available (another tab holds it, a private window) everything is in memory.
   files and broadcasts, and failed tasks; an executor whose node is gone says so).
 
 `npm run dev` rebuilds on every change and serves `docs/` on http://127.0.0.1:8765
-(unminified, with source maps). `npm run build` bundles `src/ui/main.tsx` → `docs/app.js` and `src/ui/worker.ts` →
-`docs/worker.js` (esbuild, class names kept: plan nodes are named by their class),
-and copies `sqlite3.wasm`, the stylesheet and `index.html`.
+(unminified, with source maps). `npm run build` bundles `src/ui/main.tsx` →
+`docs/app.js`, `src/ui/worker.ts` → `docs/worker.js` and `src/ui/check-worker.ts`
+→ `docs/check-worker.js` (esbuild, class names kept: plan nodes are named by their
+class), and copies `sqlite3.wasm`, the stylesheet and `index.html`.
 
 ## Tests (`test/`)
 

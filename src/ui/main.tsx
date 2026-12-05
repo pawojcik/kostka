@@ -46,6 +46,7 @@ const WAITS: Record<string, string> = {
   csvInfer: "Reading the CSV file…", csvImport: "Importing the CSV file…", generate: "Generating rows…",
   loadSample: "Loading the sample…", loadTpcds: "Generating TPC-DS…", loadSsb: "Generating SSB…", loadTaxi: "Loading NYC taxi…", createTable: "Creating the table…",
   dropTable: "Dropping the table…", revert: "Reverting…", info: "Starting…", settings: "Starting…",
+  installExtension: "Installing your code…", uninstallExtension: "Removing your code…",
 };
 // A call shows as a wait only once it has taken a moment, so quick ones don't flicker.
 let waitTimer: ReturnType<typeof setTimeout> | undefined;

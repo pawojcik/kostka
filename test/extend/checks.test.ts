@@ -56,6 +56,21 @@ describe("runChecks", () => {
     ]);
   });
 
+  test("tells onResult each result as soon as it is known, before the next check runs", async () => {
+    const told: string[] = [];
+    const seen = (name: string) => check(name, async () => void told.push(`run ${name}`));
+    const t = tutorial([[seen("a"), check("fails", async () => {
+      throw new CheckFailure("no");
+    })], [seen("b")]]);
+    const results = await runChecks(t, 2, PLUS_ONE, env(), (r) => told.push(`${r.check} ${r.status}`));
+    assert.deepEqual(told, ["run a", "a passed", "fails failed", "run b", "b passed"]);
+    assert.equal(results.length, 3);
+    // a failed install tells it every result too
+    const failedInstall: string[] = [];
+    await runChecks(t, 2, "export default 1", env(), (r) => failedInstall.push(`${r.check} ${r.status}`));
+    assert.deepEqual(failedInstall, ["a failed", "fails failed", "b failed"]);
+  });
+
   test("a check that throws something other than a CheckFailure fails with its message, and the next ones run", async () => {
     const t = tutorial([[
       check("throws a TypeError", async () => {

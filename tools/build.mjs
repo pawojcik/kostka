@@ -1,8 +1,9 @@
 // Builds the workbench into docs/ (served by GitHub Pages): the page's bundle
-// (app.js), the engine's worker (worker.js), sqlite-wasm's binary, the stylesheet
-// (uPlot's, then the workbench's), index.html, and each tutorial's starter code and
-// reference solutions (src/extend/tutorials/<id>/starter.ts and solution*.ts: source
-// text that no bundle imports) as docs/tutorials/<id>/<file>, for the page to fetch.
+// (app.js), the engine's worker (worker.js), the worker that runs a tutorial step's
+// checks (check-worker.js), sqlite-wasm's binary, the stylesheet (uPlot's, then the
+// workbench's), index.html, and each tutorial's starter code and reference
+// solutions (src/extend/tutorials/<id>/starter.ts and solution*.ts: source text that
+// no bundle imports) as docs/tutorials/<id>/<file>, for the page to fetch.
 // `--watch` rebuilds on every change; `--serve` also serves docs/ on
 // http://127.0.0.1:8765 (the workbench needs http: workers and OPFS don't run on
 // file://).
@@ -81,6 +82,7 @@ const plugin = { name: "statics", setup(b) { b.onEnd(async (r) => { if (!r.error
 const builds = [
   { ...common, entryPoints: [join(root, "src/ui/main.tsx")], outfile: join(out, "app.js") },
   { ...common, entryPoints: [join(root, "src/ui/worker.ts")], outfile: join(out, "worker.js"), plugins: [plugin] },
+  { ...common, entryPoints: [join(root, "src/ui/check-worker.ts")], outfile: join(out, "check-worker.js") },
 ];
 
 if (watch) {

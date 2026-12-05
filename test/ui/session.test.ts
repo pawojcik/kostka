@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
+import { AnalysisError, ExtensionError } from "../../src/core/errors.ts";
+import { lookupFunction } from "../../src/core/functions/index.ts";
 import { openDatabase } from "../../src/node.ts";
 import { Session } from "../../src/ui/session.ts";
 
@@ -98,5 +100,69 @@ describe("workbench session", () => {
     s.compile("q", "select id + 9007199254740990 + id from users", {});
     const { state } = await s.run("q");
     assert.match((state as any).error, /overflow/);
+  });
+
+  describe("the reader's extension", () => {
+    /** An extension registering `name`(x int) → int, which gives x + `add`. */
+    const fn = (name: string, add: number) => `kostka.functions.register({
+    name: "${name}", category: "math", doc: "x + ${add}", signature: "${name}(x int) → int",
+    resolve: kostka.functions.overloads([{ args: ["int"], returns: "int", impl: (x) => (x as number) + ${add} }]),
+  });`;
+    const extension = (...fns: string[]) => `export default function install(kostka) {\n  ${fns.join("\n  ")}\n}`;
+    const FIRST = extension(fn("only_first", 1), fn("both", 10));
+    const SECOND = extension(fn("only_second", 2), fn("both", 20));
+
+    /** The rows of `sql` through the Session (compile and run), or its error. */
+    const rows = async (s: Session, sql: string) => {
+      s.compile("x", sql);
+      const { state } = await s.run("x");
+      assert.equal(state.error, null);
+      return state.result.rows;
+    };
+    const listed = (s: Session) => s.info().functions.filter((f) => ["only_first", "only_second", "both"].includes(f.name));
+
+    test("installing a second version removes the first one's functions; its own work in queries", async () => {
+      const s = new Session(openDatabase());
+      await s.loadSample();
+      try {
+        assert.deepEqual(await s.installExtension(FIRST, "ext"), { name: "ext", functions: ["only_first", "both"] });
+        assert.deepEqual(await rows(s, "select only_first(id), both(id) from users where id = 1"), [[2, 11]]);
+        assert.deepEqual(await s.installExtension(SECOND, "ext"), { name: "ext", functions: ["only_second", "both"] });
+        assert.throws(() => s.compile("x", "select only_first(id) from users"), (e) => e instanceof AnalysisError && /unknown function 'only_first'/.test(e.message));
+        assert.deepEqual(await rows(s, "select only_second(id), both(id) from users where id = 1"), [[3, 21]]);
+      } finally {
+        s.uninstallExtension();
+      }
+      assert.equal(lookupFunction("only_second"), undefined);
+    });
+
+    test("info().functions lists its functions with their signatures while it is installed, and not after", async () => {
+      const s = new Session(openDatabase());
+      assert.deepEqual(listed(s), []);
+      await s.installExtension(FIRST, "ext");
+      assert.deepEqual(listed(s), [
+        { name: "only_first", doc: "x + 1", signature: "only_first(x int) → int", kind: "function" },
+        { name: "both", doc: "x + 10", signature: "both(x int) → int", kind: "function" },
+      ]);
+      await s.installExtension(SECOND, "ext");
+      assert.deepEqual(listed(s).map((f) => f.signature), ["only_second(x int) → int", "both(x int) → int"]);
+      s.uninstallExtension();
+      assert.deepEqual(listed(s), []);
+      s.uninstallExtension(); // with none installed, nothing to do
+      assert.deepEqual(listed(s), []);
+    });
+
+    test("a failed install rejects with the ExtensionError and leaves none installed, not even the one before", async () => {
+      const s = new Session(openDatabase());
+      await s.installExtension(FIRST, "ext");
+      await assert.rejects(s.installExtension("export default function install(kostka) {\n  kostka.functions.register(;\n}", "ext"),
+        (e) => e instanceof ExtensionError && /^ext does not parse: line 2/.test(e.message));
+      assert.deepEqual(listed(s), []);
+      assert.equal(lookupFunction("only_first"), undefined);
+      // and the next install works, with nothing left to uninstall first
+      await s.installExtension(SECOND, "ext");
+      assert.deepEqual(listed(s).map((f) => f.name), ["only_second", "both"]);
+      s.uninstallExtension();
+    });
   });
 });
