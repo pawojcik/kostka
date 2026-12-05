@@ -97,9 +97,10 @@ const BROKEN: readonly (readonly [check: string, what: string, source: string])[
 describe("each check fails on a solution broken the way it is about", () => {
   const all = T.steps.flatMap((s) => s.checks.map((c) => c.name));
   const failedBy = new Map<string, string[]>();
-  // the local tier runs the copies the task names: rounding away from zero, the month
-  // rule, nulls, dates, an unknown unit and the unit's case
-  const copies = pick(BROKEN, [1, 4, 7, 8, 9, 10]);
+  // the local tier runs two copies: the month rule without its day-of-month
+  // adjustment (a wrong value) and null for an unknown unit (no error); the full tier
+  // runs one for every check
+  const copies = pick(BROKEN, [4, 9]);
 
   for (const [about, what, source] of copies) {
     test(`${what}: fails "${about}…"`, async () => {
@@ -124,12 +125,14 @@ describe("each check fails on a solution broken the way it is about", () => {
 
 test("the checks' other ways to fail: a signature that differs, an error that lists too few units or is not an ExecutionError", async () => {
   const UNKNOWN = "throw new kostka.errors.ExecutionError(`timestamp_diff(): unknown unit '${unit}'; expected one of ${UNITS.join(\", \")}`);";
-  const cases: [string, string, RegExp][] = [
+  // the local tier leaves out the error that names none of the units: the one that
+  // leaves out one unit fails the same way
+  const cases = pick<readonly [string, string, RegExp]>([
     [broken("signature: \"timestamp_diff(unit string,", "signature: \"timestamp_diff(u string,"), "timestamp_diff is registered", /^its signature is "timestamp_diff\(u string, .*", expected "timestamp_diff\(unit string, /],
     [broken(UNKNOWN, "throw new kostka.errors.ExecutionError(`unknown unit ${unit}; try hour or day`);"), "an unknown unit fails", /failed with "unknown unit fortnight; try hour or day", which does not name microsecond, millisecond, second, minute, week, month, quarter, year$/],
     [broken(UNKNOWN, "throw new kostka.errors.ExecutionError(`unknown unit ${unit}; expected one of ${UNITS.filter((u) => u !== \"second\").join(\", \")}`);"), "an unknown unit fails", /, which does not name second$/],
     [broken(UNKNOWN, "throw new Error(`unknown unit ${unit}`);"), "an unknown unit fails", /^timestamp_diff \(extension timestamp-diff, line \d+\) failed: unknown unit fortnight$/],
-  ];
+  ], [0, 2, 3]);
   for (const [source, about, message] of cases) {
     const results = await runChecks(T, T.steps.length, source, env());
     const r = results.find((x) => x.check.startsWith(about));

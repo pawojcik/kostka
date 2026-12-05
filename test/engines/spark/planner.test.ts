@@ -11,7 +11,10 @@
 // - the settings are checked: executorsPerNode 1 to 8, slotsPerExecutor 1 to 64 or
 //   "auto" (task 06 of nodes-as-machines, criterion 5).
 // The local test tier skips SSB Q4.1 at scale 0.1 (generating it takes about a minute
-// on a small machine) and counts the stages of SSB Q2.1 only, so it loads no TPC-DS.
+// on a small machine) and counts the stages of SSB Q2.1 only, so it loads no TPC-DS;
+// and it plans SSB Q2.1 at scale 0.002, not 0.01 (1 s to generate there, not 5). At
+// either scale the plan has shuffles, broadcasts and a scan of more than one file,
+// and the test asserts so, so every rule of the count is still checked.
 import assert from "node:assert/strict";
 import { before, describe, test } from "node:test";
 import { openDatabase } from "../../../src/node.ts";
@@ -176,7 +179,8 @@ describe("the Spark-style plan: each operator numbered once, with its plan node"
 
 describe("the Spark-style planner: jobs, stages and tasks", () => {
   const cases = pick([
-    { name: "SSB Q2.1", load: (db: Database) => db.loadSsb(0.01), text: () => sql(SSB, "ssb2.1") },
+    // the local tier's scale is smaller: see the top of this file
+    { name: "SSB Q2.1", load: (db: Database) => db.loadSsb(full ? 0.01 : 0.002), text: () => sql(SSB, "ssb2.1") },
     { name: "TPC-DS q65", load: (db: Database) => db.loadTpcds(0.01), text: () => sql(TPCDS, "q65") },
   ], [0]);
   // each picked case's data, loaded once before the tests
@@ -199,6 +203,9 @@ describe("the Spark-style planner: jobs, stages and tasks", () => {
         const shuffles = all.filter((o): o is ShuffleExchange => o instanceof ShuffleExchange);
         const broadcasts = all.filter((o) => o instanceof BroadcastExchange);
         const { jobs, stages } = e.stages;
+        // the case reaches every rule below
+        assert.ok(shuffles.length > 0 && broadcasts.length > 0, `${shuffles.length} shuffles and ${broadcasts.length} broadcasts`);
+        assert.ok(stages.some((s) => s.scans.some((x) => x.scan.files.length > 1)), "a stage scans more than one file");
         assert.equal(jobs.length, broadcasts.length + 1, "one job per BroadcastExchange plus one");
         assert.equal(stages.length, shuffles.length + jobs.length, "one stage per Exchange plus one result stage per job");
         assert.equal(stages.filter((s) => s.kind === "result").length, jobs.length);

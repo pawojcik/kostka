@@ -25,7 +25,7 @@ const r = await db.query("select a + b as c from foo where a > 10");
 TypeScript run directly by Node (type stripping, Node 24 or later). Dependencies:
 `hyparquet` / `hyparquet-writer` (Parquet), `@sqlite.org/sqlite-wasm` (the catalog in
 the browser; Node uses the built-in `node:sqlite`), Preact, CodeMirror 6 and uPlot
-(the workbench). `npm test` runs the local tier of the tests (about 49 to 54 s on
+(the workbench). `npm test` runs the local tier of the tests (about 47 to 51 s on
 a Raspberry Pi), `npm run test:changed` only the test files a change reaches,
 `npm run test:full` every test (see [Tests](#tests-test)), `npm run typecheck` the
 type checker, `npm run lint:prose` the width of the changed lines of prose,
@@ -1911,7 +1911,7 @@ class), and copies `sqlite3.wasm`, the stylesheet and `index.html`.
   test, each file in its own process. It takes about 30 s on CI, and about 6 minutes on
   a small machine (a Raspberry Pi with 4 cores and 1 GB of memory).
 - **The local tier** (`npm test`): every test file, but the large matrices of cases
-  run a small, fixed part of their cases. It takes about 49 to 54 s on that small
+  run a small, fixed part of their cases. It takes about 47 to 51 s on that small
   machine, under its limit of a minute. Run it while you work; CI runs the full tier.
 
 What runs where: on the Pi, while you work, the local tiers (`npm run test:changed`,
@@ -1936,11 +1936,16 @@ What the local tier cuts:
   with 1 and 2 cores.
 - Recovery: a worker or a node is stopped at one step of each query, not at every
   third (or fourth) step; the Spark-style recovery runs revenue per city only. Every
-  node's metrics: the sort that spills only, and one stop per engine. What a stop
-  finds prefetched (the kostka trace): the two stops that find what it looks for, not
-  every third step until both are found.
+  node's metrics: each kind of check with one engine (the series of the sort that
+  spills and two runs alike with kostka, one stop with the Spark-style engine), not
+  with both. What a stop finds prefetched (the kostka trace): the two stops that find
+  what it looks for, not every third step until both are found.
 - The Spark-style planner: no SSB Q4.1 at scale 0.1 (generating it takes about a
-  minute there), and the stages of SSB Q2.1 only, not of TPC-DS q65.
+  minute there), and the stages of SSB Q2.1 only, not of TPC-DS q65, at scale 0.002
+  rather than 0.01 (1 s to generate, not 5); its plan still has shuffles, broadcasts
+  and a scan of more than one file.
+- The timestamp_diff tutorial: two copies of the solution broken the way a check is
+  about (the month rule, an unknown unit), not one for each of the 12 checks.
 - These files run only in the full tier, each saying why in its first comment: their
   setup alone (generating or loading the tables, and copying them into SQLite) takes
   too much of the minute: `test/loaders/tpcds.test.ts` (about 50 s),

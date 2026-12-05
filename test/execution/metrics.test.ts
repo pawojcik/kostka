@@ -10,8 +10,11 @@
 //   used from the stop on, and its series are 0 in every span from the stop's time
 //   on, at every later step; the other nodes' series stay exact, and the query
 //   returns the same rows as without the stop. It stops after 1 to 11 steps (those
-//   before the query is done); the local test tier after 2 steps with kostka and 4
-//   with the Spark-style engine.
+//   before the query is done).
+// The local test tier runs each kind of check with one engine, and the full tier with
+// both: kostka for the exact series of the sort that spills and for two runs giving
+// the same metrics, the Spark-style engine for the stopped node (after 4 steps), and
+// both for the empty table.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { openDatabase } from "../../src/node.ts";
@@ -19,7 +22,7 @@ import { QUERIES as SAMPLE } from "../../src/loaders/sample/queries.ts";
 import type { ClusterInput } from "../../src/cluster/config.ts";
 import type { ExecState } from "../../src/execution/engine.ts";
 import { stepsToDone } from "../helpers/steps.ts";
-import { pick } from "../helpers/tier.ts";
+import { full, pick } from "../helpers/tier.ts";
 
 const sum = (xs: readonly number[]) => xs.reduce((a, b) => a + b, 0);
 const close = (actual: number, expected: number, what: string) => assert.ok(Math.abs(actual - expected) <= 1e-6 * Math.max(1, Math.abs(expected)), `${what}: ${actual}, expected ${expected}`);
@@ -55,9 +58,9 @@ describe("every node's metrics, in every engine", async () => {
   ];
 
   for (const engine of db.engines.names()) {
-    // the local tier checks the sort that spills only
+    // the local tier checks the sort that spills only, with kostka only
     for (const r of pick(runs, [1])) {
-      test(`${engine}, ${r.what}: at every step, each node's series are exact`, async () => {
+      if (full || engine === "kostka") test(`${engine}, ${r.what}: at every step, each node's series are exact`, async () => {
         const e = db.compile(r.sql, { engine, cluster: r.cluster }).start();
         await e.run();
         const last = e.state();
@@ -67,7 +70,8 @@ describe("every node's metrics, in every engine", async () => {
       });
     }
 
-    test(`${engine}: under cpu: "model", two runs give the same metrics at every step`, async () => {
+    // the local tier: kostka only
+    if (full || engine === "kostka") test(`${engine}: under cpu: "model", two runs give the same metrics at every step`, async () => {
       const run = async () => {
         const e = db.compile(s1, { engine, cluster: { nodes: 2, cores: 2, cpu: "model" } }).start();
         await e.run();
@@ -78,7 +82,8 @@ describe("every node's metrics, in every engine", async () => {
       assert.deepEqual(a, b);
     });
 
-    test(`${engine}: a node stopped while its disk holds blocks shows nothing after the stop, in its frame and its series`, async () => {
+    // the local tier: the Spark-style engine only
+    if (full || engine === "spark") test(`${engine}: a node stopped while its disk holds blocks shows nothing after the stop, in its frame and its series`, async () => {
       const sql = "select * from orders order by amount, id", cluster: ClusterInput = { nodes: 2, cores: 1, memoryMB: 0.5, cpu: "model" };
       const SERIES = ["cpu", "network_in", "network_out", "disk_read", "disk_write", "memory", "disk"] as const;
       const want = await db.compile(sql, { engine, cluster }).start().run();
@@ -89,11 +94,11 @@ describe("every node's metrics, in every engine", async () => {
       // a stop whose first step has the same spans as the step before it, so the two
       // can be compared span by span
       let compared = 0;
-      // stop, at many steps, a node whose disk holds blocks then; the local tier stops
-      // once, where the node has work booked past the stop: after 3 steps with kostka,
-      // after 4 with the Spark-style engine
+      // stop, at many steps, a node whose disk holds blocks then; the local tier (the
+      // Spark-style engine only) stops once, where the node has work booked past the
+      // stop: after 4 steps
       const done = await stepsToDone(db.compile(sql, { engine, cluster }).start());
-      const stops = pick(Array.from({ length: 11 }, (_, i) => i + 1).filter((k) => k < done), (k) => k === (engine === "kostka" ? 3 : 4));
+      const stops = pick(Array.from({ length: 11 }, (_, i) => i + 1).filter((k) => k < done), (k) => k === 4);
       let reached = 0;
       for (const k of stops) {
         const e = db.compile(sql, { engine, cluster }).start();
