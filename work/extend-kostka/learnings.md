@@ -123,3 +123,13 @@
   don't import the loader, and an architecture test guards it.
 - **Do:** what the page needs from a module that also does work (tutorials' data,
   docs) lives apart from that work, and a test checks the page's imports.
+
+### A project that adds test files pushes the local tier over its minute
+
+- **Kind:** planning
+- **Seen:** 2026-12-05 (05)
+- **Evidence:** after task 04, `npm test` took 61-69 s (49-54 s before); ad hoc
+  task 05 was needed, as in the project before this one.
+- **Do:** a task that adds a test file over 2 s also chooses which of its cases the
+  local tier keeps (`pick`), and the plan of a project that adds tests sets a budget
+  of seconds for them in the local tier.

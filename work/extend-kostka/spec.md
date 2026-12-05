@@ -403,3 +403,6 @@ None.
   table, loaded first if it is missing). The saved state also keeps the code each step
   started with, for Reset step; editing the code marks it as not checked, so it is not
   installed when the page loads.
+- **Ad hoc task 05, the local tier under a minute again**: after task 04 merged,
+  `npm test` took 61-69 s on the Pi in 3 runs in a row, over the minute AGENTS.md
+  promises; the project's new test files added most of it.
