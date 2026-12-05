@@ -394,3 +394,7 @@ None.
 - **Tutorial files reach the browser as files** (task 02): the build copies each
   tutorial's source text to `docs/tutorials/<id>/`, since Node 24 imports `with {
   type: "text" }` as a module without an error unless a flag is given.
+- **`installExtension(code, name)`** (task 03): the Session's call takes the
+  extension's name too, since every error message names it; the Learn tab passes the
+  tutorial's id. `runChecks` gains an optional `onResult`, so the check worker sends
+  each result as it is known and the results before a check that never ends are kept.

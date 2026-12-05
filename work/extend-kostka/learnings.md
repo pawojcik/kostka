@@ -66,3 +66,22 @@
   substring match, so a message without "second" passed ("millisecond" holds it).
 - **Do:** when a check or a test asserts that a message names several words, match
   each as a whole word (`\b…\b`), and add a case that leaves one out.
+
+### A test with a fake clock moves it past the limit, or a wrong answer hangs it
+
+- **Kind:** gotcha
+- **Seen:** 2026-12-05 (03)
+- **Evidence:** task 03 round 1: a test that a run refuses a wrong answer hung,
+  rather than failed, when the code accepted the answer and waited for more.
+- **Do:** a test that drives a fake clock advances it past every limit at its end,
+  so a broken rule fails the test instead of hanging it.
+
+### A comment says which side checks a fact, and only the sides that do
+
+- **Kind:** review
+- **Seen:** 2026-12-05 (03)
+- **Evidence:** review of 03 round 1 (finding 1): "both sides check that order",
+  but only the page did.
+- **Do:** where a comment or the README says a fact is checked on both sides of a
+  boundary (as AGENTS.md asks), point to each check; if one side doesn't, either add
+  the check or say only the other side makes it.
