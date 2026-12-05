@@ -178,6 +178,7 @@ describe("runStepChecks", () => {
       const { worker, clock, runner } = setup();
       const run = runStepChecks(TUTORIAL, 1, "code", runner);
       for (const m of messages) worker.send(m);
+      clock.advance(CHECK_LIMIT_MS); // so a run that took the wrong answer ends instead of hanging
       await assert.rejects(run, /internal error: the check worker/, what);
       assert.equal(worker.terminated, 1, what);
       assert.equal(clock.pending(), 0, what);

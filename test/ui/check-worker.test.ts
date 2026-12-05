@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 import { openNodeSqlite } from "../../src/catalog/node-sqlite.ts";
-import type { CheckEnv } from "../../src/extend/checks.ts";
+import { loadTables, type CheckEnv } from "../../src/extend/checks.ts";
 import { stepOf } from "../../src/extend/tutorial.ts";
 import { TIMESTAMP_DIFF as T } from "../../src/extend/tutorials/timestamp-diff/tutorial.ts";
 import { openDatabase } from "../../src/node.ts";
@@ -49,6 +49,15 @@ describe("answerChecks", () => {
       const [m] = posted;
       assert.ok(m?.kind === "error" && message.test(m.message), JSON.stringify(m));
     }
+  });
+
+  test("checks that can't run (the tables are there already: the env is not fresh) are an error, after no results", async () => {
+    const e = env();
+    await loadTables(T.tables, e);
+    const posted: CheckMessage[] = [];
+    await answerChecks({ tutorial: T.id, step: 1, code: SOLUTION_1 }, e, (m) => posted.push(m));
+    assert.equal(posted.length, 1);
+    assert.ok(posted[0]?.kind === "error" && /already exists/.test(posted[0].message), JSON.stringify(posted));
   });
 });
 
