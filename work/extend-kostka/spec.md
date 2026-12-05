@@ -398,3 +398,8 @@ None.
   extension's name too, since every error message names it; the Learn tab passes the
   tutorial's id. `runChecks` gains an optional `onResult`, so the check worker sends
   each result as it is known and the results before a check that never ends are kept.
+- **A step's example query, and the code each step started with** (task 04): `Step`
+  gains `example`, the SQL "Try it in a query" opens (over the NYC taxi `trips`
+  table, loaded first if it is missing). The saved state also keeps the code each step
+  started with, for Reset step; editing the code marks it as not checked, so it is not
+  installed when the page loads.

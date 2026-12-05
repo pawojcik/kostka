@@ -85,3 +85,41 @@
 - **Do:** where a comment or the README says a fact is checked on both sides of a
   boundary (as AGENTS.md asks), point to each check; if one side doesn't, either add
   the check or say only the other side makes it.
+
+### CodeMirror draws only the lines in view
+
+- **Kind:** gotcha
+- **Seen:** 2026-12-05 (04)
+- **Evidence:** task 04 round 1: reading `.cm-line` in a CDP script returned only part
+  of a long file.
+- **Do:** read an editor's text in a browser check from its state
+  (`.cm-content`'s `cmTile.view.state.doc`), not from the lines drawn.
+
+### Every new piece of data a test can run gets a test that runs it
+
+- **Kind:** review
+- **Seen:** 2026-12-05 (04)
+- **Evidence:** review of 04 round 1 (blocking): each step's new `example` query was
+  run by no test, only step 3's by the browser check.
+- **Do:** when a change adds runnable data (example SQL, a query per step, a starter
+  per step), a test loops over every item and runs it, and asserts the loop reached
+  each one.
+
+### The guard refuses a whole command that mixes git with other commands
+
+- **Kind:** gotcha
+- **Seen:** 2026-12-05 (04)
+- **Evidence:** task 04 round 2: a command with a Python edit and a git call was
+  refused as a whole, and the README rewrap in it was lost without notice.
+- **Do:** never put an edit and a git call in one command; after an edit made through
+  the shell, check `git diff` before committing.
+
+### The page's bundle must not reach the loader
+
+- **Kind:** review
+- **Seen:** 2026-12-05 (04)
+- **Evidence:** task 04 round 2: the page imported the tutorials and `API_DOCS`,
+  which pulled sucrase into `app.js` (62 KB); data and docs moved to modules that
+  don't import the loader, and an architecture test guards it.
+- **Do:** what the page needs from a module that also does work (tutorials' data,
+  docs) lives apart from that work, and a test checks the page's imports.
