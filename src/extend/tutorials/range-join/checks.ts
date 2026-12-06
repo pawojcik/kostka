@@ -179,8 +179,8 @@ export const OTHER_CONJUNCTS: readonly string[] = [
 
 /** Step 1: conditions with no range: one bound, a bound from the probe side, and
  * bounds on two different columns of the probe side. They join the bunched
- * intervals, whose low hi keeps the rows few: with the bands, these joins give
- * thousands of rows each, and the check took seconds. */
+ * intervals, whose hi is at most 30, so few events fall below it: with the bands,
+ * these joins give thousands of rows each, and the check took seconds. */
 export const NO_RANGE: readonly string[] = [
   `${SELECT_BANDS} join bunched s on e.t < s.hi`,
   `${SELECT_BANDS} join bunched s on e.t >= s.lo and e.t < e.id`,

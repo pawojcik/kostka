@@ -5,6 +5,7 @@
 // as SQLite for fixed units over the trips table, on both engines, with a node
 // stopped while the query runs too. And each step's example query (the Learn tab's
 // "Try it in a query") runs with that step's solution over a few NYC taxi trips.
+// The local test tier runs step 2's starter, step 3's solution and two broken copies.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
