@@ -96,7 +96,7 @@ read the ones that concern it.
 
 ## Commands
 
-- `npm test`: the local tier of the tests, about 47 to 51 s here, under a minute
+- `npm test`: the local tier of the tests, about 52 to 56 s here, under a minute
   (`tools/test.ts`; TypeScript run directly by Node 24+). `npm run test:full`: every
   case of every test, as CI runs them (see `README.md`, Tests); about 6 minutes here,
   so leave it to CI.
