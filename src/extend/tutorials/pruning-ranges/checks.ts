@@ -43,13 +43,15 @@ function rides(): Value[][] {
 }
 
 const MAX = String.fromCodePoint(0x10ffff);
-/** Words in code point order (as kostka compares strings), then a null. */
+/** Words in code point order (as kostka compares strings), then nulls: 32 words and 4
+ * nulls, in files of 4, so that the last file holds only nulls. */
 export const WORDS: readonly (string | null)[] = [
   ...[
     "AB", "Ab", "_b", "a", "ab", "abc", "abcd", "abd", "abz", `ab${MAX}`, `ab${MAX}z`, "ac", "b", "ba", "bab", "bb",
-    "bz", "c", `c${MAX}`, `c${MAX}${MAX}`, `c${MAX}${MAX}a`, "ca", "d", "x", "xa", "xy", "z", MAX, `${MAX}a`, `${MAX}${MAX}`,
+    "bz", "c", `c${MAX}`, `c${MAX}${MAX}`, `c${MAX}${MAX}a`, "ca", "d", "x", "xa", "xy", "xyz", "z", "zz", MAX, `${MAX}a`,
+    `${MAX}${MAX}`,
   ].sort(compareStrings),
-  null,
+  null, null, null, null,
 ];
 
 export const TABLES: readonly CheckTable[] = [
@@ -176,7 +178,7 @@ export const NULL_CASES: readonly Case[] = [
 
 /** Runs each case: its rows with the rule and without it, on both engines, against
  * SQLite, and the files its scan keeps with the rule. */
-async function expectCases(ctx: CheckContext, cases: readonly Case[]): Promise<void> {
+export async function expectCases(ctx: CheckContext, cases: readonly Case[]): Promise<void> {
   const without = rulesWithout(ctx);
   for (const c of cases) {
     const sql = `select id from ${c.table} where ${c.where} order by id`;

@@ -3,7 +3,8 @@
 // with no other extension installed; each check fails on a copy of the solution broken
 // the way it is about, and that copy passes every other check of its step; a rule with
 // no fixpoint guard fails the fixpoint check with kostka's error; each case of the
-// checks keeps fewer files than without the rule, or the files it says; the reference
+// checks keeps fewer files than without the rule, or the files it says, and a case's
+// rows without the rule are checked too; the example rule of step 1 works; the reference
 // solution makes date_trunc('day', pickup_time) = date '2024-01-15' read at most 2
 // of the NYC taxi trips' 13 files (full tier: loading them takes seconds); each step's
 // example query runs over a few taxi trips and zones, with the rule's rewrite in its
@@ -22,7 +23,8 @@ import { PRUNING_RANGES as T } from "../../src/extend/tutorials/pruning-ranges/t
 import { FILES as TAXI_FILES, SCHEMA as TAXI_SCHEMA } from "../../src/loaders/taxi/load.ts";
 import { openDatabase } from "../../src/node.ts";
 import { BUILT_IN_RULES, allRules } from "../../src/sql/optimizer/rules.ts";
-import { Scan, type PlanNode } from "../../src/sql/plan.ts";
+import { Scan, explain, type PlanNode } from "../../src/sql/plan.ts";
+import { compareStrings } from "../../src/core/types.ts";
 import { currentStep, freshState, readState, stepStatus, writeState, type KeyValueStore } from "../../src/ui/app/learn-state.ts";
 import { TIMESTAMP_DIFF } from "../../src/extend/tutorials/timestamp-diff/tutorial.ts";
 import { full, pick } from "../helpers/tier.ts";
@@ -98,20 +100,27 @@ const TO_DATE_BRANCH = `    if (isCall(e, "to_date")) {
 `;
 const PARTS = "const parts = conjuncts(node.condition);";
 
-/** One broken copy per check: the check it is about, what is wrong, and the copy. */
-const BROKEN: readonly (readonly [check: string, what: string, source: string])[] = [
-  ["pruning_ranges is registered", "runs before filter_pushdown", broken([`}, { before: "file_pruning" });`, `}, { before: "filter_pushdown" });`])],
-  ["date_trunc(unit, ts) = a timestamp", "a month is 30 days", broken(["Date.UTC(year, month + months, 1) * 1000]", "(Date.UTC(year, month, 1) + months * 30 * 86_400_000) * 1000]"])],
-  ["date_trunc('day', ts) = a date", "does not see the literal in a Cast", broken([CAST_BRANCH, ""])],
+/** One broken copy per check: the check it is about, what is wrong, the copy, and,
+ * for one copy of each kind of failure, the message the check fails with. */
+const BROKEN: readonly (readonly [check: string, what: string, source: string, message?: RegExp])[] = [
+  ["pruning_ranges is registered", "runs before filter_pushdown", broken([`}, { before: "file_pruning" });`, `}, { before: "filter_pushdown" });`]),
+    /^the rules run in the order pruning_ranges, filter_pushdown, file_pruning, join_reorder, projection_pushdown, topn: register pruning_ranges with \{ before: "file_pruning" \}/],
+  ["date_trunc(unit, ts) = a timestamp", "a month is 30 days", broken(["Date.UTC(year, month + months, 1) * 1000]", "(Date.UTC(year, month, 1) + months * 30 * 86_400_000) * 1000]"]),
+    /^select id from rides where date_trunc\('year', ts\) = timestamp '2023-01-01 00:00:00' order by id\n\(on kostka\)\n\d+ rows, expected \d+:\n {2}row /],
+  ["date_trunc('day', ts) = a date", "does not see the literal in a Cast", broken([CAST_BRANCH, ""]),
+    /^select id from rides where date_trunc\('day', ts\) = date '2024-01-15' order by id\nreads 8 of its 8 files \(1, 2, 3, 4, 5, 6, 7, 8\); expected 1 of its 8 files \(\d\): the files that can hold a ts in \[2024-01-15 00:00:00, 2024-01-16 00:00:00\)$/],
   ["to_date(ts) = a date", "leaves to_date alone", broken([TO_DATE_BRANCH, ""])],
-  ["date_trunc of a date column", "reads a date as microseconds", broken([`unit: TIME_UNITS.includes(name) ? "day" : name, toUs: (v) => v * DAY_US }`, `unit: TIME_UNITS.includes(name) ? "day" : name, toUs: (v) => v }`])],
+  ["date_trunc of a date column", "reads a date as microseconds", broken([`unit: TIME_UNITS.includes(name) ? "day" : name, toUs: (v) => v * DAY_US }`, `unit: TIME_UNITS.includes(name) ? "day" : name, toUs: (v) => v }`]),
+    /\nreads none of its 8 files; expected 1 of its 8 files \(\d\): the files that can hold a d in \[day 19758, day 19765\)$/],
   ["the range is added once", "skips every filter with more than one conjunct", broken([PARTS, `${PARTS}\n        if (parts.length > 1) return null;`])],
   ["LIKE 'prefix%'", "does not increase the prefix's last character", broken(["upper.push(String.fromCodePoint(last.codePointAt(0)! + 1));", "upper.push(last);"])],
   ["a pattern that starts with % or _", "ends the prefix only at %", broken([`ch === "%" || ch === "_"`, `ch === "%"`])],
   ["date_trunc compared with", "takes <= as <", broken([`case "<=": return [lt(next)];`, `case "<=": return [lt(aligned ? start : next)];`])],
-  ["date_trunc(unit, ts) = a literal that is not", "gives = on such a literal the range of its unit", broken([`case "=": return aligned ? [ge(start), lt(next)] : [never(t.column)];`, `case "=": return [ge(us), lt(next)];`])],
+  ["date_trunc(unit, ts) = a literal that is not", "gives = on such a literal the range of its unit", broken([`case "=": return aligned ? [ge(start), lt(next)] : [never(t.column)];`, `case "=": return [ge(us), lt(next)];`]),
+    /\nreads 1 of its 8 files \(\d\); expected none of its 8 files: none, as the filter is true for no row$/],
   ["the literal on the left", "does not turn the comparison around", broken(["return truncRange(right, flipped, onLeft);", "return truncRange(right, e.name, onLeft);"])],
-  ["NOT LIKE, <> and conjuncts inside OR", "looks for its conjuncts inside OR and NOT too", broken([PARTS, "const parts = (function all(e: Expr): Expr[] { return [e, ...e.children().flatMap(all)]; })(node.condition);"])],
+  ["NOT LIKE, <> and conjuncts inside OR", "looks for its conjuncts inside OR and NOT too", broken([PARTS, "const parts = (function all(e: Expr): Expr[] { return [e, ...e.children().flatMap(all)]; })(node.condition);"]),
+    /^select id from words where w not like 'ab%' order by id\nreads \d of its 9 files \([\d, ]+\); expected 9 of its 9 files \(1, 2, 3, 4, 5, 6, 7, 8, 9\): every file, as the rule must add no range here$/],
   ["a comparison with null", "takes a null literal for no literal", broken(["    if (value === null) return [never(t.column)];\n", ""], ["    if (value === null) return [never(column)];\n", ""])],
 ];
 
@@ -128,14 +137,16 @@ describe("each check fails on a solution broken the way it is about, and only th
   // of step 1, which runs alone); the full tier runs one for every check
   const copies = pick(BROKEN, [5]);
 
-  for (const [about, what, source] of copies) {
+  for (const [about, what, source, message] of copies) {
     test(`${what}: fails "${about}…"`, async () => {
       const results = await runChecks(T, stepOfCheck(about), source, env());
       const target = results.filter((r) => r.check.startsWith(about));
       assert.equal(target.length, 1, `one check is about "${about}"`);
-      assert.equal(target[0]!.status, "failed", `${what} fails "${about}"`);
+      const r = target[0]!;
+      assert.ok(r.status === "failed", `${what} fails "${about}"`);
+      if (message) assert.match(r.message, message);
       // the copy loads, and is wrong in that way only
-      assert.deepEqual(failures(results.filter((r) => r !== target[0])), [], `${what}: every other check passes`);
+      assert.deepEqual(failures(results.filter((x) => x !== r)), [], `${what}: every other check passes`);
       assert.deepEqual(allRules().map((r) => r.name), builtIns(), "uninstalled after");
     });
   }
@@ -144,6 +155,7 @@ describe("each check fails on a solution broken the way it is about, and only th
     assert.equal(BROKEN.length, all.length);
     assert.deepEqual(all.filter((c) => BROKEN.filter(([about]) => c.startsWith(about)).length !== 1), [], "each check has exactly one copy");
     assert.ok(copies.length >= 1);
+    assert.equal(BROKEN.filter(([, , , message]) => message).length, 6, "six copies say what their message is");
   });
 });
 
@@ -178,6 +190,8 @@ describe("the checks' cases", () => {
     const e = env();
     await loadTables(T.tables, e);
     assert.ok(e.db.files("rides").length >= 8 && e.db.files("words").length >= 8, "both tables are in several files");
+    // a file of only nulls holds no value of any range: the cases reach that file
+    assert.equal(e.db.files("words").at(-1)?.stats.get("w")?.min, null, "the last file of words holds only nulls");
     const without = (sql: string) => filesOf(e.db.compile(sql, { rules: builtIns() }).optimized, sql.includes(" rides ") ? "rides" : "words");
     // without the rule, every case reads every file, so the rule is what skips them
     // (FIXPOINT_CASES[1] writes the range itself)
@@ -208,9 +222,59 @@ describe("the checks' cases", () => {
   test("the words are in code point order, and the rides in time order", () => {
     const words = C.WORDS.filter((w): w is string => w !== null);
     assert.ok(words.includes(String.fromCodePoint(0x10ffff)) && words.length >= 20);
+    assert.ok(words.every((w, i) => i === 0 || compareStrings(words[i - 1]!, w) < 0));
+    assert.deepEqual(C.WORDS.slice(words.length), [null, null, null, null], "the nulls come last");
     const rides = T.tables.find((t) => t.name === "rides")!.rows.map((r) => r[1]).filter((v): v is number => typeof v === "number");
     assert.ok(rides.every((v, i) => i === 0 || v > rides[i - 1]!));
   });
+});
+
+/** A rule named pruning_ranges that adds `id < 0` to a filter on a scan (once): it
+ * changes the rows, as no real rule may, so that the rows with it can agree with a
+ * wrong SQLite clause while the rows without it do not. */
+const DROPS_ROWS = `export default function install(kostka) {
+  const { Filter, Scan, filter, rewritePlan } = kostka.plan;
+  const { ColumnRef, and, call, conjuncts, literal } = kostka.expr;
+  kostka.rules.register({ name: "pruning_ranges", doc: "drops every row", apply(plan) {
+    return rewritePlan(plan, (node) => {
+      if (!(node instanceof Filter) || !(node.child instanceof Scan) || conjuncts(node.condition).length > 1) return null;
+      const id = node.child.schema.find((f) => f.name === "id");
+      return filter(node.child, and(node.condition, call("<", [new ColumnRef(id.id, id.name, id.type), literal(0, "int")])));
+    });
+  } }, { before: "file_pruning" });
+}`;
+
+test("a case's rows without the rule are compared with SQLite too", async () => {
+  const e = env();
+  await loadTables(T.tables, e);
+  const extension = await installExtension(DROPS_ROWS, "drops-rows");
+  try {
+    const ctx = { ...e, query: (sql: string) => e.db.query(sql) };
+    // with the rule, no file and no row, as SQLite's wrong clause says; so the run
+    // without the rule is the one that fails
+    await assert.rejects(C.expectCases(ctx, [{ table: "rides", where: "id > 0", sqlite: "id < 0", keeps: { kind: "none" } }]), (err: Error) => {
+      assert.match(err.message, /^select id from rides where id > 0 order by id\n\(on kostka, without pruning_ranges\)\n400 rows, expected 0:/);
+      return true;
+    });
+  } finally {
+    extension.uninstall();
+  }
+});
+
+test("the example rule of step 1's instructions works: it adds IS NOT NULL once", async () => {
+  const code = /```ts\n([\s\S]*?)```/.exec(T.steps[0]!.instructions)?.[1];
+  assert.ok(code !== undefined && code.includes("not_null_equals"), "step 1 has the example");
+  const e = env();
+  await loadTables(T.tables, e);
+  const extension = await installExtension(code, "example");
+  try {
+    const q = e.db.compile("select id from rides where id = 3");
+    assert.deepEqual(q.timings.filter((t) => t.rule === "not_null_equals").map((t) => t.changed), [true, false]);
+    assert.match(explain(q.optimized), /\(id#1 = 3\) AND \(id#1 IS NOT NULL\)/);
+    assert.deepEqual(await q.start().run(), [[3]]);
+  } finally {
+    extension.uninstall();
+  }
 });
 
 /** A Database with a few taxi trips (one on 2024-01-15, the rest on other days) and

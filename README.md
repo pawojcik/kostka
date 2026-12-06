@@ -1856,8 +1856,8 @@ first; an empty prefix adds nothing). Step 3 has `<`, `<=`, `>` and `>=`, the
 literal on the left, and a filter that keeps no row (an `=` with a literal that is
 not the start of a unit, or a comparison with null), next to which the rule adds
 `c = NULL`, which file pruning skips every file for; and it leaves conjuncts inside
-OR and NOT, and `<>`, alone. Its checks query two tables in sorted order across 8
-small files each (`rides`, with timestamps and dates, and `words`). Each case runs
+OR and NOT, and `<>`, alone. Its checks query two tables in sorted order across
+small files (`rides`, with timestamps and dates, and `words`). Each case runs
 on both engines, with the rule and without it, against SQLite (which gets its own
 version of the WHERE clause, LIKE written as GLOB, since SQLite's LIKE ignores
 case), and checks which files the scan keeps: those whose min/max can hold a value
