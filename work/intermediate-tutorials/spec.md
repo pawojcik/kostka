@@ -396,4 +396,11 @@ None.
 
 ## Changes during execution
 
-None.
+- **02: the nested loop's cost.** The spec said kostka's nested loop charges every
+  pair; `HashProbeOp` charged nothing per pair, so no index could cost less. It now
+  charges the residual's cost for each pair it checks. Only the golden fixture's 6
+  entries of the one query with a residual changed (their times; steps and rows
+  with times masked are the same), against "every simulated time unchanged" in
+  Compatibility. `IndexedProbeOp` also pays the nested loop's own per-row costs on
+  top of the sort, a binary search per probe row (`searchCost`) and a condition
+  check per candidate, so an index that returns every row costs more.
