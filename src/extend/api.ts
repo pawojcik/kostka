@@ -2,9 +2,9 @@
 // given, and through which it adds what it adds. It is a facade: each member is a hook
 // that already exists in the domain (the function registry, the rule registry, kostka's
 // join strategy registry, the expression and plan classes, the errors, the time
-// units), gathered in one place, and
-// `createApi(scope)` builds the object for one install, whose `register`s go through
-// that install's scope (extension.ts), so what they add can be removed again.
+// units), gathered in one place, and `createApi(scope)` builds the object for one
+// install, whose `register`s go through that install's scope (extension.ts), so what
+// they add can be removed again.
 //
 // The object is frozen, all the way down, and `functions.lookup` gives a frozen copy
 // of a function, so an extension can't change a built-in or what another extension

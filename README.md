@@ -1770,9 +1770,8 @@ import `core/`, `sql/` (the plan and the optimizer's rules), `api/`, the catalog
 `engines/kostka/engine.ts`, which re-exports the join strategy registry (the hook is
 kostka's own, so the API names kostka's engine, but never its files). The domain
 never imports it: only the UI and the tests do (`test/architecture.test.ts` checks
-all of this). Nothing sandboxes an
-extension: it runs with the rights of the code that installed it, and one that
-reads the clock or `Math.random()` makes runs differ.
+all of this). Nothing sandboxes an extension: it runs with the rights of the code
+that installed it, and one that reads the clock or `Math.random()` makes runs differ.
 
 ### Tutorials and checks
 

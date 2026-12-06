@@ -3,7 +3,7 @@
 // reuses it from the cache, checks every candidate (range, whole numbers, repeats, at
 // most n), keeps only the candidates that satisfy the condition, pads a left join,
 // charges the cost model's sort, searches and candidates, and stops when the consumer
-// wants no more rows.
+// wants no more rows. Also the cost model's searchCost, which it charges per row.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { Batch } from "../../../../src/core/batch.ts";
@@ -215,6 +215,13 @@ describe("IndexedProbeOp", () => {
   test("names the extension in its messages when the strategy has one", () => {
     const s = { ...strategy(() => [9]), extension: "mine" };
     assert.throws(() => run(opOf(s), [[7]]), /^ExtensionError: join strategy fake \(extension mine\): probe gave the candidate 9/);
+  });
+
+  test("searchCost: log2 n comparisons, none for 0 or 1 rows", () => {
+    assert.equal(searchCost(0), 0);
+    assert.equal(searchCost(1), 0);
+    assert.equal(searchCost(8), 3 * COST.sortCompare);
+    assert.equal(searchCost(2), COST.sortCompare);
   });
 
   test("label, describe and what it reads", () => {
