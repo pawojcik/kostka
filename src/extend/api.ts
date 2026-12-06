@@ -1,7 +1,8 @@
 // The extension API: the one `kostka` object an extension's `install(kostka)` is
 // given, and through which it adds what it adds. It is a facade: each member is a hook
-// that already exists in the domain (the function registry, the rule registry, the
-// expression and plan classes, the errors, the time units), gathered in one place, and
+// that already exists in the domain (the function registry, the rule registry, kostka's
+// join strategy registry, the expression and plan classes, the errors, the time
+// units), gathered in one place, and
 // `createApi(scope)` builds the object for one install, whose `register`s go through
 // that install's scope (extension.ts), so what they add can be removed again.
 //
@@ -24,6 +25,10 @@ import { COLUMN_TYPES, DAY_US, fitsType, isDataType, type DataType, type Value }
 import { Filter, Join, PlanNode, Scan, explain, idsOf } from "../sql/plan.ts";
 import { rewritePlan, type Rule } from "../sql/optimizer/rule.ts";
 import type { ExtensionScope } from "./extension.ts";
+import type { JoinStrategy } from "../engines/kostka/engine.ts";
+
+// the types an extension's code names: `import type { JoinStrategy } from "kostka"`
+export type { JoinInfo, JoinStrategy } from "../engines/kostka/engine.ts";
 
 /** One member of the extension API, as the reference shows it. */
 export interface ApiDoc {
@@ -43,6 +48,10 @@ export interface Kostka {
   };
   readonly rules: {
     readonly register: (rule: Rule, options?: { readonly before?: string }) => void;
+  };
+  readonly joins: {
+    // any Plan and Index: each strategy picks its own
+    readonly register: <Plan, Index>(strategy: JoinStrategy<Plan, Index>) => void;
   };
   readonly expr: {
     readonly ColumnRef: typeof ColumnRef;
@@ -104,6 +113,11 @@ export const API_DOCS: readonly ApiDoc[] = [
     name: "rules.register",
     signature: "register(rule: Rule, options?: { before?: string }): void",
     doc: "Adds an optimizer rule: { name, doc, apply }. It runs when a query is compiled, to a fixpoint, just before the built-in rule `before` names (filter_pushdown, file_pruning, join_reorder, projection_pushdown, topn), or after all of them. The name must not be a rule already. It is removed when the extension is uninstalled.",
+  },
+  {
+    name: "joins.register",
+    signature: "register(strategy: JoinStrategy): void",
+    doc: "Adds a join strategy to kostka's engine: { name, doc, plan, build, probe }. For a join with no equality between its sides, the planner asks each strategy, in the order they were registered, and uses the first whose plan returns non-null; kostka then builds its index once per worker, probes it for each row, and checks the whole condition on each candidate. The Spark-style engine does not use it. The name must not be a join strategy already. It is removed when the extension is uninstalled.",
   },
   { name: "expr.ColumnRef", signature: "class ColumnRef extends Expr", doc: "A column, by its id: { id, name, type }. Test a node with `e instanceof kostka.expr.ColumnRef`." },
   { name: "expr.Literal", signature: "class Literal extends Expr", doc: "A constant: { value, type }. Build one with kostka.expr.literal." },
@@ -185,6 +199,30 @@ null         any type's null`,
     doc: "What rules.register takes. apply never changes the plan it is given: it returns that plan, or a new one with the same output columns (ids, names and order) and the same rows. It runs again until it returns changed: false, at most 100 times.",
   },
   {
+    name: "JoinStrategy",
+    signature: `{
+  name: string;          // lower case letters, digits and _
+  doc: string;           // one line, for the operator view
+  plan(join: JoinInfo): Plan | null;              // null: it does not apply
+  build(rows: Value[][], plan: Plan): Index;      // once per worker
+  probe(index: Index, row: Value[], plan: Plan): Iterable<number>;
+}`,
+    doc: "What joins.register takes. plan's result must be JSON data; build gets the build side's rows and plan's result; probe gives the positions in those rows (whole numbers from 0, each at most once) of the rows that may match the probe row. Every candidate is checked against the whole condition, so a candidate too many costs time but never a wrong row; a match left out is a wrong result. Rows and the plan are frozen.",
+  },
+  {
+    name: "JoinInfo",
+    signature: `{
+  how: "inner" | "left";
+  condition: Expr;       // the whole join condition, with no equality between the sides
+  left: Field[];         // the probe side's columns, in the order of a probe row
+  right: Field[];        // the build side's columns, in the order of a build row
+  leftRows: number;      // the optimizer's estimates of each side's rows
+  rightRows: number;
+  workers: number;       // each one builds the index
+}`,
+    doc: "The join a strategy's plan is asked about. A ColumnRef in the condition names a column by its id: the field with that id in left or right says which side it is on, and its index there is its position in a row.",
+  },
+  {
     name: "Expr",
     signature: `every Expr   { type: DataType; children(): Expr[]; toString(): string }
 ColumnRef    { id: number; name: string }   // id: the column's identity
@@ -220,6 +258,9 @@ export function createApi(scope: ExtensionScope): Kostka {
     },
     rules: {
       register: (rule: Rule, options?: { readonly before?: string }) => scope.registerRule(rule, options),
+    },
+    joins: {
+      register: (strategy: unknown) => scope.registerJoinStrategy(strategy),
     },
     expr: {
       ColumnRef, Literal, Call, Cast, isCall, conjuncts,

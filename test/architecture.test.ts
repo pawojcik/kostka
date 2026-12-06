@@ -1,5 +1,7 @@
 // The layers' boundaries (ADR 0001, criterion 4): no file under src/cluster,
-// src/execution, src/api, src/sql, src/storage or src/extend imports from src/engines.
+// src/execution, src/api, src/sql or src/storage imports from src/engines, and src/extend
+// imports only kostka's public module, src/engines/kostka/engine.ts, for its join
+// strategy registry (intermediate-tutorials, task 02).
 // The shared layers know engines only through execution/engine.ts; a Database is given
 // its engines by whoever makes it (src/node.ts, the workbench's worker). Also: storage
 // does not import sql (a layer below it), and kostka's domain does not import the
@@ -35,11 +37,26 @@ test("the shared layers do not import an engine", () => {
   for (const layer of ["cluster", "execution", "api", "sql", "storage", "extend"]) {
     for (const f of files(join(src, layer))) {
       checked++;
-      for (const i of imports(f)) if (i === engines || i.startsWith(engines + "/")) bad.push(`${relative(root, f)} imports ${relative(root, i)}`);
+      for (const i of imports(f)) {
+        if (layer === "extend" && i === KOSTKA_PUBLIC) continue;
+        if (i === engines || i.startsWith(engines + "/")) bad.push(`${relative(root, f)} imports ${relative(root, i)}`);
+      }
     }
   }
   assert.ok(checked > 25, `checked ${checked} files`);
   assert.deepEqual(bad, []);
+});
+
+/** kostka's public module: the one file of an engine that extend/ may import. */
+const KOSTKA_PUBLIC = join(src, "engines", "kostka", "engine.ts");
+
+test("extend/ reaches kostka's join strategies through its public module only", () => {
+  // intermediate-tutorials, task 02: the hook is kostka's own, so the extension API
+  // names kostka's engine, but only through engine.ts, never its files
+  const fromExtend = crossings(["extend"], "engines");
+  assert.ok(fromExtend.length > 0, "the check sees extend/'s imports of the engine");
+  assert.deepEqual(fromExtend.filter((c) => !c.endsWith(" imports src/engines/kostka/engine.ts")), []);
+  assert.deepEqual(crossings(["engines"], "extend"), [], "no engine imports extend/");
 });
 
 /** Imports from files under `from` (dirs under src/) into `to` (a dir under src/). */

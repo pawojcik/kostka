@@ -3,6 +3,10 @@
 // with a coordinator and its workers, one on each of the cluster's nodes (sim.ts),
 // each running a split per core. Its settings are the planner's (how rows move
 // between workers). The plan is made for one worker per node.
+//
+// It is also the engine's public module for extensions: extend/ reaches the join
+// strategy registry (physical/join-strategy.ts) through the re-exports here, never
+// through the engine's own files.
 
 import { KostkaError } from "../../core/errors.ts";
 import { planIds } from "../../sql/plan.ts";
@@ -10,6 +14,8 @@ import type { Engine, EngineStart, StepKindInfo } from "../../execution/engine.t
 import { plan } from "./physical/planner.ts";
 import type { PlannerSettings } from "./physical/pipeline.ts";
 import { SimExecution } from "./sim.ts";
+
+export { registerJoinStrategy, unregisterJoinStrategy, joinStrategies, type JoinInfo, type JoinStrategy } from "./physical/join-strategy.ts";
 
 /** kostka's settings, as a query gives them: any of the planner's but `workers` (that
  * is the cluster's nodes: one worker on each). */

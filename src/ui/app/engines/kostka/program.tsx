@@ -60,6 +60,7 @@ export const OP_HELP: Record<string, string> = {
   Limit: "Keeps the first n rows of each split; a Limit that is not alone in its pipeline writes a gather buffer, and once that holds n rows the coordinator skips the pending splits never sent. A second pipeline then keeps n in all.",
   RuntimeFilter: "Drops probe rows whose join key is not among a later join's build keys, right after the scan.",
   HashProbe: "Looks each row up in the hash table built from the other side, on the first split that needs it. The table stays in the worker's cache (a broadcast one per worker, a shuffled one per partition) until the build buffer is released. Its output goes on in batches.",
+  IndexedProbe: "Joins with an extension's join strategy, for a join with no equality keys: on the first split that needs it, the worker builds the strategy's index from the broadcast build side and caches it until the build buffer is released. For each row the index gives candidates, and the whole join condition is checked on each, so only true matches go out.",
   Broadcast: "Writes every row to one partition that every worker reads whole (the build side of a broadcast join).",
   Shuffle: "Hash-partitions rows by key into the output buffer's partitions; it writes a piece whenever a partition's rows reach the batch size, and at the end of the split. The pieces stay on this worker.",
   PartialAggregate: "Folds a split's rows into groups and writes them at the end of the split, hash-partitioned by key.",

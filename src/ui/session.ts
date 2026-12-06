@@ -7,8 +7,9 @@
 // steps so far). The Session knows engines only through execution/engine.ts: an
 // engine's own objects pass through in its state, for the engine's own views.
 // The Session also holds the reader's extension (extend/): at most one at a time,
-// installed into the process's function and rule registries, so its functions and
-// rules work in every query and show in `info().functions` and `info().rules`.
+// installed into the process's function, rule and join strategy registries, so its
+// functions and rules work in every query and show in `info().functions` and
+// `info().rules`, and its join strategies are asked by kostka's planner.
 
 import { KostkaError, SqlError } from "../core/errors.ts";
 import { COLUMN_TYPES, type ColumnType, type Value } from "../core/types.ts";
@@ -250,13 +251,14 @@ export class Session {
   // --- the reader's extension -----------------------------------------------------
 
   /** Installs `code` as the extension `name`, after uninstalling the one installed
-   * before, if any; answers with the names of the functions and rules it added. A failed
-   * install rejects with its ExtensionError and leaves no extension installed. */
-  async installExtension(code: string, name: string): Promise<{ name: string; functions: readonly string[]; rules: readonly string[] }> {
+   * before, if any; answers with the names of the functions, rules and join strategies
+   * it added. A failed install rejects with its ExtensionError and leaves no extension
+   * installed. */
+  async installExtension(code: string, name: string): Promise<{ name: string; functions: readonly string[]; rules: readonly string[]; joins: readonly string[] }> {
     this.uninstallExtension();
     const extension = await installExtension(code, name);
     this.extension = extension;
-    return { name: extension.name, functions: extension.functions, rules: extension.rules };
+    return { name: extension.name, functions: extension.functions, rules: extension.rules, joins: extension.joins };
   }
 
   /** Uninstalls the extension, if one is installed. */

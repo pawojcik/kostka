@@ -4,8 +4,9 @@
 // `Extension` whose `uninstall()` removes everything that install registered.
 //
 // An ExtensionScope records what one install registered, so it can be removed. It is
-// a facade over the function registry (core/functions/registry.ts) and the rule
-// registry (sql/optimizer/rules.ts), and adds no behaviour to them, only these rules:
+// a facade over the function registry (core/functions/registry.ts), the rule registry
+// (sql/optimizer/rules.ts) and kostka's join strategy registry (reached through
+// engines/kostka/engine.ts), and adds no behaviour to them, only these rules:
 // - register refuses a name that already exists, built in or from another extension
 //   (the function registry itself replaces silently: the built-ins rely on it);
 // - its fields are checked, since the extension's types are gone once it is loaded;
@@ -21,6 +22,12 @@
 //   was (its `explain` is the same before and after). A break is an ExtensionError
 //   naming the rule. The wrapped rule carries the extension's name, so `optimize`
 //   reports one that never reaches a fixpoint as an ExtensionError too;
+// - the `plan`, `build` and `probe` of every join strategy it registers are wrapped
+//   the same way, the iterator `probe` returns included (its candidates are checked
+//   by the engine, which knows the build side's size); they are given frozen copies
+//   of the join's columns, the build rows and the probe row, so a strategy can't
+//   change the engine's rows. The wrapped strategy carries the extension's name for
+//   the engine's messages;
 // - unregister removes only a name this scope registered, and a scope is closed once:
 //   anything else is a bug (an assertion).
 // If `install` throws, the scope is closed before the error is reported, so a failed
@@ -32,19 +39,21 @@ import { ExtensionError, KostkaError, internal, messageOf } from "../core/errors
 import {
   FUNCTION_CATEGORIES, TypeMismatch, lookupFunction, register, unregister, type BoundFunction, type Evaluator, type ScalarFunction,
 } from "../core/functions/index.ts";
-import { fitsType, isDataType, type DataType } from "../core/types.ts";
+import { fitsType, isDataType, type DataType, type Value } from "../core/types.ts";
+import { Field } from "../core/expr.ts";
+import { joinStrategies, registerJoinStrategy, unregisterJoinStrategy, type JoinInfo, type JoinStrategy } from "../engines/kostka/engine.ts";
 import { explain, PlanNode } from "../sql/plan.ts";
 import type { Rule } from "../sql/optimizer/rule.ts";
 import { BUILT_IN_RULES, allRules, isBuiltInRule, registerRule, unregisterRule } from "../sql/optimizer/rules.ts";
 import { createApi } from "./api.ts";
 import { loadModule } from "./load.ts";
 
-/** A function or rule name an extension may register: as the parser reads a function
- * name, lower case. */
+/** A function, rule or join strategy name an extension may register: as the parser
+ * reads a function name, lower case. */
 const NAME = /^[a-z_][a-z0-9_]*$/;
 
-/** Where a scope is in its life: functions and rules are registered while `install`
- * runs, and all of them are removed when it is closed. */
+/** Where a scope is in its life: functions, rules and join strategies are registered
+ * while `install` runs, and all of them are removed when it is closed. */
 type ScopeState = "installing" | "installed" | "closed";
 
 /** What one install of an extension registered. */
@@ -54,6 +63,7 @@ export class ExtensionScope {
   readonly #lineOf: (error: unknown) => number | null;
   readonly #names: string[] = [];
   readonly #rules: string[] = [];
+  readonly #joins: string[] = [];
   #state: ScopeState = "installing";
 
   /** `lineOf` finds the extension's line in an error's stack (the loader's). */
@@ -70,6 +80,11 @@ export class ExtensionScope {
   /** The names of the rules registered, in the order they were. */
   get rules(): readonly string[] {
     return [...this.#rules];
+  }
+
+  /** The names of the join strategies registered, in the order they were. */
+  get joins(): readonly string[] {
+    return [...this.#joins];
   }
 
   get state(): ScopeState {
@@ -142,20 +157,65 @@ export class ExtensionScope {
     this.#rules.splice(at, 1);
   }
 
-  /** `install` returned: no more functions or rules may be registered. */
+  /** Registers `strategy` at the end of kostka's join strategy list. It comes from the
+   * extension's code (untyped once loaded): its fields are checked first. Throws an
+   * ExtensionError for a bad strategy, a name that is a join strategy already, or a
+   * register after `install` returned. */
+  registerJoinStrategy(strategy: unknown): void {
+    if (this.#state !== "installing") {
+      throw new ExtensionError(`${this.extension} registered a join strategy after install returned: register every join strategy while install runs`);
+    }
+    const bad = (what: string) => new ExtensionError(`${this.extension} registered a join strategy ${what}`);
+    if (typeof strategy !== "object" || strategy === null) throw bad(`that is not an object: ${String(strategy)}`);
+    // read, not spread: a strategy may be a class's instance, its methods on the prototype
+    const field = (key: string): unknown => Reflect.get(strategy, key);
+    const name = field("name"), doc = field("doc");
+    if (typeof name !== "string" || !NAME.test(name)) {
+      throw bad(`named ${JSON.stringify(name)}: a name is lower case letters, digits and _, and does not start with a digit`);
+    }
+    if (typeof doc !== "string") throw bad(`${name} with no doc: give it a doc string`);
+    // each method, called on the strategy, so methods that use `this` work
+    const method = (key: keyof StrategyMethods, what: string): ((args: unknown[]) => unknown) => {
+      const fn = field(key);
+      if (typeof fn !== "function") throw bad(`${name} with no ${key}: give it ${what}`);
+      return (args) => Reflect.apply(fn, strategy, args);
+    };
+    const methods: StrategyMethods = {
+      plan: method("plan", "plan(join), which returns a plan or null"),
+      build: method("build", "build(rows, plan), which returns an index"),
+      probe: method("probe", "probe(index, row, plan), which returns the positions of the rows that may match"),
+    };
+    if (joinStrategies().some((s) => s.name === name)) {
+      throw new ExtensionError(`${name} is already a join strategy; pick another name or uninstall the extension that added it`);
+    }
+    registerJoinStrategy(this.#wrapStrategy(name, doc, methods));
+    this.#joins.push(name);
+  }
+
+  /** Removes the join strategy `name`, which this scope registered (an assertion). */
+  unregisterJoinStrategy(name: string): void {
+    const at = this.#joins.indexOf(name);
+    if (at < 0) throw internal(`the scope of ${this.extension} unregisters the join strategy '${name}', which it did not register`);
+    unregisterJoinStrategy(name);
+    this.#joins.splice(at, 1);
+  }
+
+  /** `install` returned: no more functions, rules or join strategies may be
+   * registered. */
   installed(): void {
     if (this.#state !== "installing") throw internal(`the scope of ${this.extension} is ${this.#state}, not installing`);
     this.#state = "installed";
   }
 
-  /** Removes every rule and function this scope registered, newest first. Closing a
-   * scope twice is a bug (an assertion). */
+  /** Removes every join strategy, rule and function this scope registered, newest
+   * first. Closing a scope twice is a bug (an assertion). */
   close(): void {
     if (this.#state === "closed") throw internal(`the scope of ${this.extension} is closed twice`);
+    for (const name of [...this.#joins].reverse()) this.unregisterJoinStrategy(name);
     for (const name of [...this.#rules].reverse()) this.unregisterRule(name);
     for (const name of [...this.#names].reverse()) this.unregister(name);
     this.#state = "closed";
-    const left = [...this.#rules, ...this.#names];
+    const left = [...this.#joins, ...this.#rules, ...this.#names];
     if (left.length !== 0) throw internal(`the scope of ${this.extension} closed with ${left.join(", ")} still registered`);
   }
 
@@ -188,6 +248,57 @@ export class ExtensionScope {
           throw bad(`returned a plan whose output columns are [${columns(next)}], not [${columns(plan)}] as in the plan it was given: a rule keeps the output columns (ids, names and order)`);
         }
         return { plan: next, changed };
+      },
+    };
+  }
+
+  /** The extension's join strategy, its methods wrapped so that anything but a
+   * KostkaError they throw is an ExtensionError that names the strategy, and given
+   * frozen copies of what the engine passes them. `methods` call the extension's own. */
+  #wrapStrategy(name: string, doc: string, methods: StrategyMethods): JoinStrategy {
+    const guard = <T>(method: string, run: () => T): T => {
+      try {
+        return run();
+      } catch (e) {
+        if (e instanceof KostkaError) throw e;
+        throw this.#blame(`${method} of join strategy ${name}`, e);
+      }
+    };
+    const bad = (what: string) => new ExtensionError(`probe of join strategy ${name} (extension ${this.extension}) ${what}`);
+    const frozenRow = (row: readonly Value[]): readonly Value[] => Object.freeze([...row]);
+    const frozenFields = (fields: readonly Field[]): readonly Field[] =>
+      Object.freeze(fields.map((f) => Object.freeze(new Field(f.qualifier, f.name, f.id, f.type))));
+    return {
+      name, doc, extension: this.extension,
+      plan: (join: JoinInfo) => {
+        const copy: JoinInfo = Object.freeze({ ...join, left: frozenFields(join.left), right: frozenFields(join.right) });
+        return guard("plan", () => methods.plan([copy]));
+      },
+      build: (rows, plan) => {
+        const copy = Object.freeze(rows.map(frozenRow));
+        return guard("build", () => methods.build([copy, plan]));
+      },
+      probe: (index, row, plan) => {
+        const iterator = guard("probe", () => {
+          const out = methods.probe([index, frozenRow(row), plan]);
+          const iterate: unknown = typeof out === "object" && out !== null ? Reflect.get(out, Symbol.iterator) : undefined;
+          if (typeof iterate !== "function") throw bad(`returned ${String(out)}: return an array or another iterable of positions`);
+          const it: unknown = Reflect.apply(iterate, out, []);
+          const next: unknown = typeof it === "object" && it !== null ? Reflect.get(it, "next") : undefined;
+          if (typeof next !== "function") throw bad("returned an iterable whose iterator has no next(): return an array");
+          return () => Reflect.apply(next, it, []);
+        });
+        // a generator's body runs as the engine takes its values: each step is guarded
+        const next = (): IteratorResult<number> => guard("probe", () => {
+          const step: unknown = iterator();
+          if (typeof step !== "object" || step === null) throw bad(`returned an iterator whose next() gave ${String(step)}, not { value, done }`);
+          if (Reflect.get(step, "done") === true) return { done: true, value: undefined };
+          const value: unknown = Reflect.get(step, "value");
+          // the engine checks the rest: a whole number in range, given once
+          if (typeof value !== "number") throw bad(`gave the candidate ${typeof value === "string" ? JSON.stringify(value) : String(value)}, which is not a number: give positions in the build rows`);
+          return { done: false, value };
+        });
+        return { [Symbol.iterator]: () => ({ next }) };
       },
     };
   }
@@ -279,6 +390,14 @@ export class ExtensionScope {
   }
 }
 
+/** A join strategy's methods, as the extension wrote them, each called with its
+ * arguments on the strategy. */
+interface StrategyMethods {
+  readonly plan: (args: unknown[]) => unknown;
+  readonly build: (args: unknown[]) => unknown;
+  readonly probe: (args: unknown[]) => unknown;
+}
+
 function isCategory(s: string): s is ScalarFunction["category"] {
   return FUNCTION_CATEGORIES.some((c) => c === s);
 }
@@ -290,6 +409,8 @@ export interface Extension {
   readonly functions: readonly string[];
   /** The rules it registered. */
   readonly rules: readonly string[];
+  /** The join strategies it registered. */
+  readonly joins: readonly string[];
   /** Removes everything it registered. Uninstalling twice is a bug (an assertion). */
   uninstall(): void;
 }
@@ -317,6 +438,7 @@ export async function installExtension(source: string, name: string): Promise<Ex
     name,
     functions: scope.functions,
     rules: scope.rules,
+    joins: scope.joins,
     uninstall: () => scope.close(),
   };
 }

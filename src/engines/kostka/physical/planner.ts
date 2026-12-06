@@ -11,7 +11,10 @@
 //                        <= probe): the probe side continues the current pipeline
 //                      - shuffle: both sides are shuffled by key into N partitions;
 //                        a new pipeline reads the probe side's partitions
-//                      HashProbeOp joins; an inner join can add runtime filters
+//                      HashProbeOp joins; an inner join can add runtime filters.
+//                      A join with no equality keys asks the join strategies
+//                      (join-strategy.ts); with one that applies, IndexedProbeOp
+//                      joins instead
 //   Aggregate          PartialAggregateSink shuffles partial groups by key (gathers
 //                      them for a global aggregate); MergeAggregateSource starts the
 //                      next pipeline
@@ -31,6 +34,8 @@ import { AggLayout } from "../../../core/accumulators.ts";
 import { MergeAggregateSource, PartialAggregateSink } from "./operators/aggregate.ts";
 import { BufferSink, BufferSource, ResultSink } from "./operators/buffer-ops.ts";
 import { HashProbeOp } from "./operators/join.ts";
+import { IndexedProbeOp } from "./operators/indexed-probe.ts";
+import { chooseStrategy, joinStrategies } from "./join-strategy.ts";
 import { RuntimeFilter } from "./operators/runtime-filter.ts";
 import { ScanSource } from "./operators/scan.ts";
 import type { TableReader } from "../../../storage/table-reader.ts";
@@ -208,13 +213,28 @@ export class PlanBuilder {
       const sent = this.close(p, this.tag(new BufferSink(px, leftKeys, node.left.schema), node));
       p = { source: this.tag(new BufferSource(px), node), operators: [], dependsOn: [sent, built] };
     }
-    p.operators.push(this.tag(new HashProbeOp(bx, rightKeys, leftKeys, residual, node.how, node.left.schema, node.right.schema), node));
+    const indexed = leftKeys.length ? null : this.indexedProbe(node, bx);
+    p.operators.push(this.tag(indexed ?? new HashProbeOp(bx, rightKeys, leftKeys, residual, node.how, node.left.schema, node.right.schema), node));
     return p;
+  }
+
+  /** An IndexedProbeOp for `node`, a join with no equality keys, when a join strategy
+   * applies to it. Strategies are asked only for an inner or left join with a
+   * condition, and only when one is registered: else the plan is as it was before
+   * there were strategies (not even the estimates are made). */
+  private indexedProbe(node: Join, build: OutputBuffer): IndexedProbeOp | null {
+    if (!node.condition || node.how === "cross" || joinStrategies().length === 0) return null;
+    const chosen = chooseStrategy({
+      how: node.how, condition: node.condition, left: node.left.schema, right: node.right.schema,
+      leftRows: this.estimator.rows(node.left), rightRows: this.estimator.rows(node.right), workers: this.settings.workers,
+    });
+    if (!chosen) return null;
+    return new IndexedProbeOp(build, chosen.strategy, chosen.plan, node.condition, node.how, node.left.schema, node.right.schema);
   }
 
   /** Lets the probe pipeline's scan skip files and rows that cannot match this inner
    * join: for each probe key that is a plain column of that scan. The row filter
-   * only when another probe runs before this one in the pipeline. */
+   * only when another hash probe runs before this one in the pipeline. */
   private runtimeFilters(join: Join, p: Open, leftKeys: readonly Expr[], sink: BufferSink, built: number): boolean {
     if (!(p.source instanceof ScanSource)) return false;
     const scan = p.source.planNode as Scan;

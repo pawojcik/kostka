@@ -85,7 +85,7 @@
  },
  "0: select a.id aid, b.id bid from users a join users b on a.age = b.age and a.id < b.id where a.id < 20 order by a.id, b.id": {
   "steps": 19,
-  "digest": "6ebd3547e9ae95dbab22e7578e694d7e626f51875b6df8c9f8ee39372ca775fd"
+  "digest": "0fb0cb2943b4c159d84ce8662b165905b3cf9852e9143592fb1de61390c9388b"
  },
  "0: select * from orders where amount > 400": {
   "steps": 27,
@@ -193,7 +193,7 @@
  },
  "1: select a.id aid, b.id bid from users a join users b on a.age = b.age and a.id < b.id where a.id < 20 order by a.id, b.id": {
   "steps": 20,
-  "digest": "74a72bbe4d7a3ae2df20c1a92690159d374d9b17efd699d282a68fd4a0c3d349"
+  "digest": "a17e885b134735505bdb5e41b2ff780f1f363e8c341751d791edda2aa0850164"
  },
  "1: select * from orders where amount > 400": {
   "steps": 29,
@@ -301,7 +301,7 @@
  },
  "2: select a.id aid, b.id bid from users a join users b on a.age = b.age and a.id < b.id where a.id < 20 order by a.id, b.id": {
   "steps": 35,
-  "digest": "5dadc32208927144a141c4c6012d2f5e9879a1a4fd44b77d331fad5e17dd0a1e"
+  "digest": "92a52ea6a81fdd3ba1cbb021a809037eb382f084d3564b2066b06665e261c76f"
  },
  "2: select * from orders where amount > 400": {
   "steps": 30,
@@ -409,7 +409,7 @@
  },
  "0: select a.id aid, b.id bid from users a join users b on a.age = b.age and a.id < b.id where a.id < 20 order by a.id, b.id · 2 cores": {
   "steps": 19,
-  "digest": "d5ccbb1f2551c6fd289dc3a1e81b6e9882c2dd18b38cdf39c19cf3725b50d524"
+  "digest": "5e52d3f6f65740f964eaee4a77a11bfc0be999bc74e6948c4d2c856319150b3e"
  },
  "0: select * from orders where amount > 400 · 2 cores": {
   "steps": 27,
@@ -517,7 +517,7 @@
  },
  "1: select a.id aid, b.id bid from users a join users b on a.age = b.age and a.id < b.id where a.id < 20 order by a.id, b.id · 2 cores": {
   "steps": 20,
-  "digest": "c03de7e2fc425ab5c66ec70f22629b3b6ea03214e142bd5a684d8b7875de8def"
+  "digest": "3703cea830007dd8c45f48e1ff74fde5901285731afdf667b2c1d25a8bfa336c"
  },
  "1: select * from orders where amount > 400 · 2 cores": {
   "steps": 29,
@@ -625,7 +625,7 @@
  },
  "2: select a.id aid, b.id bid from users a join users b on a.age = b.age and a.id < b.id where a.id < 20 order by a.id, b.id · 2 cores": {
   "steps": 35,
-  "digest": "9ce4a93d3cc09498cbd84e72fb1ac6f9b1b9cb93d8e3ca35c5c51727ed67ac21"
+  "digest": "400f3bdbd6756c8e6a25fd084f3c4603cbc261465d9c0ffc406c96130de581af"
  },
  "2: select * from orders where amount > 400 · 2 cores": {
   "steps": 30,

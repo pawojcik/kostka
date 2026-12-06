@@ -126,9 +126,9 @@ describe("workbench session", () => {
       const s = new Session(openDatabase());
       await s.loadSample();
       try {
-        assert.deepEqual(await s.installExtension(FIRST, "ext"), { name: "ext", functions: ["only_first", "both"], rules: [] });
+        assert.deepEqual(await s.installExtension(FIRST, "ext"), { name: "ext", functions: ["only_first", "both"], rules: [], joins: [] });
         assert.deepEqual(await rows(s, "select only_first(id), both(id) from users where id = 1"), [[2, 11]]);
-        assert.deepEqual(await s.installExtension(SECOND, "ext"), { name: "ext", functions: ["only_second", "both"], rules: [] });
+        assert.deepEqual(await s.installExtension(SECOND, "ext"), { name: "ext", functions: ["only_second", "both"], rules: [], joins: [] });
         assert.throws(() => s.compile("x", "select only_first(id) from users"), (e) => e instanceof AnalysisError && /unknown function 'only_first'/.test(e.message));
         assert.deepEqual(await rows(s, "select only_second(id), both(id) from users where id = 1"), [[3, 21]]);
       } finally {
@@ -183,7 +183,7 @@ describe("workbench session", () => {
       ]);
       assert.equal(builtIn[0]?.cls, "FilterPushdown");
       try {
-        assert.deepEqual(await s.installExtension(RULE, "ext"), { name: "ext", functions: [], rules: ["add_true"] });
+        assert.deepEqual(await s.installExtension(RULE, "ext"), { name: "ext", functions: [], rules: ["add_true"], joins: [] });
         const info = s.info();
         assert.deepEqual(info.rules.map((r) => r.name), ["filter_pushdown", "add_true", "file_pruning", "join_reorder", "projection_pushdown", "topn"]);
         assert.deepEqual(info.rules[1], { name: "add_true", doc: "adds TRUE", cls: null, extension: "ext" });

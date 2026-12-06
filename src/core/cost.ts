@@ -39,3 +39,6 @@ export function exprCost(e: { children(): readonly unknown[] }): number {
 
 /** Sorting `n` rows: n log2 n comparisons. */
 export const sortCost = (n: number): number => (n > 1 ? n * Math.log2(n) * COST.sortCompare : 0);
+
+/** Finding a value among `n` sorted rows by binary search: log2 n comparisons. */
+export const searchCost = (n: number): number => (n > 1 ? Math.log2(n) * COST.sortCompare : 0);

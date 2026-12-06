@@ -15,7 +15,11 @@
 // when a worker began to prefetch its queued splits' input: the times changed, and
 // with them the order of some steps, which worker some splits went to (and so some
 // steps' texts, and the float sums of 3 queries' rows, added in another order), and
-// one run's step count (214 to 209 on 4 nodes, 1 core).
+// one run's step count (214 to 209 on 4 nodes, 1 core). It was recorded again when
+// kostka's hash join began to charge the cost model for each evaluation of a join's
+// residual condition: the times of the one query with a residual (a.id < b.id)
+// changed, in its 6 entries, and nothing else (its steps and rows, times masked, did
+// not).
 // The local test tier runs every query on 4 nodes with 1 core.
 import { before, describe, test } from "node:test";
 import assert from "node:assert/strict";

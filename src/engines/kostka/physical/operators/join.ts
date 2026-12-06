@@ -13,7 +13,9 @@
 //
 // Null keys never match. Output: each probe row followed by its matches, in build
 // order; a left join pads unmatched probe rows with nulls. `residual` is the rest of
-// the join condition, evaluated on each candidate pair.
+// the join condition, evaluated on each candidate pair: the cost model charges each
+// evaluation (with no keys, every pair of a probe row and a build row is a candidate:
+// the nested loop).
 
 import { compileExpr, compilePredicate, type Evaluator } from "../../../../core/compile.ts";
 import type { Expr, Field } from "../../../../core/expr.ts";
@@ -22,7 +24,7 @@ import { HashTable, keyOf } from "../../../../core/hash-table.ts";
 import type { JoinType } from "../../../../sql/plan.ts";
 import { checkColumns } from "../../../../core/batch.ts";
 import type { Charged, ExecContext } from "../context.ts";
-import { COST } from "../../../../core/cost.ts";
+import { COST, exprCost } from "../../../../core/cost.ts";
 import type { OutputBuffer } from "../buffer.ts";
 import { Operator, emit, type OperatorInstance, type WholeInput } from "../operator.ts";
 
@@ -44,6 +46,8 @@ export class HashProbeOp extends Operator {
   private readonly residual: ((row: Row) => boolean) | null;
   readonly residualExpr: Expr | null;
   readonly keyCount: number;
+  /** Evaluating the residual once, in simulated ns (0 with no residual). */
+  private readonly residualCost: number;
 
   constructor(build: OutputBuffer, buildKeys: readonly Expr[], probeKeys: readonly Expr[], residual: Expr | null, how: JoinType,
     left: readonly Field[], right: readonly Field[]) {
@@ -56,6 +60,7 @@ export class HashProbeOp extends Operator {
     this.residualExpr = residual;
     this.residual = residual ? compilePredicate(residual, this.output) : null;
     this.keyCount = buildKeys.length;
+    this.residualCost = residual ? exprCost(residual) : 0;
   }
 
   label(): string {
@@ -116,10 +121,11 @@ export class HashProbeOp extends Operator {
         // the output goes on in batches of at most batchRows: a join that multiplies
         // rows (a cross join, a skewed key) never builds one huge array
         let out: Row[] = [];
-        let candidates = 0, probed = 0;
+        let candidates = 0, probed = 0, checked = 0;
         const flush = (): boolean => {
-          ctx.cpu(probed * COST.hashProbe + out.length * COST.joinOutput, me);
+          ctx.cpu(probed * COST.hashProbe + checked * this.residualCost + out.length * COST.joinOutput, me);
           probed = 0;
+          checked = 0;
           const rows = out;
           out = [];
           return emit(me, this, ctx, next, rows);
@@ -134,6 +140,7 @@ export class HashProbeOp extends Operator {
             hits++;
             for (const rrow of bucket) {
               candidates++;
+              checked++;
               const row = lrow.concat(rrow);
               if (!this.residual || this.residual(row)) {
                 out.push(row);
