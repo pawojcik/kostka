@@ -43,3 +43,22 @@
 - **Evidence:** 02 round 1, finding 2 (`searchCost`).
 - **Do:** a new helper's test asserts literal values for each branch (0, 1, a power
   of two), not values computed by the helper itself.
+
+### File pruning reads only literals of the column's own type
+
+- **Kind:** gotcha
+- **Seen:** 2026-12-06 (03)
+- **Evidence:** 03 round 1 report: `ts >= date 'X'` arrives as an implicit Cast, which
+  `canSkip` can't read; an empty range isn't seen as empty conjunct by conjunct.
+- **Do:** a rule that writes predicates for file pruning writes `column op literal`
+  with the literal in the column's type; a range that keeps no row is written as a
+  conjunct pruning can read on its own.
+
+### A tutorial's checks cost per query, not per row
+
+- **Kind:** gotcha
+- **Seen:** 2026-12-06 (03)
+- **Evidence:** 03 round 1 report: 35 cases × 4 query runs ≈ 5 s on the Pi; compile
+  about 10 ms and a run 40-90 ms each; `cpu: "model"` and one node change little.
+- **Do:** keep a tutorial's checks to few queries over few small files, and time the
+  test file alone before choosing which broken copies the local tier keeps.
