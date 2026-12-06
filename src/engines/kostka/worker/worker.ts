@@ -1,9 +1,9 @@
 // A worker: the domain object that runs splits. There is one on each node. It has
 // the whole plan (any pipeline can run on it), a queue of splits per pipeline, what
-// it holds of the output buffers, a cache of hash tables, and its memory: one of
-// each for the node. It acts only on commands from the coordinator and reports back
-// with events; it never sees the coordinator's state, and reads other workers'
-// pieces only through the data plane.
+// it holds of the output buffers, a cache of hash tables (and join strategies'
+// indexes), and its memory: one of each for the node. It acts only on commands from
+// the coordinator and reports back with events; it never sees the coordinator's state,
+// and reads other workers' pieces only through the data plane.
 //
 //   AddSplits     -> queues them; it holds at most `maxSplits` splits not done, of
 //                    every pipeline (2 × cores: the coordinator keeps the rest), and
@@ -23,9 +23,9 @@
 // overlap on two cores, so the state of two running splits is never held at once:
 // each may use the node's whole memory (the pieces they wrote stay held, and count).
 //
-// A hash table two splits need is built once: the first builds it and caches it,
-// with the time on the worker's timeline when it was ready; a split that needs it
-// before then waits for it (`waitUntil`), and one that needs it later uses it.
+// A hash table (or index) two splits need is built once: the first builds it and
+// caches it, with the time on the worker's timeline when it was ready; a split that
+// needs it before then waits for it (`waitUntil`), and one that needs it later uses it.
 //
 // Prefetch: while its splits run, the worker reads ahead the input of the splits it
 // has queued, oldest first, one split at a time (`nextPrefetch`, `prefetch`; the

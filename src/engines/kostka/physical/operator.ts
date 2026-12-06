@@ -12,8 +12,9 @@
 // A split is self-contained: instances keep state only while their split runs
 // (partial groups, a sort buffer, a top-n heap, counters) and the sink writes all of
 // it when the split ends. The one thing that outlives a split is the worker's cache
-// (`ctx.cache`: hash tables built from a build side). `push` returns false when the
-// consumer wants no more input (a full Limit), which ends the split early.
+// (`ctx.cache`: hash tables and join strategies' indexes built from a build side).
+// `push` returns false when the consumer wants no more input (a full Limit), which
+// ends the split early.
 //
 // To add an operator: subclass Operator (or Source / Sink), implement `instance()`
 // with the per-split logic and `describe()`, and emit it from the physical planner.

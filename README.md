@@ -472,13 +472,13 @@ head.finish(ctx)        passed down the chain: the end of the split, sinks flush
 
 **A split is self-contained**: no operator state outlives it. Whatever a sink holds
 (partial groups, a sort buffer, a top-n heap, rows not yet written) is written when
-its split ends, so everything a split produced is known when it is done, and a
-split can be run again on another worker and produce the same output. The one thing
-a worker keeps across splits is a **cache**: hash tables built from a build side
-(read-only, and always rebuildable from their buffer). `push` returning false ends
-the split early (a full Limit). A source instance may load what a split needs first
-(`prepare`, async: reading a data file). Instances report what they held or did with
-`state()`.
+its split ends, so everything a split produced is known when it is done, and a split
+can be run again on another worker and produce the same output. The one thing a
+worker keeps across splits is a **cache**: hash tables and join strategies' indexes
+built from a build side (read-only, and always rebuildable from their buffer). `push`
+returning false ends the split early (a full Limit). A source instance may load what
+a split needs first (`prepare`, async: reading a data file). Instances report what
+they held or did with `state()`.
 
 To add an operator: subclass `Operator`, `Source` or `Sink`, implement `instance()`
 and `describe()`, give a source its `reading()` (what the coordinator makes splits
@@ -634,15 +634,15 @@ of P1 that W0 runs.
     from the split reports; the result rows, by split.
 - **Workers** (`engines/kostka/worker/`), one on each node: worker *n* is on node
   *n*. Each has the plan, a queue of splits per pipeline, its pieces of every output
-  buffer and its cache of hash tables, one of each for the node. It holds at most
-  2 × cores splits, queued or running, of every pipeline together (one running and
-  one next per core), and asserts it on each `AddSplits`. A piece's rows are
-  a block of its node. The worker runs up to one split per **core** of its node at
-  once, each on a thread of its own: when a thread is free, the split that arrived
-  first starts on it. Its running splits take turns on the node's cores, network and
-  disk only when they are busy. Each running split has its own operator instances,
-  and pays for what its memory spills. A hash table two running splits need is
-  built once: the first builds and caches it, and the second waits for it
+  buffer and its cache of hash tables (and join strategies' indexes), one of each for
+  the node. It holds at most 2 × cores splits, queued or running, of every pipeline
+  together (one running and one next per core), and asserts it on each `AddSplits`. A
+  piece's rows are a block of its node. The worker runs up to one split per **core**
+  of its node at once, each on a thread of its own: when a thread is free, the split
+  that arrived first starts on it. Its running splits take turns on the node's cores,
+  network and disk only when they are busy. Each running split has its own operator
+  instances, and pays for what its memory spills. A hash table two running splits
+  need is built once: the first builds and caches it, and the second waits for it
   (`wait:table` on the timeline) or uses it, if it is built.
 - **Prefetch**: while its splits run, the worker reads ahead the input of the
   splits it has queued, the oldest first, one split at a time, on a thread of its

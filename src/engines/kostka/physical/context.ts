@@ -4,7 +4,7 @@
 // rows) and the infrastructure places it in time.
 //
 // Operator instances live for one split. The only thing kept across splits is the
-// worker's cache (hash tables built from a build side).
+// worker's cache (hash tables and join strategies' indexes built from a build side).
 
 import type { Value, Row } from "../../../core/types.ts";
 import type { OutputBuffer, PieceRef, Split } from "./buffer.ts";
