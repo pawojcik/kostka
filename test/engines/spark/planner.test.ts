@@ -52,14 +52,22 @@ function spark(db: Database, sql: string, o: QueryOptions = {}): SparkExecution 
 
 const ops = (e: SparkExecution): SparkOp[] => [...walk(e.plan.root)];
 
+let sampleDb: Promise<Database> | undefined;
+/** The sample's users and orders, generated once for this file (it takes about half a
+ * second): its tests only plan queries over them, and change no table. */
+const sample = (): Promise<Database> => (sampleDb ??= (async () => {
+  const db = openDatabase();
+  await db.loadSample();
+  return db;
+})());
+
 /** A SortMergeJoin whose two inputs are each a Sort over a hash Exchange. */
 const shuffled = (j: SortMergeJoinExec) =>
   j.children().every((c) => c instanceof SortExec && c.child instanceof ShuffleExchange && c.child.target.kind === "hash");
 
 describe("the Spark-style planner: broadcast or shuffle", () => {
   test("the sample: revenue per city shuffles both sides; orders from one city broadcasts", async () => {
-    const db = openDatabase();
-    await db.loadSample();
+    const db = await sample();
     const a = ops(spark(db, REVENUE_PER_CITY));
     const smj = a.filter((o): o is SortMergeJoinExec => o instanceof SortMergeJoinExec);
     assert.equal(smj.length, 1, "one SortMergeJoin");
@@ -99,8 +107,7 @@ describe("the Spark-style planner: broadcast or shuffle", () => {
       assert.throws(() => sparkSettings({ slotsPerExecutor: bad }), (e: Error) => e instanceof KostkaError && e.message === `slotsPerExecutor must be "auto" (the node's cores) or a whole number from 1 to 64, got ${JSON.stringify(bad)}`);
     }
     // a query's settings are checked when it starts
-    const db = openDatabase();
-    await db.loadSample();
+    const db = await sample();
     assert.throws(() => db.compile(REVENUE_PER_CITY, { engine: "spark", settings: { slotsPerExecutor: 100 } }).start(), /slotsPerExecutor must be "auto" \(the node's cores\) or a whole number from 1 to 64, got 100/);
   });
 });
@@ -108,8 +115,7 @@ describe("the Spark-style planner: broadcast or shuffle", () => {
 describe("the Spark-style planner: operators", () => {
   let db: Database;
   before(async () => {
-    db = openDatabase();
-    await db.loadSample();
+    db = await sample();
   });
 
   /** The plan's operators by name, a line each, indented by depth; partial operators marked. */
@@ -151,8 +157,7 @@ describe("the Spark-style planner: operators", () => {
 describe("the Spark-style plan: each operator numbered once, with its plan node", () => {
   let db: Database;
   before(async () => {
-    db = openDatabase();
-    await db.loadSample();
+    db = await sample();
   });
 
   test("an operator is numbered once and given its plan node once", () => {

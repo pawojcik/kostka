@@ -12,7 +12,7 @@
 // - executors per node and slots per executor (nodes-as-machines, task 06): where the
 //   executors are, their slots and the default shuffle partitions; a node stopped
 //   with 2 executors on it; each task's memory share; more slots than cores.
-// The local test tier runs stages as barriers on the queries with a join, on one of
+// The local test tier runs stages as barriers on two queries with a join, on one of
 // the configurations (sql-cases.ts), stops a node at one step of revenue per city
 // only, and at one step of the query on 2 executors per node.
 import assert from "node:assert/strict";
@@ -38,6 +38,15 @@ function spark(db: Database, sql: string, o: QueryOptions = {}): SparkExecution 
   return e;
 }
 
+let sampleDb: Promise<Database> | undefined;
+/** The sample's users and orders, generated once for this file (it takes about half a
+ * second): the tests that use it only run queries over them, and change no table. */
+const sample = (): Promise<Database> => (sampleDb ??= (async () => {
+  const db = openDatabase();
+  await db.loadSample();
+  return db;
+})());
+
 const key = (rows: readonly unknown[][]) => rows.map((r) => JSON.stringify(r)).sort().join("\n");
 
 /** The most spans that overlap in time. */
@@ -57,10 +66,11 @@ describe("Spark-style: stages are barriers", () => {
   });
 
   test("no task of a stage starts before every task of its parents has finished", async () => {
-    // the local tier runs the queries with a join only: the ones with the most stages,
-    // and the only ones with broadcast jobs (sql-vs-sqlite runs every query there)
-    const queries = pick([...SORTED, ...UNSORTED], (sql) => / join |, orders o, /.test(sql));
-    let checked = 0, runs = 0;
+    // the local tier runs two queries: the join of three tables, the one with the most
+    // stages (7), and the cross join, the only one with a broadcast job on the local
+    // configuration (sql-vs-sqlite runs every query there)
+    const queries = pick([...SORTED, ...UNSORTED], (sql) => /, orders o, | cross join /.test(sql));
+    let checked = 0, runs = 0, broadcasts = 0;
     for (const sql of queries) {
       for (const o of configs) {
         runs++;
@@ -76,10 +86,12 @@ describe("Spark-style: stages are barriers", () => {
           const first = Math.min(...mine.map((u) => u.start_ms)), last = Math.max(...theirs.map((u) => u.end_ms));
           assert.ok(first >= last, `${sql} ${JSON.stringify(o)}: stage ${s.id} started at ${first} ms, before stage(s) ${before.join(", ")} ended at ${last} ms`);
           checked++;
+          if (s.broadcasts.length) broadcasts++;
         }
       }
     }
     assert.equal(runs, queries.length * configs.length, "every query picked on every configuration picked");
+    assert.ok(broadcasts > 0, "a stage that reads a broadcast job was checked");
     // the check is not empty: a run checks more than one stage on average (660 stages
     // in 405 runs in the full tier)
     assert.ok(checked > runs, `checked ${checked} stages in ${runs} runs`);
@@ -122,7 +134,7 @@ describe("Spark-style: slots and cores", () => {
 describe("Spark-style: recovery", () => {
   const cases: [string, () => Promise<Database>, string][] = [
     ["SSB Q2.1", async () => { const db = openDatabase(); await db.loadSsb(0.01); return db; }, SSB.find((q) => q.id === "ssb2.1")!.sql],
-    ["revenue per city", async () => { const db = openDatabase(); await db.loadSample(); return db; }, SAMPLE.find((q) => q.id === "s1")!.sql],
+    ["revenue per city", sample, SAMPLE.find((q) => q.id === "s1")!.sql],
   ];
   let fetchFailures = 0;
 
@@ -159,11 +171,11 @@ describe("Spark-style: recovery", () => {
       const db = await load();
       const o: QueryOptions = { cluster: { nodes: 3, cpu: "model" } };
       const clean = spark(db, sql, o);
-      const want = await clean.run();
-      const steps = clean.events.length;
       // 20 steps evenly spaced over the run's events, and of them the ones before
       // the query is done
-      const done = await stepsToDone(spark(db, sql, o));
+      const done = await stepsToDone(clean);
+      const want = clean.result();
+      const steps = clean.events.length;
       const stops = pick(Array.from({ length: 20 }, (_, i) => i).filter((i) => Math.floor((i * steps) / 20) < done), [3]);
       let resubmitted = 0, tried = 0;
       for (const i of stops) {
@@ -217,8 +229,7 @@ describe("Spark-style: recovery", () => {
 
 describe("Spark-style: executors on nodes", () => {
   test("state().executors: each executor with the node it is on and its slots, and lost with its node", async () => {
-    const db = openDatabase();
-    await db.loadSample();
+    const db = await sample();
     const e = spark(db, SAMPLE.find((q) => q.id === "s1")!.sql, { cluster: { nodes: 2, cores: 3 } });
     for (let i = 0; i < 4; i++) await e.step();
     const before = e.state() as any;
@@ -278,12 +289,12 @@ describe("Spark-style: executors per node and slots per executor", () => {
   test("a node stopped with 2 executors on it, at any of many steps: an ExecutorLost for each, and the same rows", async () => {
     const opts = o({ nodes: 2, cores: 1 }, { executorsPerNode: 2, slotsPerExecutor: 2 });
     const clean = spark(db, sql, opts);
-    const rows = key(await clean.run());
-    assert.equal(rows, key(want()));
-    const steps = clean.events.length;
     // about 24 steps evenly spaced over the run's events, before the query is done;
     // the local tier stops at one of them
-    const done = await stepsToDone(spark(db, sql, opts));
+    const done = await stepsToDone(clean);
+    const rows = key(clean.result());
+    assert.equal(rows, key(want()));
+    const steps = clean.events.length;
     const stride = Math.max(1, Math.floor(steps / 24));
     const every = Array.from({ length: Math.ceil(done / stride) }, (_, i) => i * stride);
     assert.ok(every.length >= 10, `${every.length} steps to stop at`);
@@ -399,8 +410,7 @@ describe("Spark-style: memory", () => {
 describe("Spark-style: Wave and Finish", () => {
   let db: Database;
   before(async () => {
-    db = openDatabase();
-    await db.loadSample();
+    db = await sample();
   });
   const sql = () => SAMPLE.find((q) => q.id === "s1")?.sql ?? "";
   const cluster = { nodes: 2, cores: 2, cpu: "model" } as const;

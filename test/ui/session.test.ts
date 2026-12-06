@@ -5,6 +5,17 @@ import { lookupFunction } from "../../src/core/functions/index.ts";
 import { openDatabase } from "../../src/node.ts";
 import { Session } from "../../src/ui/session.ts";
 import { defaultOptions } from "../../src/ui/app/store.ts";
+import type { Database } from "../../src/api/database.ts";
+
+let sampleDb: Promise<Database> | undefined;
+/** The sample's users and orders, generated once for this file (it takes about half a
+ * second), for the tests that only run queries over them. A test that loads tables
+ * itself, or creates one, makes its own Database. */
+const sample = (): Promise<Database> => (sampleDb ??= (async () => {
+  const db = openDatabase();
+  await db.loadSample();
+  return db;
+})());
 
 describe("workbench session", () => {
   test("tables, compile, step and history; states are structured-cloneable", async () => {
@@ -68,8 +79,7 @@ describe("workbench session", () => {
   });
 
   test("the Spark-style engine through the Session: steps, next task, a stopped node; plain data", async () => {
-    const s = new Session(openDatabase());
-    await s.loadSample();
+    const s = new Session(await sample());
     const info = s.info();
     assert.deepEqual(info.engines.map((e) => e.name), ["kostka", "spark"]);
     assert.ok(info.examples.some((e) => e.id === "s3" && e.dataset === "Sample"), "the sample's third example");
@@ -96,8 +106,7 @@ describe("workbench session", () => {
   });
 
   test("a failing query reports its error in the state", async () => {
-    const s = new Session(openDatabase());
-    await s.loadSample();
+    const s = new Session(await sample());
     s.compile("q", "select id + 9007199254740990 + id from users", {});
     const { state } = await s.run("q");
     assert.match((state as any).error, /overflow/);
@@ -142,8 +151,7 @@ describe("workbench session", () => {
     const listed = (s: Session) => s.info().functions.filter((f) => ["only_first", "only_second", "both"].includes(f.name));
 
     test("installing a second version removes the first one's functions; its own work in queries", async () => {
-      const s = new Session(openDatabase());
-      await s.loadSample();
+      const s = new Session(await sample());
       try {
         assert.deepEqual(await s.installExtension(FIRST, "ext"), { name: "ext", functions: ["only_first", "both"], rules: [], joins: [] });
         assert.deepEqual(await rows(s, "select only_first(id), both(id) from users where id = 1"), [[2, 11]]);
@@ -194,8 +202,7 @@ describe("workbench session", () => {
     node instanceof Filter && node.child instanceof Scan && !conjuncts(node.condition).some((c) => c instanceof Literal)
       ? filter(node.child, and(node.condition, literal(true, "bool"))) : null) }, { before: "file_pruning" });
 }`;
-      const s = new Session(openDatabase());
-      await s.loadSample();
+      const s = new Session(await sample());
       const builtIn = s.info().rules;
       assert.deepEqual(builtIn.map((r) => [r.name, r.extension]), [
         ["filter_pushdown", null], ["file_pruning", null], ["join_reorder", null], ["projection_pushdown", null], ["topn", null],

@@ -408,9 +408,10 @@ describe("execution: fault tolerance", () => {
 
   for (const [sql, o] of queries) {
     test(`a worker stopped at any step: the same result (${sql.slice(0, 40)}…)`, async () => {
-      const want = await db.compile(sql, o).start().run();
       // every third step before the query is done; the local tier stops at one of them
-      const steps = await stepsToDone(db.compile(sql, o).start());
+      const clean = db.compile(sql, o).start();
+      const steps = await stepsToDone(clean);
+      const want = clean.result();
       const stops = pick(Array.from({ length: Math.ceil(steps / 3) }, (_, i) => i * 3), [4]);
       let reruns = 0, tried = 0;
       for (const at of stops) {
@@ -443,12 +444,13 @@ describe("execution: fault tolerance", () => {
     const queued = (e: SimExecution, choose: (w: Work) => boolean) => [...e.workers[0]!.queues.values()].flat().find((w) => onW1(w).length > 0 && choose(w));
     /** Runs the query until W0 has a queued split that `choose` picks, stops node 1
      * then (if the split is `ok` with the time of the stop), and runs it to the end.
-     * A first run finds the steps after which W0 has such a split; each is tried in
-     * a run of its own. */
+     * A first run, with no stop, finds the steps after which W0 has such a split, and
+     * gives the rows to expect (`want`); each step is tried in a run of its own. */
     async function stopWhen(io: string, choose: (w: Work) => boolean, ok: (w: Work, stoppedNs: number) => boolean) {
       const scout = kostka(db.compile(sql, o(io)).start());
       const ks: number[] = [];
       for (let k = 0; !scout.done; k++, await scout.step()) if (queued(scout, choose)) ks.push(k);
+      const want = key(scout.result());
       for (const k of ks) {
         const e = kostka(db.compile(sql, o(io)).start());
         for (let i = 0; i < k; i++) await e.step();
@@ -458,16 +460,15 @@ describe("execution: fault tolerance", () => {
         if (!ok(work, e.cluster.nodes[1]!.stopped!)) continue;
         const rows = await e.run();
         const ran = e.units.filter((u) => u.worker === 0 && u.split === work.assigned.split.id);
-        return { e, work, rows, ran, k };
+        return { e, work, rows, ran, k, want };
       }
       return assert.fail("no step had such a split queued on W0");
     }
     const copied = (w: Work) => !!w.prefetch && onW1(w).every((p) => w.prefetch!.pieces.has(`W1:${p.id}`));
 
     test("a copy read before the stop: the split finishes with it, and the rows are the same", async () => {
-      const want = key(await db.compile(sql, o("none")).start().run());
       // with no IO cost a prefetch takes no time, so the stop comes after its reads
-      const { e, work, rows, ran } = await stopWhen("none", copied, (w, at) => [...w.prefetch!.pieces.values()].every((b) => b.readAt <= at));
+      const { e, work, rows, ran, want } = await stopWhen("none", copied, (w, at) => [...w.prefetch!.pieces.values()].every((b) => b.readAt <= at));
       assert.equal(key(rows), want);
       assert.equal(ran[0]?.attempt, work.assigned.attempt);
       assert.ok(ran[0]!.report, `split ${work.assigned.split.id} finished with the copies of W1's pieces`);
@@ -475,8 +476,7 @@ describe("execution: fault tolerance", () => {
     });
 
     test("a piece not prefetched yet: the split fails with a lost piece, runs again, and the rows are the same", async () => {
-      const want = key(await db.compile(sql, o("cloud")).start().run());
-      const { e, work, rows, ran } = await stopWhen("cloud", (w) => !w.prefetch, () => true);
+      const { e, work, rows, ran, want } = await stopWhen("cloud", (w) => !w.prefetch, () => true);
       assert.equal(key(rows), want);
       assert.match(ran[0]?.failed ?? "", /PieceLostError: piece \d+ of B\d+ is gone with W1/);
       assert.ok(e.events.some((x) => x.kind === "split_failed" && x.refs.split === work.assigned.split.id));
@@ -484,9 +484,8 @@ describe("execution: fault tolerance", () => {
     });
 
     test("a copy still being read when its node stopped was never read: the split fails with a lost piece", async () => {
-      const want = key(await db.compile(sql, o("cloud")).start().run());
       // a prefetch is laid out ahead of the loop: the stop can come before its reads end
-      const { e, work, rows, ran } = await stopWhen("cloud", copied, (w, at) => [...w.prefetch!.pieces.values()].some((b) => b.readAt > at));
+      const { e, work, rows, ran, want } = await stopWhen("cloud", copied, (w, at) => [...w.prefetch!.pieces.values()].some((b) => b.readAt > at));
       assert.equal(key(rows), want);
       assert.match(ran[0]?.failed ?? "", /PieceLostError/);
       assert.ok(e.events.some((x) => x.kind === "split_failed" && x.refs.split === work.assigned.split.id));
@@ -666,9 +665,10 @@ describe("execution: one worker per node, a split per core", () => {
   ] as const) {
     test(`2 cores per node, a node stopped at any step (${what}): its worker is gone, and the same result`, async () => {
       const opts = o(2, 2, more);
-      const want = key(await db.compile(q, opts).start().run());
       // every fourth step before the query is done; the local tier stops at one
-      const steps = await stepsToDone(db.compile(q, opts).start());
+      const clean = db.compile(q, opts).start();
+      const steps = await stepsToDone(clean);
+      const want = key(clean.result());
       const every = Array.from({ length: Math.ceil(steps / 4) }, (_, i) => i * 4);
       assert.ok(every.length >= 10, `${every.length} steps to stop at`);
       const stops = pick(every, [4]);

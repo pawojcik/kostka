@@ -316,19 +316,19 @@ if (full) {
     await expectFifth(s.db, "where t.pickup_time < timestamp '2024-01-02 00:00:00'", { cluster: { cpu: "model" } });
   });
 } else {
-  test("on a sample of 100 trips, the example join with the reference solution: the nested loop's rows, in under a fifth of its simulated time (with no IO cost)", async () => {
+  test("on a sample of 40 trips, the example join with the reference solution: the nested loop's rows, in under a fifth of its simulated time (with no IO cost)", async () => {
     // the local tier's sample is small, so the IO of reading the two tables, the same
     // for both, would hide the join's own time: the cost model alone, here
-    const db = await sampleTrips(100);
+    const db = await sampleTrips(40);
     await new Session(db).createMissingTables(T.exampleTables);
     await expectFifth(db, "", { cluster: { cpu: "model", io: "none" } });
   });
 }
 
-test(`each step's example runs after "Try it" with that step's solution, with only the taxi tables loaded (${full ? "the NYC taxi trips" : "a sample of 6,000 trips"}), using range_join`, async () => {
+test(`each step's example runs after "Try it" with that step's solution, with only the taxi tables loaded (${full ? "the NYC taxi trips" : "a sample of 3,500 trips"}), using range_join`, async () => {
   // more trips than slots, so that join_reorder keeps the slots as the build side of
   // the inner joins, as with the NYC taxi trips
-  const s = full ? new Session(openDatabase()) : new Session(await sampleTrips(6000));
+  const s = full ? new Session(openDatabase()) : new Session(await sampleTrips(3500));
   if (full) await s.loadTaxi(taxiFiles());
   assert.deepEqual(s.tables().map((t) => t.name).sort(), ["trips", "zones"], "only the taxi tables");
   assert.deepEqual(await s.createMissingTables(T.exampleTables), ["slots"], "Try it creates the slots");

@@ -2104,7 +2104,9 @@ What the local tier cuts:
 - SQL against SQLite: every query, on one kostka configuration (2 nodes of 2 cores,
   with small batches and splits) and one Spark-style one (2 executors of 3 slots on
   each of 2 nodes of 2 cores, no broadcasts), not all 20. Spark-style stages as
-  barriers: the queries with a join, on that one configuration.
+  barriers: two queries with a join, on that one configuration (the join of three
+  tables, which has the most stages, and the cross join, the only one there with a
+  broadcast job).
 - The golden fixture: every query on 4 nodes with 1 core, not on 1, 3 and 4 nodes
   with 1 and 2 cores.
 - Recovery: a worker or a node is stopped at one step of each query, not at every
@@ -2117,17 +2119,18 @@ What the local tier cuts:
   minute there), and the stages of SSB Q2.1 only, not of TPC-DS q65, at scale 0.002
   rather than 0.01 (1 s to generate, not 5); its plan still has shuffles, broadcasts
   and a scan of more than one file.
-- The timestamp_diff tutorial: two copies of the solution broken the way a check is
-  about (the month rule, an unknown unit), not one for each of the 12 checks.
+- The timestamp_diff tutorial: step 2's starter and step 3's solution, not every
+  step's starter and solution, and two copies of the solution broken the way a check
+  is about (the month rule, an unknown unit), not one for each of the 12 checks.
 - The pruning_ranges tutorial: step 1's starter and one broken copy (a rule that
   skips a filter with several conjuncts), not every step's starter and solution
   and a copy for each of the 13 checks; the rule with no fixpoint guard and the NYC
   taxi trips (loading them takes about 9 s) run in the full tier only.
 - The range_join tutorial: step 1's starter and one broken copy (no walk back over
   overlapping intervals), not every step's starter and solution and a copy for each
-  of the 10 checks; the example join with the reference solution on 100 made-up
+  of the 10 checks; the example join with the reference solution on 40 made-up
   trips with no IO cost, not on a day of the NYC taxi trips (14 s as a nested loop),
-  and the steps' examples on 6,000 made-up trips, not on the NYC taxi trips.
+  and the steps' examples on 3,500 made-up trips, not on the NYC taxi trips.
 - These files run only in the full tier, each saying why in its first comment: their
   setup alone (generating or loading the tables, and copying them into SQLite) takes
   too much of the minute: `test/loaders/tpcds.test.ts` (about 50 s),

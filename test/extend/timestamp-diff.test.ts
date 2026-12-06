@@ -50,7 +50,10 @@ test("the tutorial is listed, and names files that exist", () => {
 });
 
 describe("each step", () => {
-  for (const [i, step] of T.steps.entries()) {
+  // the local tier runs step 2's starter (the earlier step's solution with step 2's
+  // starter added) and step 3's solution (which runs every check of every step); the
+  // full tier every step's starter and solution
+  for (const [i, step] of pick([...T.steps.entries()], [1])) {
     const n = i + 1;
     test(`${n}: the starter code fails one of its own checks, and passes the earlier steps'`, async () => {
       const code = n === 1 ? file(T.starter) : addStepStarter(T, n, file(T.steps[n - 2]!.solution));
@@ -60,7 +63,10 @@ describe("each step", () => {
       assert.ok(failedOwn(results, n).length > 0, `step ${n}: a check of its own failed`);
       assert.deepEqual(results.filter((r) => r.step < n && r.status === "failed"), [], "the earlier steps' checks pass");
     });
+  }
 
+  for (const [i, step] of pick([...T.steps.entries()], [2])) {
+    const n = i + 1;
     test(`${n}: the reference solution of the step passes every check up to it`, async () => {
       assert.deepEqual(failures(await runChecks(T, n, file(step.solution), env())), []);
     });
@@ -188,8 +194,9 @@ describe("the reference solution", () => {
     try {
       for (const engine of ["kostka", "spark"]) {
         const o = { engine, cluster: { nodes: 3, cpu: "model" as const, splitRows: 6 } };
-        const want = await db.compile(TRIPS_SQL, o).start().run();
-        const steps = await stepsToDone(db.compile(TRIPS_SQL, o).start());
+        const clean = db.compile(TRIPS_SQL, o).start();
+        const steps = await stepsToDone(clean);
+        const want = clean.result();
         // every step before the query is done; the local tier stops at two of them
         const stops = pick(Array.from({ length: steps - 1 }, (_, i) => i + 1), [1, Math.floor(steps / 2)]);
         for (const at of stops) {

@@ -86,7 +86,6 @@ describe("every node's metrics, in every engine", async () => {
     if (full || engine === "spark") test(`${engine}: a node stopped while its disk holds blocks shows nothing after the stop, in its frame and its series`, async () => {
       const sql = "select * from orders order by amount, id", cluster: ClusterInput = { nodes: 2, cores: 1, memoryMB: 0.5, cpu: "model" };
       const SERIES = ["cpu", "network_in", "network_out", "disk_read", "disk_write", "memory", "disk"] as const;
-      const want = await db.compile(sql, { engine, cluster }).start().run();
       // the spans that start at or after time `t` (ms), with room for rounding
       const after = (m: { bucket_ms: number }, i: number, t: number) => i * m.bucket_ms >= t + 1e-9 * Math.max(1, t);
       // a stop at a time its node had booked work past (units run ahead of the loop)
@@ -97,7 +96,9 @@ describe("every node's metrics, in every engine", async () => {
       // stop, at many steps, a node whose disk holds blocks then; the local tier (the
       // Spark-style engine only) stops once, where the node has work booked past the
       // stop: after 4 steps
-      const done = await stepsToDone(db.compile(sql, { engine, cluster }).start());
+      const clean = db.compile(sql, { engine, cluster }).start();
+      const done = await stepsToDone(clean);
+      const want = clean.result();
       const stops = pick(Array.from({ length: 11 }, (_, i) => i + 1).filter((k) => k < done), (k) => k === 4);
       let reached = 0;
       for (const k of stops) {
