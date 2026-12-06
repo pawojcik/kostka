@@ -35,7 +35,7 @@ import { MergeAggregateSource, PartialAggregateSink } from "./operators/aggregat
 import { BufferSink, BufferSource, ResultSink } from "./operators/buffer-ops.ts";
 import { HashProbeOp } from "./operators/join.ts";
 import { IndexedProbeOp } from "./operators/indexed-probe.ts";
-import { chooseStrategy, joinStrategies } from "./join-strategy.ts";
+import { chooseStrategy } from "./join-strategy.ts";
 import { RuntimeFilter } from "./operators/runtime-filter.ts";
 import { ScanSource } from "./operators/scan.ts";
 import type { TableReader } from "../../../storage/table-reader.ts";
@@ -220,10 +220,10 @@ export class PlanBuilder {
 
   /** An IndexedProbeOp for `node`, a join with no equality keys, when a join strategy
    * applies to it. Strategies are asked only for an inner or left join with a
-   * condition, and only when one is registered: else the plan is as it was before
-   * there were strategies (not even the estimates are made). */
+   * condition (a cross join has none); with none that applies, or none registered,
+   * the join is a nested loop: HashProbeOp with no keys. */
   private indexedProbe(node: Join, build: OutputBuffer): IndexedProbeOp | null {
-    if (!node.condition || node.how === "cross" || joinStrategies().length === 0) return null;
+    if (!node.condition || node.how === "cross") return null;
     const chosen = chooseStrategy({
       how: node.how, condition: node.condition, left: node.left.schema, right: node.right.schema,
       leftRows: this.estimator.rows(node.left), rightRows: this.estimator.rows(node.right), workers: this.settings.workers,

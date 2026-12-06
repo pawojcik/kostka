@@ -167,7 +167,7 @@ export class ExtensionScope {
     }
     const bad = (what: string) => new ExtensionError(`${this.extension} registered a join strategy ${what}`);
     if (typeof strategy !== "object" || strategy === null) throw bad(`that is not an object: ${String(strategy)}`);
-    // read, not spread: a strategy may be a class's instance, its methods on the prototype
+    // read, not spread: a strategy may be a class instance, its methods on the prototype
     const field = (key: string): unknown => Reflect.get(strategy, key);
     const name = field("name"), doc = field("doc");
     if (typeof name !== "string" || !NAME.test(name)) {

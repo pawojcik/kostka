@@ -424,7 +424,9 @@ Join               the build (right) side ends in an output buffer:
                      or forced): the probe side continues the current pipeline
                    - shuffle: both sides are shuffled by key into N partitions; a new
                      pipeline reads the probe side's partitions
-                   HashProbeOp joins; an inner join can add runtime filters
+                   HashProbeOp joins; an inner join can add runtime filters.
+                   A join with no equality keys asks the join strategies; with
+                   one that applies, IndexedProbeOp joins instead
 Aggregate          PartialAggregateSink shuffles partial states by key (gathers them
                    for a global aggregate); MergeAggregateSource starts the next pipeline
 Sort / TopN        SortSink / TopNSink write sorted runs to a gather buffer;
@@ -438,6 +440,21 @@ are the planner's: `shufflePartitions` (N, or the default "auto": 2 × workers),
 checks them when the query starts: an unknown setting or value fails with a
 KostkaError. kostka runs one worker on each node, so the plan is made for as many
 workers as nodes. A new logical node is supported by `registerPlanner(kind, fn)`.
+
+**Join strategies** (`join-strategy.ts`) are the hook for how a join with no
+equality keys runs. Such a join has no hash keys, so `HashProbeOp` puts the whole
+build side in one bucket and checks the condition on every pair: a nested loop. A
+`JoinStrategy` (`{ name, doc, plan, build, probe }`) can do better: for an inner or
+left join with a condition and no keys, the planner asks the registered strategies
+(`registerJoinStrategy`, `unregisterJoinStrategy`), in the order they were
+registered, and the first whose `plan(join)` returns non-null is used. `join` is a
+`JoinInfo`: the join's type, its whole condition, each side's columns, the
+optimizer's row estimates and the number of workers. The plan must be JSON data
+(else an `ExtensionError` naming the strategy); it is copied, frozen, into an
+`IndexedProbeOp`, and the build side is broadcast as for any join with no keys. With
+no strategy registered, or none that applies, the plan is as it was. Joins with keys
+never ask. Strategies come from extensions (`kostka.joins.register`); the
+Spark-style engine does not use them.
 
 ### Operators (`operator.ts`)
 
@@ -493,6 +510,18 @@ in time.
   that partition on that worker reuse it. Inner, left (a probe row with no match
   gets nulls) and cross joins. A join can multiply rows, so it emits its output in
   batches of at most batch rows, never one array for a whole input batch.
+- **Indexed join** (`IndexedProbeOp`): a join with no keys, run with a join
+  strategy. The first split on a worker that needs it fetches the broadcast build
+  side, calls the strategy's `build` on the rows, and keeps the rows and the index
+  in the worker's cache until the build buffer is released, as `HashProbeOp` keeps
+  its table (memory holds as much as for a hash table with a key per row). For each
+  probe row, `probe` gives candidates: positions in the build rows. Each must be a
+  whole number in [0, n), given once, at most n of them; a break is an
+  `ExtensionError` naming the strategy. The whole condition is checked on each
+  candidate, so a candidate too many costs time but never a wrong row; a left join
+  pads a probe row that matched nothing. The workbench shows it as
+  `IndexedProbe(<strategy>, inner|left)`, with the plan, the index's rows, and the
+  probe rows, candidates and matches.
 - **Runtime filters**: an inner join's build splits collect their keys and report
   them with `SplitDone`; when the build pipeline is done the coordinator merges
   them, skips the probe scan's files whose min/max cannot hold a key, and sends the
@@ -547,8 +576,15 @@ A cluster setting, `cpu`, chooses where an operator's CPU time comes from:
   still about right.
 - **model** (`core/cost.ts`): computed from rows and rough per-row nanoseconds for a
   columnar engine on one core: scan decode, filter, project, hash insert (≈ 1.2
-  probes), hash probe, sort (n log n), merge, output row (≈ 0.3), and so on. Every
-  run of a query takes the same simulated time and has the same schedule.
+  probes), hash probe, sort (n log n), merge, output row (≈ 0.3), and so on. A
+  join's residual condition costs one evaluation of the expression per candidate
+  pair, so a nested loop (a join with no keys) pays for every pair. An indexed join
+  pays the nested loop's insert per build row, probe per probe row and output rows,
+  plus a sort of the build rows (n log2 n comparisons), a binary search per probe
+  row (log2 n comparisons), and one evaluation of the condition per candidate: an
+  index that gives every row costs a little more than the nested loop, and one that
+  gives only the matches far less. Every run of a query takes the same simulated
+  time and has the same schedule.
 
 IO time is always computed, from bytes and the IO profile.
 
@@ -1610,7 +1646,8 @@ broadcasts, and in `settings` the placement: `executors`, `slots_per_executor`,
 
 An **extension** is a TypeScript module whose default export is `install(kostka)`.
 `kostka` is the **extension API**: one frozen object through which the extension
-registers what it adds: scalar functions and optimizer rules. A function:
+registers what it adds: scalar functions, optimizer rules and join strategies. A
+function:
 
 ```ts
 export default function install(kostka: Kostka): void {
@@ -1642,30 +1679,47 @@ export default function install(kostka: Kostka): void {
 }
 ```
 
+A join strategy, which kostka's engine uses for a join with no equality keys (here
+one whose probe gives every row, so it changes nothing but the plan; a real one
+builds an index, as the range join tutorial does):
+
+```ts
+export default function install(kostka: Kostka): void {
+  kostka.joins.register({
+    name: "every_row", doc: "Gives every build row as a candidate.",
+    plan: (join) => (join.how === "inner" ? {} : null),
+    build: (rows) => rows.length,
+    probe: (n) => Array.from({ length: n }, (_, i) => i),
+  });
+}
+```
+
 `installExtension(source, name)` (`extension.ts`) loads the source, runs its
 `install` and returns an `Extension`. Its functions then work in queries on every
-engine, its rules run when a query is compiled for any engine, and `uninstall()`
-removes them. The registries are the process's own, so an extension installed in a
-process is seen by every Database in it.
+engine, its rules run when a query is compiled for any engine, its join strategies
+are asked by kostka's planner, and `uninstall()` removes them. The registries are the
+process's own, so an extension installed in a process is seen by every Database in
+it.
 
 - **The API** (`api.ts`): `createApi(scope)` builds the `kostka` object for one
   install: `functions` (`register`, `overloads`, `strict`, `lookup`),
-  `rules.register(rule, { before })`, `expr` (`ColumnRef`, `Literal`, `Call`,
-  `Cast`, `isCall`, `conjuncts`, `and`, `call`, `literal`), `plan` (`Filter`,
-  `Scan`, `Join`, `filter`, `rewritePlan`, `explain`), `errors.ExecutionError`,
-  `time` (`SECOND_US`, `MINUTE_US`, `HOUR_US`, `DAY_US`), and `docs`, the list of
-  every member with its signature and doc. A test checks that the members and the
-  docs agree; `API_TYPES` describes the types they take (`ScalarFunction`, `Rule`,
-  `Expr`, `PlanNode` and others) for the reference. The object is frozen all the
-  way down, and `lookup` gives a frozen copy of a function, so an extension can't
-  change a built-in or what another extension sees. The domain's own classes are
-  shared as they are, so `instanceof` works: `errors.ExecutionError`, and the
-  expression and plan node classes. Their objects are immutable by contract, not
-  frozen (a `Scan` holds the catalog's objects). The builders check what they are
-  given: `expr.call(name, args)` binds a function or operator by name as the
-  analyzer does, and arguments of the wrong types are an `ExtensionError` naming
-  the call; `expr.literal(value, type)` checks the value against the type;
-  `plan.filter(child, condition)` takes a boolean condition on the child's columns.
+  `rules.register(rule, { before })`, `joins.register(strategy)`, `expr`
+  (`ColumnRef`, `Literal`, `Call`, `Cast`, `isCall`, `conjuncts`, `and`, `call`,
+  `literal`), `plan` (`Filter`, `Scan`, `Join`, `filter`, `rewritePlan`, `explain`),
+  `errors.ExecutionError`, `time` (`SECOND_US`, `MINUTE_US`, `HOUR_US`, `DAY_US`),
+  and `docs`, the list of every member with its signature and doc. A test checks that
+  the members and the docs agree; `API_TYPES` describes the types they take
+  (`ScalarFunction`, `Rule`, `JoinStrategy`, `JoinInfo`, `Expr`, `PlanNode` and
+  others) for the reference. The object is frozen all the way down, and `lookup`
+  gives a frozen copy of a function, so an extension can't change a built-in or what
+  another extension sees. The domain's own classes are shared as they are, so
+  `instanceof` works: `errors.ExecutionError`, and the expression and plan node
+  classes. Their objects are immutable by contract, not frozen (a `Scan` holds the
+  catalog's objects). The builders check what they are given: `expr.call(name, args)`
+  binds a function or operator by name as the analyzer does, and arguments of the
+  wrong types are an `ExtensionError` naming the call; `expr.literal(value, type)`
+  checks the value against the type; `plan.filter(child, condition)` takes a boolean
+  condition on the child's columns.
 - **The scope** (`ExtensionScope`, `extension.ts`) records what one install
   registered. Its `register` checks the function's fields (the code's types are
   gone once loaded), and refuses a name that exists, built in or from another
@@ -1684,7 +1738,16 @@ process is seen by every Database in it.
   (its `explain` differs after `apply`). The wrapped rule carries the extension's
   name, so `optimize` reports a rule that never stops changing the plan as an
   `ExtensionError` too ("return changed: false when there is nothing left to
-  do"). If `install` throws (or its promise rejects), the scope removes what it had
+  do"). Its `registerJoinStrategy` checks a strategy's fields (`name`, `doc`,
+  `plan`, `build`, `probe`) and refuses a name that is a join strategy already. It
+  wraps the three methods, and the iterator `probe` returns, the same way: a
+  `KostkaError` passes through, anything else is an `ExtensionError` naming the
+  strategy and the line ("probe of join strategy r (extension ext, line 9) failed:
+  …"), and so is a `probe` that returns no iterable or gives a value that is not a
+  number. They get frozen copies of the join's columns, the build rows and the probe
+  row, so a strategy can't change the engine's rows. The engine checks the rest (the
+  plan is JSON data; each candidate is in range, given once, at most n). If
+  `install` throws (or its promise rejects), the scope removes what it had
   registered, and the error names the line. After `install` returns, nothing more
   can be registered. Removing a name the scope did not register, or closing a scope
   twice (uninstalling twice), is a bug: an assertion.
@@ -1698,12 +1761,16 @@ process is seen by every Database in it.
 In the onion, `extend/` is an outer ring, not a domain of its own. The extension
 points belong to the modules they extend (`register` and `unregister` are the
 function registry's, in `core/functions/`; `registerRule` and `unregisterRule` the
-rule registry's, in `sql/optimizer/rules.ts`): the API and the scope only gather them
-into one object and record what an install added, and the loader is
-infrastructure, which real IO could replace. `extend/` may import `core/`, `sql/`
-(the plan and the optimizer's rules), `api/` and the catalog's `SqlDb` interface
-(for the checks' reference SQLite). The domain never imports it: only the UI and
-the tests do (`test/architecture.test.ts` checks both). Nothing sandboxes an
+rule registry's, in `sql/optimizer/rules.ts`; `registerJoinStrategy` and
+`unregisterJoinStrategy` kostka's, in `engines/kostka/physical/join-strategy.ts`):
+the API and the scope only gather them into one object and record what an install
+added, and the loader is infrastructure, which real IO could replace. `extend/` may
+import `core/`, `sql/` (the plan and the optimizer's rules), `api/`, the catalog's
+`SqlDb` interface (for the checks' reference SQLite), and kostka's public module,
+`engines/kostka/engine.ts`, which re-exports the join strategy registry (the hook is
+kostka's own, so the API names kostka's engine, but never its files). The domain
+never imports it: only the UI and the tests do (`test/architecture.test.ts` checks
+all of this). Nothing sandboxes an
 extension: it runs with the rights of the code that installed it, and one that
 reads the clock or `Math.random()` makes runs differ.
 
