@@ -7,7 +7,8 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { ExecutionError, ExtensionError } from "../../src/core/errors.ts";
 import { ExtensionScope, installExtension } from "../../src/extend/extension.ts";
-import { allRules } from "../../src/sql/optimizer/rules.ts";
+import { API_DOCS } from "../../src/extend/api.ts";
+import { BUILT_IN_RULES, allRules } from "../../src/sql/optimizer/rules.ts";
 import { explain } from "../../src/sql/plan.ts";
 import { rows, tables } from "../helpers/db.ts";
 
@@ -166,6 +167,12 @@ describe("an extension's rule", () => {
 });
 
 describe("registering a rule", () => {
+  test("the reference names the built-in rules a before can name, in their order", () => {
+    // written out in API_DOCS, so that the page does not bundle the rules themselves
+    const doc = API_DOCS.find((d) => d.name === "rules.register")?.doc ?? "";
+    assert.ok(doc.includes(`(${BUILT_IN_RULES.map((r) => r.name).join(", ")})`), doc);
+  });
+
   test("refuses a name that is a rule already, built in or another extension's", async () => {
     await rejectsWith(installExtension(oneRule("topn", "return { plan, changed: false };"), "clash"), /^topn is already a rule; pick another name/);
     const first = await installExtension(oneRule("mine", "return { plan, changed: false };"), "first");
