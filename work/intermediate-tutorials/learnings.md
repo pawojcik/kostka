@@ -90,3 +90,14 @@
   mostly read latency.
 - **Do:** a test that compares the simulated time of two plans of a small query sets
   `io: "none"` (and `cpu: "model"`), so the difference it checks is the work.
+
+### The Pi's test time follows free memory and heat more than the work
+
+- **Kind:** gotcha
+- **Seen:** 2026-12-06 (05)
+- **Evidence:** 05 round 1 report: cutting 18% of the work moved `npm test` from
+  60-65 s to 56-59 s at first; the soft temperature limit was active. Summing the
+  tests' `duration_ms` in one process (`--test-isolation=none`) measures the work.
+- **Do:** measure a change to the local tier by the summed test durations, then
+  confirm with 3 runs of `npm test`; load shared data (`loadSample`, 0.56 s) once per
+  file where the tests only query it.
