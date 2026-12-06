@@ -62,3 +62,13 @@
   about 10 ms and a run 40-90 ms each; `cpu: "model"` and one node change little.
 - **Do:** keep a tutorial's checks to few queries over few small files, and time the
   test file alone before choosing which broken copies the local tier keeps.
+
+### A project that adds tutorials pushes the local tier over a minute
+
+- **Kind:** planning
+- **Seen:** 2026-12-06 (05)
+- **Evidence:** after 03, `npm test` took 59-76 s; the last project needed the same ad
+  hoc task.
+- **Do:** a plan that adds a tutorial or a test file with many queries includes, in
+  that task, the local tier's budget: time `npm test` before and after, and keep it
+  under a minute with `pick`.

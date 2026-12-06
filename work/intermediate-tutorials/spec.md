@@ -404,3 +404,6 @@ None.
   Compatibility. `IndexedProbeOp` also pays the nested loop's own per-row costs on
   top of the sort, a binary search per probe row (`searchCost`) and a condition
   check per candidate, so an index that returns every row costs more.
+- **05 (ad hoc): the local tier under a minute.** After 03 merged, `npm test` took
+  59-76 s in 3 runs (691 tests), over the minute AGENTS.md promises; 04 adds more
+  tests. 05 runs after 04.

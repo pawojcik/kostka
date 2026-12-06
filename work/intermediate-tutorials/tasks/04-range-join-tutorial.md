@@ -1,6 +1,6 @@
 ---
 id: 04-range-join-tutorial
-status: todo
+status: in-progress
 depends_on: [02-join-strategies]
 origin: planned
 ---
