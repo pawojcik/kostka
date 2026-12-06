@@ -1957,10 +1957,10 @@ not available (another tab holds it, a private window) everything is in memory.
   offers the new functions with their signatures), loads the NYC taxi tables if they
   are missing, creates the tutorial's example tables that are missing (the Session's
   `createMissingTables`, which leaves a table of that name that exists as it is),
-  and opens the step's example in a new query tab. Reset step puts back
-  the code the step started with, after a confirmation; Show solution shows the
-  step's reference solution, read only, beside the reader's code; Reference lists the
-  members of the `kostka` object (`kostka.docs`) and the types they take
+  and opens the step's example in a new query tab. Reset step puts back the code the
+  step started with, after a confirmation; Show solution shows the step's reference
+  solution, read only, beside the reader's code; Reference lists the members of the
+  `kostka` object (`kostka.docs`) and the types they take
   (`API_TYPES`: a function, an overload, the SQL types and their values). Each
   tutorial is kept in `localStorage` under `kostka.learn.<id>`: the code, the steps
   passed, whether the code as it is passed its last run of checks (editing it makes

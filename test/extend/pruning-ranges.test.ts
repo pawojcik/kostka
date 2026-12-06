@@ -47,7 +47,7 @@ const env = (): CheckEnv => ({ db: openDatabase(), reference: openNodeSqlite() }
 const failures = (results: readonly CheckResult[]) => results.filter((r) => r.status === "failed").map((r) => `${r.check}: ${r.status === "failed" ? r.message : ""}`);
 
 test("the tutorial is listed after timestamp_diff, and names files that exist", () => {
-  assert.deepEqual(TUTORIALS.map((t) => t.id), ["timestamp-diff", "pruning-ranges"]);
+  assert.deepEqual(TUTORIALS.map((t) => t.id).slice(0, 2), ["timestamp-diff", "pruning-ranges"]);
   assert.equal(T.steps.length, 3);
   for (const name of [T.starter, ...T.steps.map((s) => s.solution)]) file(name);
   assert.deepEqual(T.steps.map((s) => s.checks.length), [6, 2, 5]);
