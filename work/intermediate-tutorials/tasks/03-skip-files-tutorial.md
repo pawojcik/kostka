@@ -1,6 +1,6 @@
 ---
 id: 03-skip-files-tutorial
-status: todo
+status: in-progress
 depends_on: [01-rules-api]
 origin: planned
 ---
