@@ -139,7 +139,7 @@ export async function loadTables(tables: readonly CheckTable[], { db, reference 
 
 /** Creates the table `t` in the Database, with its rows, in files of its `fileRows`
  * (the Database's own setting is as it was after). A table of that name that exists
- * already fails, as createTable does. */
+ * already fails, as the Database's createTable does. */
 export async function createTable(db: Database, t: CheckTable): Promise<void> {
   const fileRows = db.fileRows;
   db.fileRows = t.fileRows ?? fileRows;

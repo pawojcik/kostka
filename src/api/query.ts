@@ -26,7 +26,8 @@ export interface QueryOptions {
   engine?: string;
   /** The engine's own settings (kostka: shufflePartitions, joinStrategy,
    * runtimeFilters, indexedJoins; Spark-style: broadcastThreshold,
-   * shufflePartitions, maxTaskFailures). The engine checks them when the query starts. */
+   * shufflePartitions, maxTaskFailures). The engine checks them when the query
+   * starts. */
   settings?: Readonly<Record<string, unknown>>;
   /** The same as `settings`, by kostka's old name for them. */
   planner?: Readonly<Record<string, unknown>>;
