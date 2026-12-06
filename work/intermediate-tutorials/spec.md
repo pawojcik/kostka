@@ -407,3 +407,8 @@ None.
 - **05 (ad hoc): the local tier under a minute.** After 03 merged, `npm test` took
   59-76 s in 3 runs (691 tests), over the minute AGENTS.md promises; 04 adds more
   tests. 05 runs after 04.
+- **04: x is a probe-side column, not an expression.** A strategy's plan must be
+  JSON, and the API has no evaluator an extension could run on a probe row.
+- **04: a setting `indexedJoins` (default on)** turns join strategies off, so step
+  2's checks can compare with the nested loop; the query tab shows it as a "join
+  strategies" checkbox.

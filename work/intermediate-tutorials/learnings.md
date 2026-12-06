@@ -72,3 +72,21 @@
 - **Do:** a plan that adds a tutorial or a test file with many queries includes, in
   that task, the local tier's budget: time `npm test` before and after, and keep it
   under a minute with `pick`.
+
+### join_reorder can turn an inner join around and move a column to the build side
+
+- **Kind:** gotcha
+- **Seen:** 2026-12-06 (04)
+- **Evidence:** 04 round 1 report: a filtered inner range join was swapped, so the
+  strategy no longer applied; checks that filter the probe side use left joins.
+- **Do:** a check or example that expects a join's sides as written either uses a
+  left join or asserts the plan's sides first.
+
+### Compare simulated join times with `io: "none"`
+
+- **Kind:** gotcha
+- **Seen:** 2026-12-06 (04)
+- **Evidence:** 04 round 1 report: under the default cloud IO a small join's time is
+  mostly read latency.
+- **Do:** a test that compares the simulated time of two plans of a small query sets
+  `io: "none"` (and `cpu: "model"`), so the difference it checks is the work.

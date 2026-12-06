@@ -1,6 +1,6 @@
 ---
 id: 05-local-tier-under-a-minute
-status: todo
+status: in-progress
 depends_on: [04-range-join-tutorial]
 origin: "adhoc: after task 03 merged, npm test took 75.9, 59.8 and 59.3 s on the Pi in 3 runs in a row (691 tests), over the one minute AGENTS.md promises (47-51 s before this project); task 04 adds more"
 ---
@@ -21,7 +21,8 @@ loop every later task runs fast.
   `test/extend/rules.test.ts` (in `SLOW_FILES`, 2.5 s), `test/extend/expr-plan.test.ts`,
   `test/engines/kostka/` tests of join strategies and `IndexedProbeOp`, the "Skip
   files" tutorial's tests (6.9 s locally, in `SLOW_FILES`), and task 04's range join
-  tutorial tests. Measure each file alone first
+  tutorial tests (`test/extend/range-join.test.ts`, about 16 s locally; its reviewer
+  saw a local run of 80 s). Measure each file alone first
   (`KOSTKA_TESTS=local node --test <file>`) and find where the time went, before
   choosing a fix.
 - The tools: `tools/test.ts` (`GROUPS`, `SLOW_FILES`, `localGroups`) and
