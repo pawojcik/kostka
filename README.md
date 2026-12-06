@@ -296,7 +296,17 @@ A `Rule` (`name`, `doc`, `apply(plan) → {plan, changed}`) rewrites a plan into
 equivalent one: the same output columns and rows (and their order, if the plan
 sorts). `optimize` runs each rule to a fixpoint, in order, recording every changed
 plan and the time of every pass for the workbench. A query can run any subset of
-the rules; with none, the analyzed plan runs as written.
+the rules; with none, the analyzed plan runs as written. A rule still reporting a
+change after 100 passes (`MAX_ITERATIONS`) is an internal error, or an
+`ExtensionError` for an extension's rule.
+
+The rules live in a **registry** (`rules.ts`): `allRules()` is the list `optimize`
+runs, the built-in rules below in their order (`BUILT_IN_RULES`), with the rules
+extensions added. `registerRule(rule, before)` puts a rule just before the
+built-in rule `before` names (after any rule put there earlier), or after every
+rule when `before` is null; `unregisterRule(name)` removes it again. Only an
+added rule can be removed. A name twice or an unknown `before` is a bug (an
+assertion): `extend/` checks what an extension gives first.
 
 1. **filter_pushdown**: moves filters toward the scans: through projections
    (substituting computed columns), sorts, into the matching side of joins (inner
@@ -1600,7 +1610,7 @@ broadcasts, and in `settings` the placement: `executors`, `slots_per_executor`,
 
 An **extension** is a TypeScript module whose default export is `install(kostka)`.
 `kostka` is the **extension API**: one frozen object through which the extension
-registers what it adds. Today that is scalar functions:
+registers what it adds: scalar functions and optimizer rules. A function:
 
 ```ts
 export default function install(kostka: Kostka): void {
@@ -1614,19 +1624,48 @@ export default function install(kostka: Kostka): void {
 }
 ```
 
+A rule, which runs when a query is compiled, just before `file_pruning` (so after
+`filter_pushdown` has moved the filters down to the scans):
+
+```ts
+export default function install(kostka: Kostka): void {
+  const { Filter, Scan, filter, rewritePlan } = kostka.plan;
+  const { Literal, and, conjuncts, literal } = kostka.expr;
+  kostka.rules.register({
+    name: "add_true", doc: "Adds a TRUE conjunct to a filter on a scan.",
+    apply: (plan) => rewritePlan(plan, (node) =>
+      node instanceof Filter && node.child instanceof Scan
+        && !conjuncts(node.condition).some((c) => c instanceof Literal)
+        ? filter(node.child, and(node.condition, literal(true, "bool")))
+        : null),
+  }, { before: "file_pruning" });
+}
+```
+
 `installExtension(source, name)` (`extension.ts`) loads the source, runs its
 `install` and returns an `Extension`. Its functions then work in queries on every
-engine, and `uninstall()` removes them. The registry is the process's own, so an
-extension installed in a process is seen by every Database in it.
+engine, its rules run when a query is compiled for any engine, and `uninstall()`
+removes them. The registries are the process's own, so an extension installed in a
+process is seen by every Database in it.
 
 - **The API** (`api.ts`): `createApi(scope)` builds the `kostka` object for one
   install: `functions` (`register`, `overloads`, `strict`, `lookup`),
-  `errors.ExecutionError`, `time` (`SECOND_US`, `MINUTE_US`, `HOUR_US`, `DAY_US`),
-  and `docs`, the list of every member with its signature and doc. A test checks
-  that the members and the docs agree. The object is frozen all the way down, and
-  `lookup` gives a frozen copy of a function, so an extension can't change a
-  built-in or what another extension sees. (`errors.ExecutionError` is the
-  domain's own class, shared as it is.)
+  `rules.register(rule, { before })`, `expr` (`ColumnRef`, `Literal`, `Call`,
+  `Cast`, `isCall`, `conjuncts`, `and`, `call`, `literal`), `plan` (`Filter`,
+  `Scan`, `Join`, `filter`, `rewritePlan`, `explain`), `errors.ExecutionError`,
+  `time` (`SECOND_US`, `MINUTE_US`, `HOUR_US`, `DAY_US`), and `docs`, the list of
+  every member with its signature and doc. A test checks that the members and the
+  docs agree; `API_TYPES` describes the types they take (`ScalarFunction`, `Rule`,
+  `Expr`, `PlanNode` and others) for the reference. The object is frozen all the
+  way down, and `lookup` gives a frozen copy of a function, so an extension can't
+  change a built-in or what another extension sees. The domain's own classes are
+  shared as they are, so `instanceof` works: `errors.ExecutionError`, and the
+  expression and plan node classes. Their objects are immutable by contract, not
+  frozen (a `Scan` holds the catalog's objects). The builders check what they are
+  given: `expr.call(name, args)` binds a function or operator by name as the
+  analyzer does, and arguments of the wrong types are an `ExtensionError` naming
+  the call; `expr.literal(value, type)` checks the value against the type;
+  `plan.filter(child, condition)` takes a boolean condition on the child's columns.
 - **The scope** (`ExtensionScope`, `extension.ts`) records what one install
   registered. Its `register` checks the function's fields (the code's types are
   gone once loaded), and refuses a name that exists, built in or from another
@@ -1635,7 +1674,17 @@ extension installed in a process is seen by every Database in it.
   else stops the query with an `ExtensionError` that names the function and the
   extension's line: "twice (extension ext, line 7) failed: Cannot read properties
   of null". A value that is not of the function's type is refused the same way.
-  If `install` throws (or its promise rejects), the scope removes what it had
+  Its `registerRule` checks a rule's fields (`name` in the form of a function's
+  name, `doc`, `apply`) and refuses a name that is a rule already, and a `before`
+  that is not a built-in rule (the error lists them). It wraps `apply`: a
+  `KostkaError` passes through, anything else is an `ExtensionError` naming the
+  rule and the line, and so is each break of the Rule contract: a result that is
+  not `{ plan, changed }` with a plan node, a plan with other output columns (ids,
+  names, order) than the one it was given, or a change to the plan it was given
+  (its `explain` differs after `apply`). The wrapped rule carries the extension's
+  name, so `optimize` reports a rule that never stops changing the plan as an
+  `ExtensionError` too ("return changed: false when there is nothing left to
+  do"). If `install` throws (or its promise rejects), the scope removes what it had
   registered, and the error names the line. After `install` returns, nothing more
   can be registered. Removing a name the scope did not register, or closing a scope
   twice (uninstalling twice), is a bug: an assertion.
@@ -1648,14 +1697,15 @@ extension installed in a process is seen by every Database in it.
 
 In the onion, `extend/` is an outer ring, not a domain of its own. The extension
 points belong to the modules they extend (`register` and `unregister` are the
-function registry's, in `core/functions/`): the API and the scope only gather them
+function registry's, in `core/functions/`; `registerRule` and `unregisterRule` the
+rule registry's, in `sql/optimizer/rules.ts`): the API and the scope only gather them
 into one object and record what an install added, and the loader is
-infrastructure, which real IO could replace. `extend/` may import `core/`,
-`api/` and the catalog's `SqlDb` interface (for the checks' reference SQLite).
-The domain never imports it: only the UI and the tests do
-(`test/architecture.test.ts` checks both). Nothing sandboxes an extension: it runs
-with the rights of the code that installed it, and one that reads the clock or
-`Math.random()` makes runs differ.
+infrastructure, which real IO could replace. `extend/` may import `core/`, `sql/`
+(the plan and the optimizer's rules), `api/` and the catalog's `SqlDb` interface
+(for the checks' reference SQLite). The domain never imports it: only the UI and
+the tests do (`test/architecture.test.ts` checks both). Nothing sandboxes an
+extension: it runs with the rights of the code that installed it, and one that
+reads the clock or `Math.random()` makes runs differ.
 
 ### Tutorials and checks
 
@@ -1729,25 +1779,24 @@ it. Catalog and data files live in OPFS, so tables survive a reload; where OPFS 
 not available (another tab holds it, a private window) everything is in memory.
 
 - **Session** (`session.ts`) answers the page with JSON-friendly values: reference
-  data (`info`: storage, engines (with their kinds of step), rules, cluster options,
-  types, generators, TPC-DS scales, examples, functions;
-  `schema` for completion), tables (`tables`, `table` at any version, create, drop,
-  revert, settings), loaders with progress events, and queries: `check(sql)` (parse
-  and analyze for the editor), `compile`, `step(from)` (the next step after
-  `from`, running the simulation only when that step has not happened yet),
-  `next(from)` (the next step where a unit ran, by the engine's `unitSteps`: for
-  kostka, the next split processed), `wave`, `finish`, `run`,
-  `stopNode(n)` (a failure at the latest step), `state(at)` (the engine's state after
-  any step, with the error and the first result rows),
-  `close`. Answers carry the state, its step and the steps the
-  page does not have yet. It also holds the reader's extension, at most one at a
-  time: `installExtension(code, name)` uninstalls the one installed before, if
-  any, installs this one and answers with the functions it added (from then on
-  they work in every query, and `info().functions` lists them with their
-  signatures); `uninstallExtension()` removes it. A failed install rejects with
-  its `ExtensionError` and leaves no extension installed, not even the one before.
-  Nothing can stop synchronous code in this worker, so the page installs only code
-  whose checks passed in the check worker.
+  data (`info`: storage, engines (with their kinds of step), rules (an extension's
+  with its name), cluster options, types, generators, TPC-DS scales, examples,
+  functions; `schema` for completion), tables (`tables`, `table` at any version,
+  create, drop, revert, settings), loaders with progress events, and queries:
+  `check(sql)` (parse and analyze for the editor), `compile`, `step(from)` (the next
+  step after `from`, running the simulation only when that step has not happened
+  yet), `next(from)` (the next step where a unit ran, by the engine's `unitSteps`:
+  for kostka, the next split processed), `wave`, `finish`, `run`, `stopNode(n)` (a
+  failure at the latest step), `state(at)` (the engine's state after any step, with
+  the error and the first result rows), `close`. Answers carry the state, its step
+  and the steps the page does not have yet. It also holds the reader's extension, at
+  most one at a time: `installExtension(code, name)` uninstalls the one installed
+  before, if any, installs this one and answers with the functions and rules it added
+  (from then on they work in every query, and `info()` lists them: a function with
+  its signature, a rule marked as the extension's); `uninstallExtension()` removes
+  it. A failed install rejects with its `ExtensionError` and leaves no extension
+  installed, not even the one before. Nothing can stop synchronous code in this
+  worker, so the page installs only code whose checks passed in the check worker.
 - **RPC** (`rpc.ts`, `worker.ts`): `{id, name, args}` → `{id, ok, value | error}`, with
   progress `{id, event}`; calls run one at a time.
 - **Check worker** (`check-worker.ts`, `checks-client.ts`): a tutorial step's
@@ -1827,66 +1876,66 @@ not available (another tab holds it, a private window) everything is in memory.
   sample, create empty tables; a table's rows at any version, history and revert,
   data files with their statistics, a generator), the Learn tab (above) and a tab per
   query: the SQL, the options to compile with: the **engine** ("kostka (pipelines)"
-  or "Spark-style (stages and tasks)"), then five groups (optimizer rules; the
-  engine's own settings: for kostka, join distribution, shuffle partitions, runtime
-  filters; for Spark, executors per node, slots per executor, the broadcast
-  threshold, shuffle partitions and max task failures; cluster: nodes, cores per
-  node, memory, disk, IO speeds; data flow: batch and split size; simulation: CPU
-  time), Compile / Step / Next split (Next task) / Wave / Finish / Run, a history
-  slider over every step, a banner saying what the step shown did, and views: plan
-  (as a tree joined by lines, by stage: the analyzed plan, then the plan after each
-  rule; a rule that changed nothing is marked), program (a graph of pipelines and
-  output buffers joined by lines along which data flows, left to right on a wide
-  screen and top to bottom on a narrow one; an operator with 10% or more of the
-  operators' time so far carries a heavy icon, and the heavy operators are listed
-  under the graph at every step; clicking a pipeline, an operator or a buffer
-  highlights its lines and shows its state in a popover next to it (Escape or a click
-  elsewhere closes it); the view opens on the pipeline that matters at the step
-  shown), **query state** (what the coordinator sees, drawn rather than listed: the
-  workers, up or gone, with their queues (2 × cores places, for splits of every
-  pipeline; a split run again shows its attempt); each pipeline's splits as a grid
-  colored by status and worker; each output buffer as partitions × outputs, by
-  holder, with owners and lost outputs; lineage: hover a split or an output to see
-  what it reads and what reads it; runtime filters), workers (the timeline, with a
-  row per node, a lane per core of its worker and one for its prefetches; each worker
-  with the node it is on, the split running on each of its cores at the step shown,
-  the time its splits took by category, its queued splits with what was prefetched
-  for each (reading, in memory, on disk, or dropped), cached tables, and what its
-  memory manager holds in its memory share (the node's memory) and on disk; a worker
-  whose node is gone says so), **nodes** (the machines, the same for every engine: a
-  full-width card per node with its status, cores, memory and disk, the engine's
-  threads on it, the bytes it read, sent and received and moved to and from its disk,
-  a Stop button (a failure: the node is gone now, with every runner on it; only at
-  the latest step), and four charts over simulated time, drawn by uPlot from the
-  node's series in the state: CPU (busy cores, 0 to 100%), network in and out, disk
-  read and write (MB/s, scaled to the busiest node), and memory and disk used (MB,
-  each on its own axis, to the largest capacity); each chart has a time axis in ms
-  and a value axis in its unit, and every chart has the same time axis, to the latest
-  step's time, and a dashed line at the step shown, so going back in the history
-  shows the charts as they were then. The charts share one cursor: pointing at a time
-  on any chart shows, in the legend of every chart on every node, each series' value
-  at that time (`app/charts.ts` makes the data, `app/nodes.tsx` draws it). A gone
-  node's charts are flat from its stop on, but its card's numbers (busy time, bytes
-  moved, peaks) still count the work its units had done ahead of the stop, work that
-  was lost with it and runs again elsewhere), steps (the list, filtered by kind, each
-  with its commands and events; click one to go to it), trace (one Gantt tree on one
-  time axis from the start of parsing: parse, analyze, each optimizer pass and
-  physical planning in real time, then the simulated execution from where compilation
-  ended, with a line marking the switch; execution goes down to pipelines and then
-  workers, each split a bar in its pipeline's color, of 20) and result. All of them
-  show the query as it was right after the step chosen. The timeline has a row per
-  node and a lane per thread in it, named by the engine (kostka "W0 · core 0" and "W0
-  · prefetch"; Spark "executor 0 · slot 1"); a unit's time waiting for a core, the
-  network or the disk is hatched, a pattern for each, with a legend. Plan, nodes,
-  steps, trace, the timeline and result are shared by every engine
-  (`app/timeline.tsx`, `nodes.tsx`, `events.tsx`, `trace.tsx`), and the engine's own
-  tabs come between Plan and Nodes; program, query state and workers are kostka's own
-  (`app/engines/kostka/`), and the query tab picks an engine's views by
-  `state.engine` (`app/engines/index.ts`). The Spark-style engine's own views
-  (`app/engines/spark/`) are in Spark's orange, and the query's header says
-  "Spark-style engine": **Plan by stage** (in place of Program: the stages as cards
-  in columns from the scans to the result, each with its operators in a
-  WholeStageCodegen box and its Exchange or BroadcastExchange as the edge to the
+  or "Spark-style (stages and tasks)"), then five groups (optimizer rules, all of
+  them selected in a new tab, an extension's marked with its name; the engine's own
+  settings: for kostka, join distribution, shuffle partitions, runtime filters; for
+  Spark, executors per node, slots per executor, the broadcast threshold, shuffle
+  partitions and max task failures; cluster: nodes, cores per node, memory, disk, IO
+  speeds; data flow: batch and split size; simulation: CPU time), Compile / Step /
+  Next split (Next task) / Wave / Finish / Run, a history slider over every step, a
+  banner saying what the step shown did, and views: plan (as a tree joined by lines,
+  by stage: the analyzed plan, then the plan after each rule; a rule that changed
+  nothing is marked), program (a graph of pipelines and output buffers joined by
+  lines along which data flows, left to right on a wide screen and top to bottom on a
+  narrow one; an operator with 10% or more of the operators' time so far carries a
+  heavy icon, and the heavy operators are listed under the graph at every step;
+  clicking a pipeline, an operator or a buffer highlights its lines and shows its
+  state in a popover next to it (Escape or a click elsewhere closes it); the view
+  opens on the pipeline that matters at the step shown), **query state** (what the
+  coordinator sees, drawn rather than listed: the workers, up or gone, with their
+  queues (2 × cores places, for splits of every pipeline; a split run again shows its
+  attempt); each pipeline's splits as a grid colored by status and worker; each
+  output buffer as partitions × outputs, by holder, with owners and lost outputs;
+  lineage: hover a split or an output to see what it reads and what reads it; runtime
+  filters), workers (the timeline, with a row per node, a lane per core of its worker
+  and one for its prefetches; each worker with the node it is on, the split running
+  on each of its cores at the step shown, the time its splits took by category, its
+  queued splits with what was prefetched for each (reading, in memory, on disk, or
+  dropped), cached tables, and what its memory manager holds in its memory share (the
+  node's memory) and on disk; a worker whose node is gone says so), **nodes** (the
+  machines, the same for every engine: a full-width card per node with its status,
+  cores, memory and disk, the engine's threads on it, the bytes it read, sent and
+  received and moved to and from its disk, a Stop button (a failure: the node is gone
+  now, with every runner on it; only at the latest step), and four charts over
+  simulated time, drawn by uPlot from the node's series in the state: CPU (busy
+  cores, 0 to 100%), network in and out, disk read and write (MB/s, scaled to the
+  busiest node), and memory and disk used (MB, each on its own axis, to the largest
+  capacity); each chart has a time axis in ms and a value axis in its unit, and every
+  chart has the same time axis, to the latest step's time, and a dashed line at the
+  step shown, so going back in the history shows the charts as they were then. The
+  charts share one cursor: pointing at a time on any chart shows, in the legend of
+  every chart on every node, each series' value at that time (`app/charts.ts` makes
+  the data, `app/nodes.tsx` draws it). A gone node's charts are flat from its stop
+  on, but its card's numbers (busy time, bytes moved, peaks) still count the work its
+  units had done ahead of the stop, work that was lost with it and runs again
+  elsewhere), steps (the list, filtered by kind, each with its commands and events;
+  click one to go to it), trace (one Gantt tree on one time axis from the start of
+  parsing: parse, analyze, each optimizer pass and physical planning in real time,
+  then the simulated execution from where compilation ended, with a line marking the
+  switch; execution goes down to pipelines and then workers, each split a bar in its
+  pipeline's color, of 20) and result. All of them show the query as it was right
+  after the step chosen. The timeline has a row per node and a lane per thread in it,
+  named by the engine (kostka "W0 · core 0" and "W0 · prefetch"; Spark "executor 0 ·
+  slot 1"); a unit's time waiting for a core, the network or the disk is hatched, a
+  pattern for each, with a legend. Plan, nodes, steps, trace, the timeline and result
+  are shared by every engine (`app/timeline.tsx`, `nodes.tsx`, `events.tsx`,
+  `trace.tsx`), and the engine's own tabs come between Plan and Nodes; program, query
+  state and workers are kostka's own (`app/engines/kostka/`), and the query tab picks
+  an engine's views by `state.engine` (`app/engines/index.ts`). The Spark-style
+  engine's own views (`app/engines/spark/`) are in Spark's orange, and the query's
+  header says "Spark-style engine": **Plan by stage** (in place of Program: the
+  stages as cards in columns from the scans to the result, each with its operators in
+  a WholeStageCodegen box and its Exchange or BroadcastExchange as the edge to the
   stages that read it; click a join to see why it was broadcast or shuffled), **Jobs
   · Stages · Tasks** (in place of Query state, after Spark's web UI: jobs with their
   stages done; stages with their attempt, tasks done, running and failed, input,

@@ -8,8 +8,8 @@
 import { parse } from "../sql/parser.ts";
 import { analyze } from "../sql/analyzer.ts";
 import type { PlanNode } from "../sql/plan.ts";
-import { optimize, type Rule, type RuleTiming } from "../sql/optimizer/rule.ts";
-import { DEFAULT_RULES } from "../sql/optimizer/rules.ts";
+import { optimize, type RuleTiming } from "../sql/optimizer/rule.ts";
+import { allRules } from "../sql/optimizer/rules.ts";
 import type { CatalogReader } from "../catalog/meta.ts";
 import type { TableReader } from "../storage/table-reader.ts";
 import { clusterConfig, type ClusterConfig, type ClusterInput } from "../cluster/config.ts";
@@ -19,7 +19,8 @@ import type { Engines } from "../execution/registry.ts";
 import type { Field } from "../core/expr.ts";
 
 export interface QueryOptions {
-  /** Names of the optimizer rules to run (default: all, in their order). */
+  /** Names of the optimizer rules to run (default: all, in their order; see
+   * allRules in sql/optimizer/rules.ts, which lists extensions' rules too). */
   rules?: readonly string[];
   /** The engine to run on, by name (default: the Database's first engine). */
   engine?: string;
@@ -32,8 +33,6 @@ export interface QueryOptions {
   /** The machines. `workers` is refused: it was the old name of `nodes`. */
   cluster?: ClusterInput & { readonly workers?: unknown };
 }
-
-export const ALL_RULES: readonly Rule[] = DEFAULT_RULES;
 
 /** A compilation phase, in performance.now() ms. */
 export interface PhaseTiming {
@@ -73,7 +72,7 @@ export class CompiledQuery {
     const ast = timed("parse", () => parse(sql));
     this.logical = timed("analyze", () => analyze(ast, catalog));
     const names = o.rules;
-    const rules = names ? ALL_RULES.filter((r) => names.includes(r.name)) : ALL_RULES;
+    const rules = names ? allRules().filter((r) => names.includes(r.name)) : allRules();
     this.optimized = timed("optimize", () => optimize(this.logical, rules, { trace: this.trace, timings: this.timings }));
   }
 

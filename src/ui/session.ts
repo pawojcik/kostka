@@ -7,8 +7,8 @@
 // steps so far). The Session knows engines only through execution/engine.ts: an
 // engine's own objects pass through in its state, for the engine's own views.
 // The Session also holds the reader's extension (extend/): at most one at a time,
-// installed into the process's function registry, so its functions work in every
-// query and show in `info().functions`.
+// installed into the process's function and rule registries, so its functions and
+// rules work in every query and show in `info().functions` and `info().rules`.
 
 import { KostkaError, SqlError } from "../core/errors.ts";
 import { COLUMN_TYPES, type ColumnType, type Value } from "../core/types.ts";
@@ -18,7 +18,8 @@ import { parse } from "../sql/parser.ts";
 import { analyze } from "../sql/analyzer.ts";
 import { planIds, type PlanNode } from "../sql/plan.ts";
 import { Estimator } from "../sql/optimizer/cardinality.ts";
-import { ALL_RULES, type CompiledQuery, type QueryOptions } from "../api/query.ts";
+import type { CompiledQuery, QueryOptions } from "../api/query.ts";
+import { allRules } from "../sql/optimizer/rules.ts";
 import type { Database } from "../api/database.ts";
 import type { ExecState, Execution } from "../execution/engine.ts";
 import { CPU_MODES, IO_PROFILES, MEMORY_OPTIONS_MB, DISK_OPTIONS_MB, BATCH_SIZES, NODE_COUNTS, DEFAULT_CLUSTER } from "../cluster/config.ts";
@@ -94,7 +95,8 @@ export class Session {
     return {
       storage: this.storage,
       engines: this.db.engines.all().map((e) => ({ name: e.name, label: e.label, steps: e.steps, unitSteps: e.unitSteps })),
-      rules: ALL_RULES.map((r) => ({ name: r.name, doc: r.doc, cls: r.constructor.name })),
+      // an extension's rule is a plain object: its class says nothing, its extension does
+      rules: allRules().map((r) => ({ name: r.name, doc: r.doc, cls: r.extension === undefined ? r.constructor.name : null, extension: r.extension ?? null })),
       cluster: {
         defaults: DEFAULT_CLUSTER, nodes: NODE_COUNTS, memory: MEMORY_OPTIONS_MB, disk: DISK_OPTIONS_MB, batches: BATCH_SIZES,
         io: Object.values(IO_PROFILES).map((p) => ({ name: p.name, label: p.label })),
@@ -248,13 +250,13 @@ export class Session {
   // --- the reader's extension -----------------------------------------------------
 
   /** Installs `code` as the extension `name`, after uninstalling the one installed
-   * before, if any; answers with the names of the functions it added. A failed
+   * before, if any; answers with the names of the functions and rules it added. A failed
    * install rejects with its ExtensionError and leaves no extension installed. */
-  async installExtension(code: string, name: string): Promise<{ name: string; functions: readonly string[] }> {
+  async installExtension(code: string, name: string): Promise<{ name: string; functions: readonly string[]; rules: readonly string[] }> {
     this.uninstallExtension();
     const extension = await installExtension(code, name);
     this.extension = extension;
-    return { name: extension.name, functions: extension.functions };
+    return { name: extension.name, functions: extension.functions, rules: extension.rules };
   }
 
   /** Uninstalls the extension, if one is installed. */

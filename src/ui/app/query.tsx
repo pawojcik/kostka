@@ -236,7 +236,7 @@ function Controls({ q }: { q: Query }) {
               {info.rules.map((r: Json) => (
                 <label class="rule" data-tour={`rule-${r.name}`}><input type="checkbox" checked={o.rules.includes(r.name)} onChange={(e) => set(() => {
                   o.rules = (e.target as HTMLInputElement).checked ? info.rules.map((x: Json) => x.name).filter((x: string) => x === r.name || o.rules.includes(x)) : o.rules.filter((x) => x !== r.name);
-                })} /><span><b>{r.name}</b> <code class="faint">{r.cls}</code><span class="doc">{r.doc}</span></span></label>
+                })} /><span><b>{r.name}</b> {r.extension ? <span class="faint">from your extension <code>{r.extension}</code></span> : <code class="faint">{r.cls}</code>}<span class="doc">{r.doc}</span></span></label>
               ))}
             </div>
           </section>

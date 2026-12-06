@@ -1,4 +1,15 @@
-// The default rule list, and the two small rules.
+// The rule registry, and the two small rules.
+//
+// The registry is the list `optimize` runs, in order: the built-in rules, in the order
+// they must run (BUILT_IN_RULES), and the rules extensions added (extend/), each just
+// before the built-in rule it named, or after every built-in rule. Its rules:
+// - a name is in the list at most once;
+// - the built-ins stay in their order, and only an added rule can be removed;
+// - an added rule goes before a built-in rule (the one it names), after any rule
+//   added before that one earlier, so rules added to the same place run in the order
+//   they were added.
+// A broken rule here is a bug (an assertion): extend/ checks what an extension gives
+// and says what is wrong before it registers.
 
 import { refIds, refIdsOf } from "../../core/expr.ts";
 import { internal } from "../../core/errors.ts";
@@ -69,8 +80,47 @@ export class TopNFusion implements Rule {
   }
 }
 
-export const DEFAULT_RULES: readonly Rule[] = [
+/** The built-in rules, in the order they run. */
+export const BUILT_IN_RULES: readonly Rule[] = [
   new FilterPushdown(), new FilePruning(), new JoinReorder(), new ProjectionPushdown(), new TopNFusion(),
 ];
+
+/** The rules `optimize` runs, in order: the built-ins and the added ones. */
+const registry: Rule[] = [...BUILT_IN_RULES];
+
+/** Every rule, in the order `optimize` runs them: a frozen copy of the list. */
+export function allRules(): readonly Rule[] {
+  return Object.freeze([...registry]);
+}
+
+/** Whether `name` is a built-in rule's name (what `registerRule`'s `before` takes). */
+export function isBuiltInRule(name: string): boolean {
+  return BUILT_IN_RULES.some((r) => r.name === name);
+}
+
+/** Adds `rule` just before the built-in rule named `before` (after any rule added
+ * there earlier), or after every rule when `before` is null. A name in the list
+ * already, or a `before` that is not a built-in rule, is a bug (an assertion). */
+export function registerRule(rule: Rule, before: string | null): void {
+  if (registry.some((r) => r.name === rule.name)) throw internal(`rule ${rule.name} is registered twice`);
+  if (before === null) {
+    registry.push(rule);
+    return;
+  }
+  if (!isBuiltInRule(before)) throw internal(`rule ${rule.name} is registered before ${before}, which is not a built-in rule`);
+  const at = registry.findIndex((r) => r.name === before);
+  // a built-in is never removed, so it is in the list
+  if (at < 0) throw internal(`the built-in rule ${before} is missing from the registry`);
+  registry.splice(at, 0, rule);
+}
+
+/** Removes the added rule `name`. A built-in rule, or a name not in the list, is a
+ * bug (an assertion). */
+export function unregisterRule(name: string): void {
+  if (isBuiltInRule(name)) throw internal(`the built-in rule ${name} can't be removed`);
+  const at = registry.findIndex((r) => r.name === name);
+  if (at < 0) throw internal(`rule ${name} is removed but is not registered`);
+  registry.splice(at, 1);
+}
 
 export { FilePruning, FilterPushdown, JoinReorder };

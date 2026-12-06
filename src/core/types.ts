@@ -13,7 +13,7 @@
 //
 // "null" is the type of an untyped NULL literal; it fits any other type.
 
-import { SchemaError } from "./errors.ts";
+import { SchemaError, internal } from "./errors.ts";
 
 export type DataType = "int" | "float" | "string" | "bool" | "date" | "timestamp" | "null";
 export type ColumnType = Exclude<DataType, "null">;
@@ -21,6 +21,29 @@ export type Value = null | boolean | number | string;
 export type Row = Value[];
 
 export const COLUMN_TYPES: readonly ColumnType[] = ["int", "float", "string", "bool", "date", "timestamp"];
+
+/** Whether `s` names a type (code from outside kostka, such as an extension, gives
+ * types as strings). */
+export function isDataType(s: string): s is DataType {
+  return s === "null" || COLUMN_TYPES.some((c) => c === s);
+}
+
+/** Whether `v` is a value of type `t`, as the table above says: null is a value of
+ * every type, and the only value of type "null". */
+export function fitsType(v: unknown, t: DataType): v is Value {
+  if (v === null) return true;
+  switch (t) {
+    case "int": case "date": case "timestamp": return Number.isSafeInteger(v);
+    case "float": return typeof v === "number" && Number.isFinite(v);
+    case "string": return typeof v === "string";
+    case "bool": return typeof v === "boolean";
+    case "null": return false;
+    default: {
+      const never: never = t;
+      throw internal(`unknown type ${String(never)}`);
+    }
+  }
+}
 
 export const INT_MAX = Number.MAX_SAFE_INTEGER;
 export const INT_MIN = Number.MIN_SAFE_INTEGER;

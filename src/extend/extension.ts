@@ -4,15 +4,23 @@
 // `Extension` whose `uninstall()` removes everything that install registered.
 //
 // An ExtensionScope records what one install registered, so it can be removed. It is
-// a facade over the function registry (core/functions/registry.ts) and adds no
-// behaviour to it, only these rules:
+// a facade over the function registry (core/functions/registry.ts) and the rule
+// registry (sql/optimizer/rules.ts), and adds no behaviour to them, only these rules:
 // - register refuses a name that already exists, built in or from another extension
-//   (the registry itself replaces silently: the built-ins rely on it);
+//   (the function registry itself replaces silently: the built-ins rely on it);
 // - its fields are checked, since the extension's types are gone once it is loaded;
+//   a rule's `before` must name a built-in rule;
 // - the evaluator of every function it registers is wrapped: a KostkaError passes
 //   through, anything else becomes an ExtensionError naming the function and the
 //   extension's line, so it is not taken for a bug in kostka; a value that is not of
 //   the function's type is refused the same way;
+// - the `apply` of every rule it registers is wrapped the same way (only a
+//   KostkaError passes through), and its result is checked against the contract in
+//   sql/optimizer/rule.ts: a `{ plan, changed }` with a plan node, the same output
+//   columns (ids, names, order) as the plan it was given, and that plan left as it
+//   was (its `explain` is the same before and after). A break is an ExtensionError
+//   naming the rule. The wrapped rule carries the extension's name, so `optimize`
+//   reports one that never reaches a fixpoint as an ExtensionError too;
 // - unregister removes only a name this scope registered, and a scope is closed once:
 //   anything else is a bug (an assertion).
 // If `install` throws, the scope is closed before the error is reported, so a failed
@@ -24,15 +32,19 @@ import { ExtensionError, KostkaError, internal, messageOf } from "../core/errors
 import {
   FUNCTION_CATEGORIES, TypeMismatch, lookupFunction, register, unregister, type BoundFunction, type Evaluator, type ScalarFunction,
 } from "../core/functions/index.ts";
-import { COLUMN_TYPES, type DataType, type Value } from "../core/types.ts";
+import { fitsType, isDataType, type DataType } from "../core/types.ts";
+import { explain, PlanNode } from "../sql/plan.ts";
+import type { Rule } from "../sql/optimizer/rule.ts";
+import { BUILT_IN_RULES, allRules, isBuiltInRule, registerRule, unregisterRule } from "../sql/optimizer/rules.ts";
 import { createApi } from "./api.ts";
 import { loadModule } from "./load.ts";
 
-/** A function name an extension may register: as the parser reads one, lower case. */
-const FUNCTION_NAME = /^[a-z_][a-z0-9_]*$/;
+/** A function or rule name an extension may register: as the parser reads a function
+ * name, lower case. */
+const NAME = /^[a-z_][a-z0-9_]*$/;
 
-/** Where a scope is in its life: functions are registered while `install` runs, and
- * all of them are removed when it is closed. */
+/** Where a scope is in its life: functions and rules are registered while `install`
+ * runs, and all of them are removed when it is closed. */
 type ScopeState = "installing" | "installed" | "closed";
 
 /** What one install of an extension registered. */
@@ -41,6 +53,7 @@ export class ExtensionScope {
   readonly extension: string;
   readonly #lineOf: (error: unknown) => number | null;
   readonly #names: string[] = [];
+  readonly #rules: string[] = [];
   #state: ScopeState = "installing";
 
   /** `lineOf` finds the extension's line in an error's stack (the loader's). */
@@ -52,6 +65,11 @@ export class ExtensionScope {
   /** The names of the functions registered, in the order they were. */
   get functions(): readonly string[] {
     return [...this.#names];
+  }
+
+  /** The names of the rules registered, in the order they were. */
+  get rules(): readonly string[] {
+    return [...this.#rules];
   }
 
   get state(): ScopeState {
@@ -81,19 +99,97 @@ export class ExtensionScope {
     this.#names.splice(at, 1);
   }
 
-  /** `install` returned: no more functions may be registered. */
+  /** Registers `rule` into the rule registry, just before the built-in rule
+   * `options.before` names, or after every built-in rule. Both come from the
+   * extension's code (untyped once loaded): their fields are checked first. Throws an
+   * ExtensionError for a bad rule, a name that is a rule already, a `before` that is
+   * not a built-in rule, or a register after `install` returned. */
+  registerRule(rule: unknown, options: unknown): void {
+    if (this.#state !== "installing") {
+      throw new ExtensionError(`${this.extension} registered a rule after install returned: register every rule while install runs`);
+    }
+    const bad = (what: string) => new ExtensionError(`${this.extension} registered a rule ${what}`);
+    if (typeof rule !== "object" || rule === null) throw bad(`that is not an object: ${String(rule)}`);
+    // read, not spread: a rule may be a class's instance, its apply on the prototype
+    const name: unknown = Reflect.get(rule, "name"), doc: unknown = Reflect.get(rule, "doc"), apply: unknown = Reflect.get(rule, "apply");
+    if (typeof name !== "string" || !NAME.test(name)) {
+      throw bad(`named ${JSON.stringify(name)}: a name is lower case letters, digits and _, and does not start with a digit`);
+    }
+    if (typeof doc !== "string") throw bad(`${name} with no doc: give it a doc string`);
+    if (typeof apply !== "function") throw bad(`${name} with no apply: give it apply(plan), which returns { plan, changed }`);
+    if (options !== undefined && (typeof options !== "object" || options === null)) {
+      throw bad(`${name} whose options are not an object: give { before: "file_pruning" }, or nothing`);
+    }
+    const { before }: Record<string, unknown> = { ...options };
+    if (before !== undefined && (typeof before !== "string" || !isBuiltInRule(before))) {
+      const names = BUILT_IN_RULES.map((r) => r.name).join(", ");
+      throw bad(`${name} before ${JSON.stringify(before)}, which is not a built-in rule: name one of ${names} (in the order they run), or leave before out to run after all of them`);
+    }
+    if (allRules().some((r) => r.name === name)) {
+      throw new ExtensionError(`${name} is already a rule; pick another name or uninstall the extension that added it`);
+    }
+    // called on the rule, so an apply that uses `this` works
+    const run = (plan: PlanNode): unknown => Reflect.apply(apply, rule, [plan]);
+    registerRule(this.#wrapRule(name, doc, run), before ?? null);
+    this.#rules.push(name);
+  }
+
+  /** Removes the rule `name`, which this scope registered (an assertion). */
+  unregisterRule(name: string): void {
+    const at = this.#rules.indexOf(name);
+    if (at < 0) throw internal(`the scope of ${this.extension} unregisters the rule '${name}', which it did not register`);
+    unregisterRule(name);
+    this.#rules.splice(at, 1);
+  }
+
+  /** `install` returned: no more functions or rules may be registered. */
   installed(): void {
     if (this.#state !== "installing") throw internal(`the scope of ${this.extension} is ${this.#state}, not installing`);
     this.#state = "installed";
   }
 
-  /** Removes every function this scope registered, newest first. Closing a scope
-   * twice is a bug (an assertion). */
+  /** Removes every rule and function this scope registered, newest first. Closing a
+   * scope twice is a bug (an assertion). */
   close(): void {
     if (this.#state === "closed") throw internal(`the scope of ${this.extension} is closed twice`);
+    for (const name of [...this.#rules].reverse()) this.unregisterRule(name);
     for (const name of [...this.#names].reverse()) this.unregister(name);
     this.#state = "closed";
-    if (this.#names.length !== 0) throw internal(`the scope of ${this.extension} closed with ${this.#names.join(", ")} still registered`);
+    const left = [...this.#rules, ...this.#names];
+    if (left.length !== 0) throw internal(`the scope of ${this.extension} closed with ${left.join(", ")} still registered`);
+  }
+
+  /** The extension's rule, with `apply` wrapped so that every break of the Rule
+   * contract (sql/optimizer/rule.ts) is an ExtensionError that names the rule. */
+  #wrapRule(name: string, doc: string, apply: (plan: PlanNode) => unknown): Rule {
+    const extension = this.extension;
+    const bad = (what: string) => new ExtensionError(`rule ${name} (extension ${extension}) ${what}`);
+    return {
+      name, doc, extension,
+      apply: (plan) => {
+        const given = explain(plan);
+        let out: unknown;
+        try {
+          out = apply(plan);
+        } catch (e) {
+          if (e instanceof KostkaError) throw e;
+          throw this.#blame(`rule ${name}`, e);
+        }
+        if (explain(plan) !== given) {
+          throw bad("changed the plan it was given: never change a node, build new ones (kostka.plan.filter, kostka.plan.rewritePlan)");
+        }
+        if (typeof out !== "object" || out === null) throw bad(`returned ${String(out)}: return { plan, changed }`);
+        const { plan: next, changed }: Record<string, unknown> = { ...out };
+        if (!(next instanceof PlanNode) || typeof changed !== "boolean") {
+          throw bad("returned no { plan, changed } with a plan node: return the plan it was given or a new one, and whether it changed anything");
+        }
+        const columns = (p: PlanNode) => p.schema.map((f) => `${f.name}#${f.id}`).join(", ");
+        if (columns(next) !== columns(plan)) {
+          throw bad(`returned a plan whose output columns are [${columns(next)}], not [${columns(plan)}] as in the plan it was given: a rule keeps the output columns (ids, names and order)`);
+        }
+        return { plan: next, changed };
+      },
+    };
   }
 
   /** `fn` as a ScalarFunction, or an ExtensionError saying what is wrong with it. */
@@ -102,7 +198,7 @@ export class ExtensionScope {
     if (typeof fn !== "object" || fn === null) throw bad(`that is not an object: ${String(fn)}`);
     const f: Record<string, unknown> = { ...fn };
     const { name, category, doc, signature, resolve, format } = f;
-    if (typeof name !== "string" || !FUNCTION_NAME.test(name)) {
+    if (typeof name !== "string" || !NAME.test(name)) {
       throw bad(`named ${JSON.stringify(name)}: a name is lower case letters, digits and _, and does not start with a digit`);
     }
     if (typeof category !== "string" || !isCategory(category)) throw bad(`${name} of category ${JSON.stringify(category)}: use one of ${FUNCTION_CATEGORIES.join(", ")}`);
@@ -171,9 +267,15 @@ export class ExtensionScope {
   /** The error a query stops with when `fn` threw `e`. */
   #failure(fn: string, e: unknown): unknown {
     if (e instanceof KostkaError || e instanceof TypeMismatch) return e;
+    return this.#blame(fn, e);
+  }
+
+  /** An ExtensionError saying that `what` (a function, a rule) failed with `e`, with
+   * the extension's line where `e`'s stack has one. */
+  #blame(what: string, e: unknown): ExtensionError {
     const line = this.#lineOf(e);
     const where = line === null ? `extension ${this.extension}` : `extension ${this.extension}, line ${line}`;
-    return new ExtensionError(`${fn} (${where}) failed: ${messageOf(e)}`, { cause: e, line });
+    return new ExtensionError(`${what} (${where}) failed: ${messageOf(e)}`, { cause: e, line });
   }
 }
 
@@ -181,31 +283,13 @@ function isCategory(s: string): s is ScalarFunction["category"] {
   return FUNCTION_CATEGORIES.some((c) => c === s);
 }
 
-function isDataType(s: string): s is DataType {
-  return s === "null" || COLUMN_TYPES.some((c) => c === s);
-}
-
-/** Whether `v` is a value of type `t` (core/types.ts says what each type holds). */
-function fitsType(v: unknown, t: DataType): v is Value {
-  if (v === null) return true;
-  switch (t) {
-    case "int": case "date": case "timestamp": return Number.isSafeInteger(v);
-    case "float": return typeof v === "number" && Number.isFinite(v);
-    case "string": return typeof v === "string";
-    case "bool": return typeof v === "boolean";
-    case "null": return false;
-    default: {
-      const never: never = t;
-      throw internal(`unknown type ${String(never)}`);
-    }
-  }
-}
-
 /** An installed extension. */
 export interface Extension {
   readonly name: string;
   /** The functions it registered. */
   readonly functions: readonly string[];
+  /** The rules it registered. */
+  readonly rules: readonly string[];
   /** Removes everything it registered. Uninstalling twice is a bug (an assertion). */
   uninstall(): void;
 }
@@ -232,6 +316,7 @@ export async function installExtension(source: string, name: string): Promise<Ex
   return {
     name,
     functions: scope.functions,
+    rules: scope.rules,
     uninstall: () => scope.close(),
   };
 }

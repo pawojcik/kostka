@@ -4,6 +4,7 @@ import { AnalysisError, ExtensionError } from "../../src/core/errors.ts";
 import { lookupFunction } from "../../src/core/functions/index.ts";
 import { openDatabase } from "../../src/node.ts";
 import { Session } from "../../src/ui/session.ts";
+import { defaultOptions } from "../../src/ui/app/store.ts";
 
 describe("workbench session", () => {
   test("tables, compile, step and history; states are structured-cloneable", async () => {
@@ -125,9 +126,9 @@ describe("workbench session", () => {
       const s = new Session(openDatabase());
       await s.loadSample();
       try {
-        assert.deepEqual(await s.installExtension(FIRST, "ext"), { name: "ext", functions: ["only_first", "both"] });
+        assert.deepEqual(await s.installExtension(FIRST, "ext"), { name: "ext", functions: ["only_first", "both"], rules: [] });
         assert.deepEqual(await rows(s, "select only_first(id), both(id) from users where id = 1"), [[2, 11]]);
-        assert.deepEqual(await s.installExtension(SECOND, "ext"), { name: "ext", functions: ["only_second", "both"] });
+        assert.deepEqual(await s.installExtension(SECOND, "ext"), { name: "ext", functions: ["only_second", "both"], rules: [] });
         assert.throws(() => s.compile("x", "select only_first(id) from users"), (e) => e instanceof AnalysisError && /unknown function 'only_first'/.test(e.message));
         assert.deepEqual(await rows(s, "select only_second(id), both(id) from users where id = 1"), [[3, 21]]);
       } finally {
@@ -163,6 +164,41 @@ describe("workbench session", () => {
       await s.installExtension(SECOND, "ext");
       assert.deepEqual(listed(s).map((f) => f.name), ["only_second", "both"]);
       s.uninstallExtension();
+    });
+
+    test("its rule is in info().rules, marked as its; a new query tab selects it; the plan steps show its rewrite", async () => {
+      // adds a TRUE conjunct to a Filter directly on a Scan, once
+      const RULE = `export default function install(kostka) {
+  const { Filter, Scan, filter, rewritePlan } = kostka.plan;
+  const { Literal, and, conjuncts, literal } = kostka.expr;
+  kostka.rules.register({ name: "add_true", doc: "adds TRUE", apply: (plan) => rewritePlan(plan, (node) =>
+    node instanceof Filter && node.child instanceof Scan && !conjuncts(node.condition).some((c) => c instanceof Literal)
+      ? filter(node.child, and(node.condition, literal(true, "bool"))) : null) }, { before: "file_pruning" });
+}`;
+      const s = new Session(openDatabase());
+      await s.loadSample();
+      const builtIn = s.info().rules;
+      assert.deepEqual(builtIn.map((r) => [r.name, r.extension]), [
+        ["filter_pushdown", null], ["file_pruning", null], ["join_reorder", null], ["projection_pushdown", null], ["topn", null],
+      ]);
+      assert.equal(builtIn[0]?.cls, "FilterPushdown");
+      try {
+        assert.deepEqual(await s.installExtension(RULE, "ext"), { name: "ext", functions: [], rules: ["add_true"] });
+        const info = s.info();
+        assert.deepEqual(info.rules.map((r) => r.name), ["filter_pushdown", "add_true", "file_pruning", "join_reorder", "projection_pushdown", "topn"]);
+        assert.deepEqual(info.rules[1], { name: "add_true", doc: "adds TRUE", cls: null, extension: "ext" });
+        // a new query tab compiles with every rule info lists
+        const options = defaultOptions(structuredClone(info));
+        assert.ok(options.rules.includes("add_true"));
+        const { plans } = s.compile("x", "select id from users where id < 3", { rules: options.rules });
+        const steps = plans.steps.filter((t) => t.rule === "add_true");
+        assert.equal(steps.length, 1);
+        assert.ok(JSON.stringify(steps[0]?.tree).includes("AND TRUE"), "its step's plan has the TRUE conjunct");
+        assert.ok(plans.timings.some((t) => t.rule === "add_true"));
+      } finally {
+        s.uninstallExtension();
+      }
+      assert.deepEqual(s.info().rules, builtIn);
     });
   });
 });

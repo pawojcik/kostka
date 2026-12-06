@@ -49,7 +49,8 @@ test("the object is frozen: assigning to a member throws (a module is strict mod
   assert.ok(doc && upper);
   const writes: [object, string][] = [
     [kostka, "functions"], [kostka, "docs"], [kostka, "added"], [kostka.functions, "register"], [kostka.errors, "ExecutionError"],
-    [kostka.time, "DAY_US"], [doc, "doc"], [upper, "resolve"],
+    [kostka.time, "DAY_US"], [doc, "doc"], [upper, "resolve"], [kostka, "rules"], [kostka.rules, "register"],
+    [kostka.expr, "call"], [kostka.expr, "Literal"], [kostka.plan, "filter"], [kostka.plan, "Scan"],
   ];
   for (const [o, key] of writes) {
     // the cast is the point: an extension's code, its types stripped, can try this

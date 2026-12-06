@@ -1,19 +1,28 @@
 // The extension API: the one `kostka` object an extension's `install(kostka)` is
 // given, and through which it adds what it adds. It is a facade: each member is a hook
-// that already exists in the domain (the function registry, the errors, the time
-// units), gathered in one place, and `createApi(scope)` builds the object for one
-// install, whose `register` goes through that install's scope (extension.ts), so it
-// can be removed again.
+// that already exists in the domain (the function registry, the rule registry, the
+// expression and plan classes, the errors, the time units), gathered in one place, and
+// `createApi(scope)` builds the object for one install, whose `register`s go through
+// that install's scope (extension.ts), so what they add can be removed again.
 //
 // The object is frozen, all the way down, and `functions.lookup` gives a frozen copy
 // of a function, so an extension can't change a built-in or what another extension
-// sees. (`errors.ExecutionError` is the domain's own class, shared as it is.)
+// sees. The domain's own classes are shared as they are, so that `instanceof` works:
+// `errors.ExecutionError`, and the expression and plan node classes in `expr` and
+// `plan`. Their objects are immutable by contract (readonly), not frozen, since a Scan
+// holds the catalog's objects; the scope checks that a rule left its plan as it was.
+// The builders (`expr.call`, `expr.and`, `expr.literal`, `plan.filter`) check what
+// they are given, since the extension's types are gone once it is loaded, and say
+// what is wrong with an ExtensionError.
 // `kostka.docs` lists every member with its signature and doc, for the reference
 // panel; a test checks that the members and the docs agree.
 
-import { ExecutionError } from "../core/errors.ts";
-import { lookupFunction, overloads, strict, type ScalarFunction } from "../core/functions/index.ts";
-import { DAY_US } from "../core/types.ts";
+import { ExecutionError, ExtensionError } from "../core/errors.ts";
+import { Call, Cast, ColumnRef, Expr, Literal, conjuncts, isCall, refIds } from "../core/expr.ts";
+import { TypeMismatch, callOf, lookupFunction, overloads, strict, type ScalarFunction } from "../core/functions/index.ts";
+import { COLUMN_TYPES, DAY_US, fitsType, isDataType, type DataType, type Value } from "../core/types.ts";
+import { Filter, Join, PlanNode, Scan, explain, idsOf } from "../sql/plan.ts";
+import { rewritePlan, type Rule } from "../sql/optimizer/rule.ts";
 import type { ExtensionScope } from "./extension.ts";
 
 /** One member of the extension API, as the reference shows it. */
@@ -31,6 +40,28 @@ export interface Kostka {
     readonly overloads: typeof overloads;
     readonly strict: typeof strict;
     readonly lookup: (name: string) => ScalarFunction | undefined;
+  };
+  readonly rules: {
+    readonly register: (rule: Rule, options?: { readonly before?: string }) => void;
+  };
+  readonly expr: {
+    readonly ColumnRef: typeof ColumnRef;
+    readonly Literal: typeof Literal;
+    readonly Call: typeof Call;
+    readonly Cast: typeof Cast;
+    readonly isCall: typeof isCall;
+    readonly conjuncts: typeof conjuncts;
+    readonly and: (...exprs: Expr[]) => Expr;
+    readonly call: (name: string, args: readonly Expr[]) => Call;
+    readonly literal: (value: Value, type: DataType) => Literal;
+  };
+  readonly plan: {
+    readonly Filter: typeof Filter;
+    readonly Scan: typeof Scan;
+    readonly Join: typeof Join;
+    readonly filter: (child: PlanNode, condition: Expr) => Filter;
+    readonly rewritePlan: typeof rewritePlan;
+    readonly explain: typeof explain;
   };
   readonly errors: {
     readonly ExecutionError: typeof ExecutionError;
@@ -69,6 +100,34 @@ export const API_DOCS: readonly ApiDoc[] = [
     signature: "lookup(name: string): ScalarFunction | undefined",
     doc: "A frozen copy of the function registered under that name, built in or from an extension, or undefined.",
   },
+  {
+    name: "rules.register",
+    signature: "register(rule: Rule, options?: { before?: string }): void",
+    doc: "Adds an optimizer rule: { name, doc, apply }. It runs when a query is compiled, to a fixpoint, just before the built-in rule `before` names (filter_pushdown, file_pruning, join_reorder, projection_pushdown, topn), or after all of them. The name must not be a rule already. It is removed when the extension is uninstalled.",
+  },
+  { name: "expr.ColumnRef", signature: "class ColumnRef extends Expr", doc: "A column, by its id: { id, name, type }. Test a node with `e instanceof kostka.expr.ColumnRef`." },
+  { name: "expr.Literal", signature: "class Literal extends Expr", doc: "A constant: { value, type }. Build one with kostka.expr.literal." },
+  { name: "expr.Call", signature: "class Call extends Expr", doc: "A call of a function or an operator: { name, args, type }. Operators are named as in SQL, in lower case: \"=\", \"<\", \">=\", \"and\", \"like\". Build one with kostka.expr.call." },
+  { name: "expr.Cast", signature: "class Cast extends Expr", doc: "A cast of `child` to `type`: written CAST(x AS type), or added by kostka, as when a date is compared with a timestamp." },
+  { name: "expr.isCall", signature: "isCall(e: Expr, name: string): e is Call", doc: "Whether `e` is a call of the function or operator `name`." },
+  { name: "expr.conjuncts", signature: "conjuncts(e: Expr): Expr[]", doc: "The parts of `a AND b AND …`, or [e] when `e` is not an AND." },
+  { name: "expr.and", signature: "and(...exprs: Expr[]): Expr", doc: "`a AND b AND …` of one or more boolean expressions." },
+  {
+    name: "expr.call",
+    signature: "call(name: string, args: Expr[]): Call",
+    doc: "A call of a function or operator by its name, as a query would write it: the arguments are cast as SQL casts them (an int to a float, a date to a timestamp). Arguments of types the function does not take are an ExtensionError.",
+  },
+  { name: "expr.literal", signature: "literal(value: Value, type: DataType): Literal", doc: "A constant of a type: literal(3, \"int\"), literal(19737, \"date\"), literal(null, \"string\")." },
+  { name: "plan.Filter", signature: "class Filter extends PlanNode", doc: "Keeps the rows of `child` for which `condition` is true. Build one with kostka.plan.filter." },
+  { name: "plan.Scan", signature: "class Scan extends PlanNode", doc: "Reads a table's files: { table, schema }. File pruning narrows the files it reads." },
+  { name: "plan.Join", signature: "class Join extends PlanNode", doc: "Joins `left` and `right`: { left, right, how, condition }, how one of \"inner\", \"left\", \"cross\"." },
+  { name: "plan.filter", signature: "filter(child: PlanNode, condition: Expr): Filter", doc: "A new Filter of `child` by a boolean `condition` on the columns `child` outputs." },
+  {
+    name: "plan.rewritePlan",
+    signature: "rewritePlan(plan: PlanNode, fn: (node: PlanNode) => PlanNode | null): { plan, changed }",
+    doc: "Visits the plan from the top down. Where `fn` returns a node, that node takes the place of the one it was given, and the visit goes on into its children; null leaves the node as it was. Returns what a rule's apply returns.",
+  },
+  { name: "plan.explain", signature: "explain(plan: PlanNode): string", doc: "The plan as an indented tree, one node a line, with every node's columns." },
   {
     name: "errors.ExecutionError",
     signature: "new ExecutionError(message: string)",
@@ -116,6 +175,33 @@ export const API_TYPES: readonly ApiDoc[] = [
 null         any type's null`,
     doc: "Each SQL type, and the JavaScript value impl gets and returns for it.",
   },
+  {
+    name: "Rule",
+    signature: `{
+  name: string;          // lower case letters, digits and _
+  doc: string;           // one line, for the query tab's rule list
+  apply(plan: PlanNode): { plan: PlanNode; changed: boolean };
+}`,
+    doc: "What rules.register takes. apply never changes the plan it is given: it returns that plan, or a new one with the same output columns (ids, names and order) and the same rows. It runs again until it returns changed: false, at most 100 times.",
+  },
+  {
+    name: "Expr",
+    signature: `every Expr   { type: DataType; children(): Expr[]; toString(): string }
+ColumnRef    { id: number; name: string }   // id: the column's identity
+Literal      { value: Value }
+Call         { name: string; args: Expr[] }
+Cast         { child: Expr }`,
+    doc: "An expression: a tree of these nodes, immutable. Two ColumnRefs with the same id are the same column.",
+  },
+  {
+    name: "PlanNode",
+    signature: `every node   { schema: Field[]; children(): PlanNode[] }
+Field        { name: string; id: number; type: DataType }
+Filter       { child: PlanNode; condition: Expr }
+Scan         { table: string }
+Join         { left: PlanNode; right: PlanNode; how: string; condition: Expr | null }`,
+    doc: "A node of the logical plan, immutable: `schema` is its output columns, and `field.id` is the id a ColumnRef of that column has.",
+  },
 ];
 
 /** The `kostka` object for one install: what it registers goes into `scope`. */
@@ -132,10 +218,74 @@ export function createApi(scope: ExtensionScope): Kostka {
         return fn && Object.freeze({ ...fn });
       },
     },
+    rules: {
+      register: (rule: Rule, options?: { readonly before?: string }) => scope.registerRule(rule, options),
+    },
+    expr: {
+      ColumnRef, Literal, Call, Cast, isCall, conjuncts,
+      and: (...exprs: Expr[]) => and(scope.extension, exprs),
+      call: (name: string, args: readonly Expr[]) => checkedCall(scope.extension, name, args),
+      literal: (value: Value, type: DataType) => literal(scope.extension, value, type),
+    },
+    plan: {
+      Filter, Scan, Join,
+      filter: (child: PlanNode, condition: Expr) => filter(scope.extension, child, condition),
+      rewritePlan, explain,
+    },
     errors: { ExecutionError },
     time: { SECOND_US, MINUTE_US: 60 * SECOND_US, HOUR_US: 3600 * SECOND_US, DAY_US },
     docs: API_DOCS.map((d) => ({ ...d })),
   });
+}
+
+/** `kostka.expr.call`: a call of the function `name`, bound as the analyzer binds
+ * one. Arguments of the wrong types are an ExtensionError naming the call, not the
+ * TypeMismatch the analyzer turns into an error at a query's position. */
+function checkedCall(extension: string, name: unknown, args: unknown): Call {
+  const what = `kostka.expr.call(${JSON.stringify(name)}) in ${extension}`;
+  if (typeof name !== "string") throw new ExtensionError(`${what}: the name must be a string`);
+  if (!Array.isArray(args) || !args.every((a) => a instanceof Expr)) {
+    throw new ExtensionError(`${what}: the arguments must be an array of expressions (kostka.expr nodes)`);
+  }
+  const fn = lookupFunction(name);
+  if (!fn) throw new ExtensionError(`${what}: there is no function or operator ${name}`);
+  try {
+    return callOf(fn, args);
+  } catch (e) {
+    if (!(e instanceof TypeMismatch)) throw e;
+    throw new ExtensionError(`kostka.expr.call(${JSON.stringify(name)}, [${args.map((a) => a.type).join(", ")}]) in ${extension}: ${e.message}`, { cause: e });
+  }
+}
+
+/** `kostka.expr.and`: `a AND b AND …` of one or more boolean expressions. */
+function and(extension: string, exprs: readonly unknown[]): Expr {
+  const [first, ...rest] = exprs;
+  if (!(first instanceof Expr) || first.type !== "bool") {
+    throw new ExtensionError(`kostka.expr.and in ${extension}: give it one or more boolean expressions`);
+  }
+  // each further one is checked as an argument of the operator and
+  return rest.reduce<Expr>((out, e) => checkedCall(extension, "and", [out, e]), first);
+}
+
+/** `kostka.expr.literal`: a constant of a type, its value checked against the type. */
+function literal(extension: string, value: unknown, type: unknown): Literal {
+  const what = `kostka.expr.literal(${String(value)}, ${JSON.stringify(type)}) in ${extension}`;
+  if (typeof type !== "string" || !isDataType(type)) throw new ExtensionError(`${what}: the type must be one of ${COLUMN_TYPES.join(", ")}, null`);
+  if (!fitsType(value, type)) throw new ExtensionError(`${what}: the value is not a value of type ${type} (see DataType and Value)`);
+  return new Literal(value, type);
+}
+
+/** `kostka.plan.filter`: a new Filter, its child and condition checked. */
+function filter(extension: string, child: unknown, condition: unknown): Filter {
+  const what = `kostka.plan.filter in ${extension}`;
+  if (!(child instanceof PlanNode)) throw new ExtensionError(`${what}: the child must be a plan node`);
+  if (!(condition instanceof Expr) || condition.type !== "bool") throw new ExtensionError(`${what}: the condition must be a boolean expression`);
+  const ids = idsOf(child);
+  const missing = [...refIds(condition)].filter((id) => !ids.has(id));
+  if (missing.length) {
+    throw new ExtensionError(`${what}: the condition ${condition.toString()} uses columns its child does not output (ids ${missing.join(", ")})`);
+  }
+  return new Filter(child, condition);
 }
 
 /** `o`, with it and every plain object and array in it frozen. Functions and classes

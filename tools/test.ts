@@ -69,6 +69,7 @@ export const SLOW_FILES: ReadonlyMap<string, number> = new Map([
   ["test/engines/kostka/worker/worker.test.ts", 2.7],
   ["test/sql/compiler.test.ts", 2.6],
   ["test/extend/extension.test.ts", 2.5],
+  ["test/extend/rules.test.ts", 2.5],
   ["test/core/functions.test.ts", 2.4],
   ["test/storage/writer.test.ts", 2.2],
   ["test/sql/names.test.ts", 2.1],
