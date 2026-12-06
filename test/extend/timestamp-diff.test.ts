@@ -42,7 +42,7 @@ const failedOwn = (results: readonly CheckResult[], step: number) => results.fil
 const failures = (results: readonly CheckResult[]) => results.filter((r) => r.status === "failed").map((r) => `${r.check}: ${r.status === "failed" ? r.message : ""}`);
 
 test("the tutorial is listed, and names files that exist", () => {
-  assert.deepEqual(TUTORIALS, [T]);
+  assert.ok(TUTORIALS.includes(T));
   assert.equal(T.steps.length, 3);
   for (const name of [T.starter, ...T.steps.map((s) => s.solution)]) file(name);
   assert.deepEqual(T.steps.map((s) => s.checks.length), [4, 3, 5]);

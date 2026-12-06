@@ -29,6 +29,9 @@ import type { JoinStrategy } from "../engines/kostka/engine.ts";
 
 // the types an extension's code names: `import type { JoinStrategy } from "kostka"`
 export type { JoinInfo, JoinStrategy } from "../engines/kostka/engine.ts";
+export type { ColumnRef, Expr } from "../core/expr.ts";
+export type { DataType, Value } from "../core/types.ts";
+export type { PlanNode } from "../sql/plan.ts";
 
 /** One member of the extension API, as the reference shows it. */
 export interface ApiDoc {

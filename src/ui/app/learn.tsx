@@ -7,10 +7,11 @@
 //
 // The checks run in a check worker the page stops after 20 s (checks-client.ts), so
 // code that never ends can't hang the page. Code whose checks passed can be
-// installed into the engine's worker (the Session's installExtension), where its
-// functions work in every query tab. Nothing can stop code there, so the page
-// installs only code that passed its last run: on "Try it in a query", and at load
-// (installSavedCode), from what learn-state.ts kept in localStorage.
+// installed into the engine's worker (the Session's installExtension), where what it
+// adds (its functions and rules) works in every query tab. Nothing can stop code
+// there, so the page installs only code that passed its last run: on "Try it in a
+// query", and at load (installSavedCode), from what learn-state.ts kept in
+// localStorage.
 
 import { useEffect, useRef } from "preact/hooks";
 import { CodeEditor, type LineError } from "../editor.ts";
@@ -296,7 +297,7 @@ function TutorialPage({ p }: { p: Page }) {
           </div>
           {p.running && <Spinner>Running step {p.step}'s checks, and every earlier step's…</Spinner>}
           {results && <Results results={results} step={p.step} />}
-          {status === "passed" && last && p.state.lastRunPassed && <p class="note">You have finished this tutorial: your function works in queries on every engine once you click Try it in a query.</p>}
+          {status === "passed" && last && p.state.lastRunPassed && <p class="note">You have finished this tutorial: your code works in queries on every engine once you click Try it in a query.</p>}
         </section>
         {p.reference && <Reference />}
       </div>

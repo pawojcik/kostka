@@ -53,6 +53,7 @@ export const SLOW_FILES: ReadonlyMap<string, number> = new Map([
   ["test/engines/spark/execution.test.ts", 16.4],
   ["test/extend/timestamp-diff.test.ts", 8.0],
   ["test/api/sql-vs-sqlite.test.ts", 7.3],
+  ["test/extend/pruning-ranges.test.ts", 6.9],
   ["test/engines/spark/planner.test.ts", 7.0],
   ["test/execution/metrics.test.ts", 6.8],
   ["test/ui/session.test.ts", 6.4],

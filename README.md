@@ -1794,8 +1794,9 @@ The starter and the solutions are source text for the loader, not modules any
 bundle imports. The tests read them from disk, and `npm run build` copies them to
 `docs/tutorials/<id>/` for the workbench to fetch. They are type checked like the
 rest: `tsconfig.json` maps `"kostka"` (the `import type { Kostka }` the reader
-writes) to `extend/api.ts`, and leaves out `starter.ts`, which is unfinished on
-purpose.
+writes) to `extend/api.ts`, which also exports the types an extension names
+(`Expr`, `ColumnRef`, `PlanNode`, `Value`, `DataType`, `JoinStrategy`,
+`JoinInfo`), and leaves out `starter.ts`, which is unfinished on purpose.
 
 The reader's code is one file that carries over from step to step. A step may add
 starter code of its own, such as a stub of the function the step is about:
@@ -1837,6 +1838,32 @@ its midnight), the unit's case, an unknown unit (an `ExecutionError` listing the
 units) and a query over a table of trips, on both engines. Its tests check that
 each step's checks fail on the step's starter code and pass on its solution, and
 that each check fails on a copy of the solution broken the way the check is about.
+
+The tutorial **"Skip files: predicates the statistics can use"**
+(`tutorials/pruning-ranges/`) has the reader write one optimizer rule,
+`pruning_ranges`, registered before `file_pruning`. File pruning reads only a column
+compared with a literal, so `date_trunc('day', ts) = date '2024-01-15'` reads every
+file. For each conjunct of a Filter directly above a Scan that it understands, the
+rule adds an implied range on the plain column, a range that holds for every row
+the conjunct holds for, and keeps the conjunct, so the rows can't change: here
+`ts >= TIMESTAMP '2024-01-15 00:00:00' AND ts < TIMESTAMP '2024-01-16 00:00:00'`.
+Step 1 has `date_trunc(unit, c) = L` (on a date or timestamp column) and
+`to_date(c) = L`, and the fixpoint: the rule adds only what the filter does not
+have yet, compared by `toString()`. The starter gives `unitAround(us, unit)`, the
+start of a unit and of the next one. Step 2 has `c LIKE 'prefix%'`: the range from
+the prefix to the prefix with its last code point increased (U+10FFFF is dropped
+first; an empty prefix adds nothing). Step 3 has `<`, `<=`, `>` and `>=`, the
+literal on the left, and a filter that keeps no row (an `=` with a literal that is
+not the start of a unit, or a comparison with null), next to which the rule adds
+`c = NULL`, which file pruning skips every file for; and it leaves conjuncts inside
+OR and NOT, and `<>`, alone. Its checks query two tables in sorted order across 8
+small files each (`rides`, with timestamps and dates, and `words`). Each case runs
+on both engines, with the rule and without it, against SQLite (which gets its own
+version of the WHERE clause, LIKE written as GLOB, since SQLite's LIKE ignores
+case), and checks which files the scan keeps: those whose min/max can hold a value
+in the case's range, or none, or all of them. Its tests also check that with the
+reference solution `date_trunc('day', pickup_time) = date '2024-01-15'` reads at
+most 2 of the NYC taxi trips' 13 files.
 
 ## Workbench (`ui/`, built into `docs/`)
 
@@ -2061,6 +2088,10 @@ What the local tier cuts:
   and a scan of more than one file.
 - The timestamp_diff tutorial: two copies of the solution broken the way a check is
   about (the month rule, an unknown unit), not one for each of the 12 checks.
+- The pruning_ranges tutorial: step 1's starter and one broken copy (a rule that
+  skips a filter with several conjuncts), not every step's starter and solution
+  and a copy for each of the 13 checks; the rule with no fixpoint guard and the NYC
+  taxi trips (loading them takes about 9 s) run in the full tier only.
 - These files run only in the full tier, each saying why in its first comment: their
   setup alone (generating or loading the tables, and copying them into SQLite) takes
   too much of the minute: `test/loaders/tpcds.test.ts` (about 50 s),
