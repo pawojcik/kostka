@@ -1,6 +1,6 @@
 # Intermediate tutorials: predicates that skip files, and a range join
 
-- **Status:** In progress
+- **Status:** Done (2026-12-06)
 - **Affects:** `src/extend/` (`api.ts`, `extension.ts`, `tutorial.ts`, new
   tutorials under `tutorials/`), `src/sql/optimizer/rule.ts` and `rules.ts`,
   `src/api/query.ts`, `src/engines/kostka/physical/` (`planner.ts`, a new operator),

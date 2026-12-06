@@ -8,11 +8,11 @@ group of them that one general rule covers becomes a principle in `AGENTS.md`.
 ### A worktree agent can't write files in the main checkout
 
 - **Kind:** planning
-- **Score:** 24.48 (2026-12-05)
+- **Score:** 29.29 (2026-12-06)
 - **Seen:** 2026-11-28, 2026-11-29 ×6, 2026-12-02 ×3, 2026-12-03 ×6, 2026-12-04 ×4,
-  2026-12-04, 2026-12-05 ×4
+  2026-12-04, 2026-12-05 ×4, 2026-12-06 ×5
 - **Projects:** nodes-as-machines, fast-local-tests, coordinator-tla-model,
-  node-workers-prefetch, extend-kostka
+  node-workers-prefetch, extend-kostka, intermediate-tutorials
 - **Do:** an implementor or reviewer in a worktree that the guard refuses a write to
   the main checkout writes its Log entry (and any new wording of a criterion) to a
   scratchpad file and names it in its report (`log:`); the orchestrator pastes it in.
@@ -22,11 +22,11 @@ group of them that one general rule covers becomes a principle in `AGENTS.md`.
 ### The worktree guard refuses some shell commands
 
 - **Kind:** gotcha
-- **Score:** 14.81 (2026-12-05)
+- **Score:** 17.70 (2026-12-06)
 - **Seen:** 2026-11-29, 2026-12-01, 2026-12-02, 2026-12-03 ×3, 2026-12-04 ×6,
-  2026-12-05 ×3
+  2026-12-05 ×3, 2026-12-06 ×3
 - **Projects:** nodes-as-machines, fast-local-tests, coordinator-tla-model,
-  node-workers-prefetch, extend-kostka
+  node-workers-prefetch, extend-kostka, intermediate-tutorials
 - **Do:** run each git command in its own call, without `git -C`, `git add -A`, `&&`
   or `;` chains; put any script (Python, a CDP script) in a file and run it, rather
   than a heredoc (the guard refuses heredocs holding `${...}`, `$(...)`, `'` or
@@ -34,12 +34,14 @@ group of them that one general rule covers becomes a principle in `AGENTS.md`.
   (`pgrep -x java`), never `pkill -f` (it kills the agent's own shell). A command
   that mixes git with any other command is refused as a whole, and an edit in it is
   lost without notice: never put an edit and a git call in one command, and check
-  `git diff` after an edit made through the shell.
+  `git diff` after an edit made through the shell. The guard refuses a heredoc
+  holding `${` even when it only edits files: put the script in the worktree's
+  `.cache/`.
 
 ### Node, npx and Java are not on PATH, and agents can't install packages
 
 - **Kind:** gotcha
-- **Score:** 9.59 (2026-12-05)
+- **Score:** 9.51 (2026-12-06)
 - **Seen:** 2026-11-28 ×2, 2026-11-29 ×6, 2026-12-01, 2026-12-04
 - **Projects:** nodes-as-machines, coordinator-tla-model, extend-kostka
 - **Do:** run the type check, tests and build with
@@ -53,10 +55,23 @@ group of them that one general rule covers becomes a principle in `AGENTS.md`.
   task branch carries the `package.json` change; installing in a worktree replaces
   its `node_modules` link with a folder of its own).
 
+### Edited paragraphs are left wrapped badly
+
+- **Kind:** gotcha
+- **Score:** 7.82 (2026-12-06)
+- **Seen:** 2026-11-28, 2026-12-01, 2026-12-02, 2026-12-04 ×3, 2026-12-05, 2026-12-06
+- **Projects:** nodes-as-machines, fast-local-tests, coordinator-tla-model,
+  node-workers-prefetch, extend-kostka, intermediate-tutorials
+- **Do:** after any edit to a paragraph or comment, rewrap the whole of it to the
+  file's width, run `npm run lint:prose -- main` (it checks the lines changed since
+  `main`), and read `git diff` for split lines, split code spans and stray blank
+  lines. A line far shorter than its neighbours in the middle of a paragraph is a
+  missed rewrap.
+
 ### No browser tool for agents; headless Chromium over CDP works
 
 - **Kind:** gotcha
-- **Score:** 7.88 (2026-12-05)
+- **Score:** 7.82 (2026-12-06)
 - **Seen:** 2026-11-29 ×2, 2026-12-04 ×4, 2026-12-05 ×2
 - **Projects:** nodes-as-machines, node-workers-prefetch, extend-kostka
 - **Do:** check the workbench with headless `chromium --remote-debugging-port` and a
@@ -69,22 +84,30 @@ group of them that one general rule covers becomes a principle in `AGENTS.md`.
   (`.cm-content`'s `cmTile.view.state.doc`): CodeMirror draws only the lines in view.
   The CDP port can take 10 s to open on the Pi.
 
-### Edited paragraphs are left wrapped badly
+### The Pi's test runs are limited by memory, and drift as tests are added
 
 - **Kind:** gotcha
-- **Score:** 6.87 (2026-12-05)
-- **Seen:** 2026-11-28, 2026-12-01, 2026-12-02, 2026-12-04 ×3, 2026-12-05
-- **Projects:** nodes-as-machines, fast-local-tests, coordinator-tla-model,
-  node-workers-prefetch, extend-kostka
-- **Do:** after any edit to a paragraph or comment, rewrap the whole of it to the
-  file's width, run `npm run lint:prose -- main` (it checks the lines changed since
-  `main`), and read `git diff` for split lines, split code spans and stray blank
-  lines.
+- **Score:** 6.95 (2026-12-06)
+- **Seen:** 2026-12-04 ×2, 2026-12-05 ×2, 2026-12-06 ×3
+- **Projects:** node-workers-prefetch, extend-kostka, intermediate-tutorials
+- **Do:** run at most 2 test processes at once on the Pi; state a time only from 3
+  runs in a row, as a range (it moves by 5-20 s with free memory). When a task adds a
+  test file or a slow case, time it alone and add it to `SLOW_FILES` in
+  `tools/test.ts` if it takes over 2 s; the orchestrator times `npm test` after
+  merges that add tests. A task that adds a test file over 2 s chooses which of its
+  cases the local tier keeps (`pick`), and one that loads generated data uses the
+  smallest scale whose plan still reaches its rules (SSB 0.01 takes 5 s here, TPC-DS
+  0.01 25 s). The time follows free memory and heat more than the work: measure a
+  change by the tests' summed `duration_ms` in one process (`--test-isolation=none`),
+  then confirm with 3 runs. A tutorial's checks cost per query (compile and run), so
+  cut queries and files, and load shared data (`loadSample`, 0.56 s) once per file. A
+  task that adds a tutorial or a test file with many queries times `npm test` before
+  and after and keeps it under a minute itself.
 
 ### Run the local tier here; the full tier runs on CI
 
 - **Kind:** gotcha
-- **Score:** 5.72 (2026-12-05)
+- **Score:** 5.68 (2026-12-06)
 - **Seen:** 2026-11-28, 2026-11-29 ×5
 - **Projects:** nodes-as-machines, fast-local-tests
 - **Do:** run `npm run test:changed` while you work and
@@ -98,7 +121,7 @@ group of them that one general rule covers becomes a principle in `AGENTS.md`.
 ### TLA+ and TLC don't behave as you'd guess
 
 - **Kind:** gotcha
-- **Score:** 4.91 (2026-12-05)
+- **Score:** 4.87 (2026-12-06)
 - **Seen:** 2026-12-01, 2026-12-03 ×4
 - **Projects:** coordinator-tla-model
 - **Do:** in an action, write `IF c THEN TRUE ELSE e` instead of `c \/ e` when `e` is
@@ -110,10 +133,24 @@ group of them that one general rule covers becomes a principle in `AGENTS.md`.
   enabled (a stop below its limit) hides a deadlock, so only a liveness property
   shows a stuck run there; `kill -3` the java process shows where TLC stalls.
 
+### The golden fixture breaks on any change to simulated time, and has no recorder
+
+- **Kind:** gotcha
+- **Score:** 4.85 (2026-12-06)
+- **Seen:** 2026-11-28 ×2, 2026-12-04 ×2, 2026-12-06
+- **Projects:** nodes-as-machines, node-workers-prefetch, intermediate-tutorials
+- **Do:** when a change moves simulated time on purpose, expect
+  `test/api/golden.test.ts` to fail, check that only the times changed (mask the
+  numbers and compare), and record the fixture again; a new setting that changes time
+  gets entries keyed apart (`<key> · 2 cores`), and the old ones must stay unchanged.
+  A plan that changes time should say so in the task. A change to what an operator
+  charges in the cost model moves time too; compare digests made with the times
+  masked, from the old code and the new.
+
 ### A worktree starts from the pushed main, not the local one
 
 - **Kind:** planning
-- **Score:** 4.77 (2026-12-05)
+- **Score:** 4.73 (2026-12-06)
 - **Seen:** 2026-11-28, 2026-11-29 ×4
 - **Projects:** nodes-as-machines
 - **Do:** an implementor checks `git log` first and fast-forwards its empty branch to
@@ -123,7 +160,7 @@ group of them that one general rule covers becomes a principle in `AGENTS.md`.
 ### A sentence about the code says no more and no less than the code
 
 - **Kind:** review
-- **Score:** 4.00 (2026-12-05)
+- **Score:** 3.97 (2026-12-06)
 - **Seen:** 2026-12-05 ×4
 - **Projects:** extend-kostka
 - **Do:** reread each sentence and comment you changed against the code before you
@@ -131,25 +168,10 @@ group of them that one general rule covers becomes a principle in `AGENTS.md`.
   "both" where one does, an "it" that names the wrong thing. Code you move keeps its
   comments.
 
-### The Pi's test runs are limited by memory, and drift as tests are added
-
-- **Kind:** gotcha
-- **Score:** 3.98 (2026-12-05)
-- **Seen:** 2026-12-04 ×2, 2026-12-05 ×2
-- **Projects:** node-workers-prefetch, extend-kostka
-- **Do:** run at most 2 test processes at once on the Pi; state a time only from 3
-  runs in a row, as a range (it moves by 5-20 s with free memory). When a task adds a
-  test file or a slow case, time it alone and add it to `SLOW_FILES` in
-  `tools/test.ts` if it takes over 2 s; the orchestrator times `npm test` after
-  merges that add tests. A task that adds a test file over 2 s chooses which of its
-  cases the local tier keeps (`pick`), and one that loads generated data uses the
-  smallest scale whose plan still reaches its rules (SSB 0.01 takes 5 s here, TPC-DS
-  0.01 25 s).
-
 ### TLC on this machine: measure states, and run one at a time
 
 - **Kind:** gotcha
-- **Score:** 3.92 (2026-12-05)
+- **Score:** 3.89 (2026-12-06)
 - **Seen:** 2026-12-01, 2026-12-03 ×3
 - **Projects:** coordinator-tla-model, node-workers-prefetch
 - **Do:** TLC does about 25-35k distinct states a minute here for safety and about 6k
@@ -160,22 +182,10 @@ group of them that one general rule covers becomes a principle in `AGENTS.md`.
   configuration's progress in `.cache/tla/<name>.out` (CI prints it only when a check
   fails or is stopped).
 
-### The golden fixture breaks on any change to simulated time, and has no recorder
-
-- **Kind:** gotcha
-- **Score:** 3.88 (2026-12-05)
-- **Seen:** 2026-11-28 ×2, 2026-12-04 ×2
-- **Projects:** nodes-as-machines, node-workers-prefetch
-- **Do:** when a change moves simulated time on purpose, expect
-  `test/api/golden.test.ts` to fail, check that only the times changed (mask the
-  numbers and compare), and record the fixture again; a new setting that changes time
-  gets entries keyed apart (`<key> · 2 cores`), and the old ones must stay unchanged.
-  A plan that changes time should say so in the task.
-
 ### /tmp on this machine is a small tmpfs, and it fills up
 
 - **Kind:** gotcha
-- **Score:** 2.98 (2026-12-05)
+- **Score:** 2.95 (2026-12-06)
 - **Seen:** 2026-12-04 ×3
 - **Projects:** node-workers-prefetch
 - **Do:** put TLC state (`-metadir`, `-Djava.io.tmpdir`), browser profiles and other
@@ -186,7 +196,7 @@ group of them that one general rule covers becomes a principle in `AGENTS.md`.
 ### What outside code or the page gets from a module is chosen on purpose
 
 - **Kind:** review
-- **Score:** 2.00 (2026-12-05)
+- **Score:** 1.98 (2026-12-06)
 - **Seen:** 2026-12-05 ×2
 - **Projects:** extend-kostka
 - **Do:** a facade hands code outside kostka frozen copies, never the domain's own
@@ -198,7 +208,7 @@ group of them that one general rule covers becomes a principle in `AGENTS.md`.
 ### node:sqlite binds numbers as doubles; the locale writes decimal commas
 
 - **Kind:** gotcha
-- **Score:** 2.00 (2026-12-05)
+- **Score:** 1.98 (2026-12-06)
 - **Seen:** 2026-12-05 ×2
 - **Projects:** extend-kostka
 - **Do:** declare a reference table's columns with their SQLite types (`integer`)
@@ -208,7 +218,7 @@ group of them that one general rule covers becomes a principle in `AGENTS.md`.
 ### Trace validation finds ordering bugs the unit tests miss
 
 - **Kind:** gotcha
-- **Score:** 1.98 (2026-12-05)
+- **Score:** 1.97 (2026-12-06)
 - **Seen:** 2026-12-04 ×2
 - **Projects:** node-workers-prefetch
 - **Do:** after a change to the coordinator or the workers, let CI run
@@ -219,7 +229,7 @@ group of them that one general rule covers becomes a principle in `AGENTS.md`.
 ### A known bug hides every later violation of its configuration
 
 - **Kind:** planning
-- **Score:** 1.97 (2026-12-05)
+- **Score:** 1.95 (2026-12-06)
 - **Seen:** 2026-12-03 ×2
 - **Projects:** coordinator-tla-model
 - **Do:** TLC stops at the first violation; when a configuration has a known bug, add
@@ -230,7 +240,7 @@ group of them that one general rule covers becomes a principle in `AGENTS.md`.
 ### `node --test` wants files and its options first; a dev server can keep its port
 
 - **Kind:** gotcha
-- **Score:** 1.93 (2026-12-05)
+- **Score:** 1.92 (2026-12-06)
 - **Seen:** 2026-11-29, 2026-12-02
 - **Projects:** nodes-as-machines, fast-local-tests
 - **Do:** pass test files, not a directory, to `node --test`, and put its options
@@ -241,19 +251,19 @@ group of them that one general rule covers becomes a principle in `AGENTS.md`.
 ### An interrupted task leaves partial work that may be wrong
 
 - **Kind:** planning
-- **Score:** 1.90 (2026-12-05)
+- **Score:** 1.89 (2026-12-06)
 - **Seen:** 2026-11-28, 2026-11-29
 - **Projects:** nodes-as-machines
 - **Do:** when resuming, read the task files' status and Log to see where it stopped;
   treat a worktree's uncommitted changes as a draft: read the diff, and run the whole
   suite before building on it.
 
-### Every piece of runnable data a change adds gets a test that runs it
+### `rewritePlan` descends into the node its function returns
 
-- **Kind:** review
-- **Score:** 1.00 (2026-12-05)
-- **Seen:** 2026-12-05
-- **Projects:** extend-kostka
-- **Do:** when a change adds data that can run (an example query per step, a starter
-  per step), a test loops over every item and runs it, and asserts the loop reached
-  each one.
+- **Kind:** gotcha
+- **Score:** 1.00 (2026-12-06)
+- **Seen:** 2026-12-06
+- **Projects:** intermediate-tutorials
+- **Do:** a rule that adds a node above another (a Filter over a Scan) matches the
+  parent that holds it: `rewritePlan` visits the children of what `fn` returns, so
+  wrapping the child recurses until the stack overflows.

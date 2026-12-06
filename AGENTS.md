@@ -51,9 +51,10 @@ Every change is planned and run as work in `work/<name>/`:
 - `plan-tasks`: split a project's spec into `tasks/NN-<slug>.md`, each with one goal
   and falsifiable acceptance criteria, depending on each other as a DAG.
 - A plan states a number (a count, a time target, the step at which a run shows an
-  event, the size of a model's instance) or a remedy only after checking how the code
-  derives it, or running and measuring it: when a spec sets a target, its first task
-  measures before the plan names the fixes.
+  event, the size of a model's instance), how a change shows in simulated time (what
+  each operator involved charges in `core/cost.ts`), or a remedy only after checking
+  how the code derives it, or running and measuring it: when a spec sets a target,
+  its first task measures before the plan names the fixes.
 - `run-project`: the orchestrator. It runs implementors (`implement-task`) in their
   own worktrees and fresh reviewers (`review-task`) until each task is approved, with
   no human approval, and keeps notes in the task files, `stats.md` and
@@ -143,7 +144,9 @@ read the ones that concern it.
   reaches every case it is meant for. A test can't pass vacuously: it asserts that
   its setup reached the case (a lookup found something, the plan has the shape the
   rule needs, a broken copy loads and passes every other check), matches words as
-  whole words, and moves a fake clock past every limit, so a broken rule fails it
+  whole words, asserts literal expected values rather than ones the code under test
+  computed, runs every item of runnable data a change adds (each example, each
+  starter), and moves a fake clock past every limit, so a broken rule fails it
   rather than hangs it. Each new public function, method and state field has a unit
   test of its branches, not only a run of the simulation. The same goes for a model's
   property, its instances and a trace that must be rejected: break the rule in a
