@@ -93,7 +93,7 @@ function compileOptions(q: Query) {
   const o = q.options;
   const settings = o.engine === "spark"
     ? { broadcastThreshold: o.spark.broadcastThreshold, shufflePartitions: o.spark.shufflePartitions, maxTaskFailures: o.spark.maxTaskFailures, executorsPerNode: o.spark.executorsPerNode, slotsPerExecutor: o.spark.slotsPerExecutor }
-    : { shufflePartitions: o.planner.shufflePartitions, joinStrategy: o.planner.joinStrategy, runtimeFilters: o.planner.runtimeFilters };
+    : { shufflePartitions: o.planner.shufflePartitions, joinStrategy: o.planner.joinStrategy, runtimeFilters: o.planner.runtimeFilters, indexedJoins: o.planner.indexedJoins };
   return { engine: o.engine, rules: o.rules, cluster: o.cluster, settings };
 }
 
@@ -204,7 +204,7 @@ function Controls({ q }: { q: Query }) {
   const kb = (b: number) => (b < 0 ? "off" : b >= 1 << 30 ? `${b / (1 << 30)} GB` : b >= 1 << 20 ? `${b / (1 << 20)} MB` : `${b / 1024} KB`);
   const engineSummary = isSpark
     ? `Spark-style · ${executors} executor${executors === 1 ? "" : "s"} × ${slotsPerExecutor} slot${slotsPerExecutor === 1 ? "" : "s"}, broadcast ≤ ${kb(o.spark.broadcastThreshold)}, ${parts} shuffle partitions`
-    : `kostka · ${workers} worker${workers === 1 ? "" : "s"}, ${o.planner.joinStrategy} joins, ${parts} partitions${o.planner.runtimeFilters ? ", runtime filters" : ""}`;
+    : `kostka · ${workers} worker${workers === 1 ? "" : "s"}, ${o.planner.joinStrategy} joins, ${parts} partitions${o.planner.runtimeFilters ? ", runtime filters" : ""}${o.planner.indexedJoins ? "" : ", no join strategies"}`;
   const size = (mb: number) => (mb < 1 ? `${mb * 1024} KB` : mb >= 1024 ? `${mb / 1024} GB` : `${mb} MB`);
   const sel = (label: string, value: string | number, options: [string | number, string][], onChange: (v: string) => void) => (
     <label class="field">{label}
@@ -268,6 +268,8 @@ function Controls({ q }: { q: Query }) {
                 {sel("", o.planner.shufflePartitions, [["auto", `auto (2 × workers = ${2 * workers})`], ...[1, 2, 4, 8, 16, 32].map((m) => [m, String(m)] as [number, string])], (v) => set(() => (o.planner.shufflePartitions = v === "auto" ? "auto" : Number(v))))}</span></div>
               <label class="rule" data-tour="runtime-filters"><input type="checkbox" checked={o.planner.runtimeFilters} onChange={(e) => set(() => (o.planner.runtimeFilters = (e.target as HTMLInputElement).checked))} />
                 <span><b>runtime filters</b><span class="doc">When a hash join's build pipeline is done, its keys skip probe-side files whose statistics miss them, and drop probe rows that cannot match right after the scan.</span></span></label>
+              <label class="rule"><input type="checkbox" checked={o.planner.indexedJoins} onChange={(e) => set(() => (o.planner.indexedJoins = (e.target as HTMLInputElement).checked))} />
+                <span><b>join strategies</b><span class="doc">A join with no equality between its sides asks the join strategies extensions added (the Learn tab), and runs as IndexedProbe with the first that applies. Off, it is always a nested loop.</span></span></label>
             </div>
           </section>
           )}

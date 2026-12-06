@@ -436,7 +436,8 @@ root               ResultSink
 
 kostka's settings (a query's `settings`; `planner` is their old name, still accepted)
 are the planner's: `shufflePartitions` (N, or the default "auto": 2 × workers),
-`joinStrategy` (auto, broadcast, shuffle) and `runtimeFilters` (on). The engine
+`joinStrategy` (auto, broadcast, shuffle), `runtimeFilters` (on) and `indexedJoins`
+(on: a join with no equality keys asks the join strategies, below). The engine
 checks them when the query starts: an unknown setting or value fails with a
 KostkaError. kostka runs one worker on each node, so the plan is made for as many
 workers as nodes. A new logical node is supported by `registerPlanner(kind, fn)`.
@@ -453,8 +454,9 @@ optimizer's row estimates and the number of workers. The plan must be JSON data
 (else an `ExtensionError` naming the strategy); it is copied, frozen, into an
 `IndexedProbeOp`, and the build side is broadcast as for any join with no keys. With
 no strategy registered, or none that applies, the plan is as it was. Joins with keys
-never ask. Strategies come from extensions (`kostka.joins.register`); the
-Spark-style engine does not use them.
+never ask, and with the setting `indexedJoins` off no join does, so the same query
+can be compared with the nested loop. Strategies come from extensions
+(`kostka.joins.register`); the Spark-style engine does not use them.
 
 ### Operators (`operator.ts`)
 
@@ -1782,8 +1784,9 @@ data in the repository: a folder under `extend/tutorials/` (listed in
 - `tutorial.ts`: the `Tutorial` (`extend/tutorial.ts`): its steps, each with a
   title, instructions, the API members it uses, its checks, the file of its
   reference solution, and an example query over the NYC taxi tables that uses what
-  the step built (the Learn tab's "Try it in a query" opens it); and the tables the
-  checks query;
+  the step built (the Learn tab's "Try it in a query" opens it); the tables the
+  checks query; and the tutorial's example tables (`exampleTables`, in the same
+  shape), which the examples query besides the taxi tables;
 - `starter.ts`: the code the reader starts from;
 - `solution-1.ts`, `solution-2.ts`, …, `solution.ts`: the reference solution as it
   is after each step (`solution.ts` after the last one). A later step may change
@@ -1865,6 +1868,30 @@ in the case's range, or none, or all of them. Its tests also check that with the
 reference solution `date_trunc('day', pickup_time) = date '2024-01-15'` reads at
 most 2 of the NYC taxi trips' 13 files.
 
+The tutorial **"A range join"** (`tutorials/range-join/`) has the reader write one
+join strategy, `range_join`, for a condition that puts a column x of the probe side
+between two columns of the build side: a lower bound `lo <= x` (or `<`) and an
+upper bound `x <= hi` (or `<`), written either way round (`BETWEEN` arrives as such
+a pair), with any other conjuncts beside them. Step 1 has `plan` find the range and
+return the positions of x, lo and hi and whether each bound is inclusive, or null
+when there is no range; the starter's `build` and `probe` give every row, so the
+rows are right from the start. Step 2 has `build` sort the rows with no null bound
+by lo and record the widest interval, and `probe` find by binary search the rows
+whose lo holds and walk back while lo is at least x minus the widest width, giving
+the rows whose hi holds. Step 3 has `plan` keep the nested loop (return null) when,
+by the estimates and the cost model's constants, the index costs more: `workers × n
+× 6 log2 n + m × (6 log2 n + 3 × nodes)` against `m × n × 3 × nodes`, for m probe
+rows, n build rows and a condition of that many nodes. Its checks run joins of
+`events` with three tables of intervals on kostka's engine, compare their rows with
+SQLite (inner and left joins, overlapping intervals, null bounds, inclusive and
+exclusive bounds) and look at which operator ran; two of step 2's count the
+candidates against the pairs that match, and one compares the simulated time with
+the nested loop's (`indexedJoins` off), under the cost model with no IO cost. The
+examples join the NYC taxi trips with the tutorial's own table `slots`, the 2,976
+15-minute slots of January 2024. Its tests also check that with the reference
+solution that join gives the nested loop's rows in under a fifth of its simulated
+time.
+
 ## Workbench (`ui/`, built into `docs/`)
 
 A single page; the engine runs in a **Web Worker** so loads and queries never block
@@ -1875,7 +1902,8 @@ not available (another tab holds it, a private window) everything is in memory.
   data (`info`: storage, engines (with their kinds of step), rules (an extension's
   with its name), cluster options, types, generators, TPC-DS scales, examples,
   functions; `schema` for completion), tables (`tables`, `table` at any version,
-  create, drop, revert, settings), loaders with progress events, and queries:
+  create, drop, revert, settings, and `createMissingTables(tables)` for a tutorial's
+  example tables), loaders with progress events, and queries:
   `check(sql)` (parse and analyze for the editor), `compile`, `step(from)` (the next
   step after `from`, running the simulation only when that step has not happened
   yet), `next(from)` (the next step where a unit ran, by the engine's `unitSteps`:
@@ -1927,7 +1955,9 @@ not available (another tab holds it, a private window) everything is in memory.
   a step's checks pass: Next step, and Try it in a query, which installs the code
   into the engine's worker (`installExtension`), asks for `info` again (so completion
   offers the new functions with their signatures), loads the NYC taxi tables if they
-  are missing, and opens the step's example in a new query tab. Reset step puts back
+  are missing, creates the tutorial's example tables that are missing (the Session's
+  `createMissingTables`, which leaves a table of that name that exists as it is),
+  and opens the step's example in a new query tab. Reset step puts back
   the code the step started with, after a confirmation; Show solution shows the
   step's reference solution, read only, beside the reader's code; Reference lists the
   members of the `kostka` object (`kostka.docs`) and the types they take
@@ -1971,10 +2001,11 @@ not available (another tab holds it, a private window) everything is in memory.
   query: the SQL, the options to compile with: the **engine** ("kostka (pipelines)"
   or "Spark-style (stages and tasks)"), then five groups (optimizer rules, all of
   them selected in a new tab, an extension's marked with its name; the engine's own
-  settings: for kostka, join distribution, shuffle partitions, runtime filters; for
-  Spark, executors per node, slots per executor, the broadcast threshold, shuffle
-  partitions and max task failures; cluster: nodes, cores per node, memory, disk, IO
-  speeds; data flow: batch and split size; simulation: CPU time), Compile / Step /
+  settings: for kostka, join distribution, shuffle partitions, runtime filters and
+  join strategies (`indexedJoins`); for Spark, executors per node, slots per
+  executor, the broadcast threshold, shuffle partitions and max task failures;
+  cluster: nodes, cores per node, memory, disk, IO speeds; data flow: batch and split
+  size; simulation: CPU time), Compile / Step /
   Next split (Next task) / Wave / Finish / Run, a history slider over every step, a
   banner saying what the step shown did, and views: plan (as a tree joined by lines,
   by stage: the analyzed plan, then the plan after each rule; a rule that changed
@@ -2092,6 +2123,11 @@ What the local tier cuts:
   skips a filter with several conjuncts), not every step's starter and solution
   and a copy for each of the 13 checks; the rule with no fixpoint guard and the NYC
   taxi trips (loading them takes about 9 s) run in the full tier only.
+- The range_join tutorial: step 1's starter and one broken copy (no walk back over
+  overlapping intervals), not every step's starter and solution and a copy for each
+  of the 10 checks; the example join with the reference solution on 100 made-up
+  trips with no IO cost, not on a day of the NYC taxi trips (14 s as a nested loop),
+  and the steps' examples on 6,000 made-up trips, not on the NYC taxi trips.
 - These files run only in the full tier, each saying why in its first comment: their
   setup alone (generating or loading the tables, and copying them into SQLite) takes
   too much of the minute: `test/loaders/tpcds.test.ts` (about 50 s),

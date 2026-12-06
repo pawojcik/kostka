@@ -12,6 +12,7 @@ export const TIMESTAMP_DIFF: Tutorial = {
   summary: "Write timestamp_diff(unit, start, end), the whole units between two timestamps, and use it in queries on both engines.",
   starter: "starter.ts",
   tables: TABLES,
+  exampleTables: [],
   steps: [
     {
       title: "Register the function (fixed units)",

@@ -51,6 +51,7 @@ export const USUAL_FILE_SECONDS = 1;
 export const SLOW_FILES: ReadonlyMap<string, number> = new Map([
   ["test/engines/kostka/execution.test.ts", 18.3],
   ["test/engines/spark/execution.test.ts", 16.4],
+  ["test/extend/range-join.test.ts", 16.1],
   ["test/extend/timestamp-diff.test.ts", 8.0],
   ["test/api/sql-vs-sqlite.test.ts", 7.3],
   ["test/extend/pruning-ranges.test.ts", 6.9],

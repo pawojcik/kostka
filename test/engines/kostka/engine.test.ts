@@ -9,7 +9,7 @@ import { tables } from "../../helpers/db.ts";
 
 describe("kostka's engine", () => {
   test("its settings", () => {
-    assert.deepEqual(kostkaSettings({ shufflePartitions: 4, joinStrategy: "shuffle", runtimeFilters: false }), { shufflePartitions: 4, joinStrategy: "shuffle", runtimeFilters: false });
+    assert.deepEqual(kostkaSettings({ shufflePartitions: 4, joinStrategy: "shuffle", runtimeFilters: false, indexedJoins: false }), { shufflePartitions: 4, joinStrategy: "shuffle", runtimeFilters: false, indexedJoins: false });
     assert.deepEqual(kostkaSettings({ shufflePartitions: "auto", joinStrategy: undefined }), { shufflePartitions: "auto" });
   });
 
@@ -20,7 +20,8 @@ describe("kostka's engine", () => {
     fails({ shufflePartitions: "many" }, /shufflePartitions must be .* got "many"/);
     fails({ joinStrategy: "sideways" }, /joinStrategy must be one of auto, broadcast, shuffle, got "sideways"/);
     fails({ runtimeFilters: "yes" }, /runtimeFilters must be true or false, got "yes"/);
-    fails({ workers: 2 }, /kostka has no setting "workers": its settings are shufflePartitions, joinStrategy and runtimeFilters$/);
+    fails({ indexedJoins: 1 }, /indexedJoins must be true or false, got 1/);
+    fails({ workers: 2 }, /kostka has no setting "workers": its settings are shufflePartitions, joinStrategy, runtimeFilters and indexedJoins$/);
   });
 
   test("it plans for one worker per node", async () => {

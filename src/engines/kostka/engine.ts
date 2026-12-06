@@ -43,8 +43,12 @@ export function kostkaSettings(given: Readonly<Record<string, unknown>>): Kostka
         if (typeof v !== "boolean") throw new KostkaError(`runtimeFilters must be true or false, got ${JSON.stringify(v)}`);
         out.runtimeFilters = v;
         break;
+      case "indexedJoins":
+        if (typeof v !== "boolean") throw new KostkaError(`indexedJoins must be true or false, got ${JSON.stringify(v)}`);
+        out.indexedJoins = v;
+        break;
       default:
-        throw new KostkaError(`kostka has no setting ${JSON.stringify(key)}: its settings are shufflePartitions, joinStrategy and runtimeFilters`);
+        throw new KostkaError(`kostka has no setting ${JSON.stringify(key)}: its settings are shufflePartitions, joinStrategy, runtimeFilters and indexedJoins`);
     }
   }
   return out;

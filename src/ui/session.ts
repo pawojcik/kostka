@@ -9,7 +9,8 @@
 // The Session also holds the reader's extension (extend/): at most one at a time,
 // installed into the process's function, rule and join strategy registries, so its
 // functions and rules work in every query and show in `info().functions` and
-// `info().rules`, and its join strategies are asked by kostka's planner.
+// `info().rules`, and its join strategies are asked by kostka's planner. For a
+// tutorial's examples, it creates the tutorial's example tables that are missing.
 
 import { KostkaError, SqlError } from "../core/errors.ts";
 import { COLUMN_TYPES, type ColumnType, type Value } from "../core/types.ts";
@@ -31,6 +32,7 @@ import { QUERIES as SSB_QUERIES } from "../loaders/ssb/queries.ts";
 import { QUERIES as TAXI_QUERIES } from "../loaders/taxi/queries.ts";
 import { QUERIES as SAMPLE_QUERIES } from "../loaders/sample/queries.ts";
 import { FILES as TAXI_FILES } from "../loaders/taxi/load.ts";
+import { createTable, type CheckTable } from "../extend/checks.ts";
 import { SCALES } from "../loaders/tpcds/generate.ts";
 import type { WriteMode } from "../storage/writer.ts";
 import { installExtension, type Extension } from "../extend/extension.ts";
@@ -158,6 +160,19 @@ export class Session {
   async createTable(name: string, columns: [string, string][]) {
     await this.db.createTable(name, columns);
     return this.tables();
+  }
+
+  /** Creates each of a tutorial's example tables that is missing, with its rows, and
+   * leaves a table of that name that exists as it is, whatever it holds. Returns the
+   * names of the tables it created. */
+  async createMissingTables(tables: readonly CheckTable[]): Promise<string[]> {
+    const created: string[] = [];
+    for (const t of tables) {
+      if (this.db.listTables().includes(t.name)) continue;
+      await createTable(this.db, t);
+      created.push(t.name);
+    }
+    return created;
   }
 
   async dropTable(name: string) {

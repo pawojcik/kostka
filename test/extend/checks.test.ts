@@ -3,14 +3,15 @@
 // with its message (and the line, for an extension's error) and goes on, fails every
 // check with the install's error when the install fails, and leaves nothing installed
 // whatever happened; it loads the tutorial's tables into the Database and the
-// reference SQLite. A failure about rows shows at most 10 of them, and a message is
-// cut at 2 KB. A step's starter code goes at its marker, or at the end.
+// reference SQLite (createTable, which the Session uses too, creates one table). A
+// failure about rows shows at most 10 of them, and a message is cut at 2 KB. A step's
+// starter code goes at its marker, or at the end.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { openNodeSqlite } from "../../src/catalog/node-sqlite.ts";
 import { lookupFunction } from "../../src/core/functions/index.ts";
 import {
-  CheckFailure, MAX_MESSAGE_BYTES, MAX_SHOWN_ROWS, cutMessage, expectRows, referenceRows, type Check, type CheckEnv,
+  CheckFailure, MAX_MESSAGE_BYTES, MAX_SHOWN_ROWS, createTable, cutMessage, expectRows, referenceRows, type Check, type CheckEnv,
 } from "../../src/extend/checks.ts";
 import { runChecks } from "../../src/extend/run-checks.ts";
 import { addStepStarter, stepMarker, stepOf, type Step, type Tutorial } from "../../src/extend/tutorial.ts";
@@ -37,6 +38,7 @@ function tutorial(steps: readonly (readonly Check[])[], starters: readonly (stri
   return {
     id: "unit", title: "Unit", summary: "a tutorial for the tests", starter: "starter.ts",
     tables: [{ name: "t", columns: [["x", "int"], ["b", "bool"], ["at", "timestamp"]], rows: [[1, true, 0], [2, false, 86_400_000_000]], fileRows: 1 }],
+    exampleTables: [],
     steps: steps.map((checks, i): Step => ({
       title: `step ${i + 1}`, instructions: "", api: [], starter: starters[i] ?? null, solution: `solution-${i + 1}.ts`, checks, example: "select 1",
     })),
@@ -148,6 +150,19 @@ describe("runChecks", () => {
     const fileRows = e.db.fileRows;
     assert.equal((await runChecks(tutorial([[tables]]), 1, PLUS_ONE, e))[0]?.status, "passed");
     assert.equal(e.db.fileRows, fileRows, "the Database's file rows are as they were");
+  });
+
+  test("createTable creates a table with its rows in files of its fileRows; one that exists fails, and either way the Database's fileRows is as it was", async () => {
+    const db = openDatabase();
+    const fileRows = db.fileRows;
+    await createTable(db, { name: "u", columns: [["x", "int"]], rows: [[1], [2], [3]], fileRows: 2 });
+    assert.deepEqual(db.files("u").map((f) => f.rowCount), [2, 1]);
+    assert.equal(db.fileRows, fileRows);
+    await createTable(db, { name: "empty", columns: [["x", "int"]], rows: [] });
+    assert.deepEqual(db.files("empty"), [], "no rows, no file");
+    await assert.rejects(createTable(db, { name: "u", columns: [["y", "int"]], rows: [[9]], fileRows: 1 }), /exists/);
+    assert.equal(db.fileRows, fileRows, "as it was after a failure too");
+    assert.deepEqual(db.describe("u").columns.map((c) => c.name), ["x"]);
   });
 
   test("referenceRows gives SQLite's rows as arrays in column order, and refuses a blob", () => {

@@ -43,7 +43,7 @@ import { MergeSortSource, SortSink, TopNSink } from "./operators/sort.ts";
 import { FilterOp, LimitOp, ProjectOp, RuntimeFilterOp } from "./operators/streaming.ts";
 import { PhysicalPlan, Pipeline, type LargestNode, type PlannerSettings } from "./pipeline.ts";
 
-export const DEFAULT_SETTINGS: PlannerSettings = { workers: 1, shufflePartitions: "auto", joinStrategy: "auto", runtimeFilters: true };
+export const DEFAULT_SETTINGS: PlannerSettings = { workers: 1, shufflePartitions: "auto", joinStrategy: "auto", runtimeFilters: true, indexedJoins: true };
 
 /** The shuffle partitions settings give: "auto" is 2 per worker. */
 export const shufflePartitions = (s: Pick<PlannerSettings, "workers" | "shufflePartitions">): number =>
@@ -220,10 +220,11 @@ export class PlanBuilder {
 
   /** An IndexedProbeOp for `node`, a join with no equality keys, when a join strategy
    * applies to it. Strategies are asked only for an inner or left join with a
-   * condition (a cross join has none); with none that applies, or none registered,
-   * the join is a nested loop: HashProbeOp with no keys. */
+   * condition (a cross join has none), and only while the setting indexedJoins is
+   * on; with none that applies, or none registered, the join is a nested loop:
+   * HashProbeOp with no keys. */
   private indexedProbe(node: Join, build: OutputBuffer): IndexedProbeOp | null {
-    if (!node.condition || node.how === "cross") return null;
+    if (!this.settings.indexedJoins || !node.condition || node.how === "cross") return null;
     const chosen = chooseStrategy({
       how: node.how, condition: node.condition, left: node.left.schema, right: node.right.schema,
       leftRows: this.estimator.rows(node.left), rightRows: this.estimator.rows(node.right), workers: this.settings.workers,

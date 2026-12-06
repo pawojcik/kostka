@@ -16,6 +16,7 @@ export const PRUNING_RANGES: Tutorial = {
   summary: "Write an optimizer rule that adds a range next to date_trunc, to_date and LIKE 'prefix%' filters, so that file pruning skips the files they can't keep.",
   starter: "starter.ts",
   tables: TABLES,
+  exampleTables: [],
   steps: [
     {
       title: "Ranges for dates",

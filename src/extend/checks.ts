@@ -2,6 +2,8 @@
 // named test that runs queries on a fresh Database with the reader's extension
 // installed, and throws a CheckFailure when what came back is wrong. Here are what a
 // check is, what its result is, and the helpers checks use; run-checks.ts runs them.
+// createTable, which loads one table, also makes a tutorial's example tables in the
+// workbench (the Session).
 // This module does not import the loader (load.ts, extension.ts), so the workbench's
 // page can import the tutorials (their steps and the names of their checks) without
 // bundling sucrase: only the check worker and the engine's worker load code.
@@ -127,16 +129,26 @@ function toValue(v: SqlValue): Value {
 /** Creates each table in the Database and in the reference SQLite, as runChecks does
  * first. A table that exists already fails (the env must be fresh). */
 export async function loadTables(tables: readonly CheckTable[], { db, reference }: CheckEnv): Promise<void> {
-  const fileRows = db.fileRows;
   for (const t of tables) {
-    db.fileRows = t.fileRows ?? fileRows;
-    await db.createTable(t.name, t.columns);
-    if (t.rows.length) await db.append(t.name, t.rows);
+    await createTable(db, t);
     reference.exec(`create table ${t.name} (${t.columns.map(([c, type]) => `${c} ${SQLITE_TYPES[type]}`).join(", ")})`);
     const insert = `insert into ${t.name} values (${t.columns.map(() => "?").join(", ")})`;
     for (const r of t.rows) reference.run(insert, r.map((v) => (typeof v === "boolean" ? Number(v) : v)));
   }
-  db.fileRows = fileRows;
+}
+
+/** Creates the table `t` in the Database, with its rows, in files of its `fileRows`
+ * (the Database's own setting is as it was after). A table of that name that exists
+ * already fails, as createTable does. */
+export async function createTable(db: Database, t: CheckTable): Promise<void> {
+  const fileRows = db.fileRows;
+  db.fileRows = t.fileRows ?? fileRows;
+  try {
+    await db.createTable(t.name, t.columns);
+    if (t.rows.length) await db.append(t.name, t.rows);
+  } finally {
+    db.fileRows = fileRows;
+  }
 }
 
 /** The SQLite type of each column type. A number reaches SQLite as a double; a column

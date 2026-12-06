@@ -103,6 +103,25 @@ describe("workbench session", () => {
     assert.match((state as any).error, /overflow/);
   });
 
+  test("createMissingTables creates a tutorial's tables that are missing, in their files, and leaves one that exists as it is", async () => {
+    const s = new Session(openDatabase());
+    await s.loadSample();
+    const fileRows = s.db.fileRows;
+    const slots = { name: "slots", columns: [["n", "int"], ["label", "string"]] as const, rows: [[1, "a"], [2, "b"], [3, null]], fileRows: 2 };
+    const users = { name: "users", columns: [["n", "int"]] as const, rows: [[1]] };
+    assert.deepEqual(await s.createMissingTables([slots, users]), ["slots"], "only the missing one");
+    assert.deepEqual(s.db.describe("slots").columns.map((c) => `${c.name} ${c.type}`), ["n int", "label string"]);
+    assert.deepEqual(s.db.files("slots").map((f) => f.rowCount), [2, 1], "in files of its fileRows");
+    assert.equal(s.db.fileRows, fileRows, "the Database's own setting is as it was");
+    assert.equal(s.db.files("users").reduce((n, f) => n + f.rowCount, 0), 2000, "users kept its rows, and got none of the tutorial's");
+    assert.deepEqual(s.db.describe("users").columns.map((c) => c.name), ["id", "name", "city", "active"]);
+    // again: both exist now, so nothing is created and slots keeps its version
+    const version = s.db.describe("slots").version;
+    assert.deepEqual(await s.createMissingTables([slots, users]), []);
+    assert.equal(s.db.describe("slots").version, version);
+    assert.deepEqual(await s.createMissingTables([]), []);
+  });
+
   describe("the reader's extension", () => {
     /** An extension registering `name`(x int) → int, which gives x + `add`. */
     const fn = (name: string, add: number) => `kostka.functions.register({

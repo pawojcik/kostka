@@ -31,8 +31,8 @@ export interface Step {
   /** This step's own checks. Running a step's checks runs every earlier step's too. */
   readonly checks: readonly Check[];
   /** A query that uses what the step built, which "Try it in a query" opens. It runs
-   * over the NYC taxi tables (`loaders/taxi/`), which the Learn tab loads first when
-   * they are missing. */
+   * over the NYC taxi tables (`loaders/taxi/`) and the tutorial's example tables,
+   * which the Learn tab creates first when they are missing. */
   readonly example: string;
 }
 
@@ -46,6 +46,9 @@ export interface Tutorial {
   readonly starter: string;
   /** The tables a check's Database (and its reference SQLite) has. */
   readonly tables: readonly CheckTable[];
+  /** Tables the steps' examples query besides the NYC taxi tables: "Try it in a
+   * query" creates each one that is missing in the engine's Database. */
+  readonly exampleTables: readonly CheckTable[];
   readonly steps: readonly Step[];
 }
 

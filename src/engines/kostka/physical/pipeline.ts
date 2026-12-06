@@ -47,13 +47,17 @@ export interface LargestNode {
 }
 
 export interface PlannerSettings {
-  /** The workers the plan is meant for: only used to choose broadcast or shuffle. */
+  /** The workers the plan is meant for: used to choose broadcast or shuffle, and told
+   * to a join strategy (each worker builds its index). */
   readonly workers: number;
   /** Partitions of every shuffle (aggregates and shuffle joins); "auto" is 2 per worker,
    * so each worker owns two and an idle one can take over a partition. */
   readonly shufflePartitions: number | "auto";
   readonly joinStrategy: "auto" | "broadcast" | "shuffle";
   readonly runtimeFilters: boolean;
+  /** Whether a join with no equality keys asks the join strategies (join-strategy.ts).
+   * Off, it is always a nested loop, as when no strategy is registered. */
+  readonly indexedJoins: boolean;
 }
 
 export class PhysicalPlan {

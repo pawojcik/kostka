@@ -173,7 +173,8 @@ async function toggleSolution(p: Page): Promise<void> {
 const taxiLoaded = () => !!S.catalog.tables["trips"]?.some((c) => c.name === "pickup_time");
 
 /** Installs the code into the engine, loads the NYC taxi tables if they are
- * missing, and opens the step's example in a new query tab. */
+ * missing, creates the tutorial's example tables that are missing (the Session leaves
+ * a table that exists as it is), and opens the step's example in a new query tab. */
 async function tryIt(p: Page): Promise<void> {
   if (S.busy) return toast("Another operation is still running; try again when it's done.");
   const step = p.step;
@@ -194,6 +195,11 @@ async function tryIt(p: Page): Promise<void> {
       } catch (e) {
         return toast(`The NYC taxi tables, which the example queries, could not be loaded: ${messageOf(e)}`);
       }
+    }
+    try {
+      await call("createMissingTables", p.tutorial.exampleTables);
+    } catch (e) {
+      return toast(`The tutorial's example tables could not be created: ${messageOf(e)}`);
     }
     await refreshTables(); // and the functions completion offers, from S.info
   } catch (e) {

@@ -2,8 +2,9 @@
 // runs as IndexedProbeOp when a registered strategy applies, and the Spark-style
 // engine still runs it as a BroadcastNestedLoopJoin, with the same rows as SQLite on
 // both (inner and left joins, 2 workers of 2 cores, more probe splits than workers).
-// A join with keys never asks; strategies are asked in the order they were
-// registered; the index is built once per worker; candidates that don't match never
+// A join with keys never asks, nor does any join with the setting indexedJoins off;
+// strategies are asked in the order they were registered; the index is built once
+// per worker; candidates that don't match never
 // reach the output; the cost model makes an index that gives every row cost at least
 // the nested loop, and one that gives only the matches less; a worker stopped at many
 // steps gives the same rows; a strategy that breaks its contract stops the query with
@@ -137,6 +138,19 @@ describe("a join with no equality keys and a strategy that applies", () => {
       assertSameRows(k.rows, want(LEFT));
       // inner: the extra candidates never reach the output
       assertSameRows((await kostka(INNER)).rows, want(INNER));
+    });
+  });
+
+  test("with the setting indexedJoins off, the join is a nested loop and no strategy is asked; on, the strategy runs", async () => {
+    const s = range("off");
+    await using([s], async () => {
+      const off = await kostka(INNER, { ...KOSTKA, settings: { indexedJoins: false } });
+      assert.ok(off.labels.includes("HashProbe(inner, 0 key(s))"), off.labels.join(", "));
+      assert.ok(!off.labels.some((l) => l.startsWith("IndexedProbe")), off.labels.join(", "));
+      assert.equal(s.plans.length, 0, "the strategy was not asked");
+      assertSameRows(off.rows, want(INNER));
+      const on = await kostka(INNER, { ...KOSTKA, settings: { indexedJoins: true } });
+      assert.ok(on.labels.includes("IndexedProbe(off, inner)"), on.labels.join(", "));
     });
   });
 
